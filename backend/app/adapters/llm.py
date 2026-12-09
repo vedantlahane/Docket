@@ -1,0 +1,452 @@
+"""Configurable LLM provider adapters for Policy Intelligence and Audit Synthesis."""
+
+from __future__ import annotations
+
+import json
+import re
+from decimal import Decimal, InvalidOperation
+from typing import Any, Literal, Protocol
+
+import httpx
+from pydantic import BaseModel, Field, ValidationError
+
+from backend.app.core.exceptions import TransientProcessingError
+from backend.app.schemas.common import ClaimStatus, FindingSeverity, RiskLevel
+from backend.app.schemas.policy import PolicySearchHitOut
+
+_PROHIBITED_TERMS = {
+    "alcohol": ("PROHIBITED_ALCOHOL", "Potential non-reimbursable alcohol expense detected."),
+    "personal": ("PROHIBITED_PERSONAL", "Potential personal non-business expense detected."),
+    "first class": ("PROHIBITED_CABIN_CLASS", "First-class travel requires explicit executive approval."),
+    "business class": ("CABIN_CLASS_CHECK", "Business-class travel may exceed standard cabin policy."),
+    "casino": ("PROHIBITED_ENTERTAINMENT", "Potential prohibited entertainment charge detected."),
+}
+
+_CHUNK_CAP_RE = re.compile(
+    r"(?:cap|limit|maximum|allowance)\s+(?:is|of)?\s*[$]?\s*([0-9]+(?:\.[0-9]{1,2})?)\s*(?:USD)?",
+    re.IGNORECASE,
+)
+
+
+class PolicyCitation(BaseModel):
+    """Source citation tracing an LLM finding back to a policy chunk."""
+
+    policy_id: str
+    policy_title: str
+    version: str
+    section: str
+    page_number: int
+    chunk_id: str
+
+
+class PolicyAnalysisFinding(BaseModel):
+    """Single policy intelligence finding validated via Pydantic."""
+
+    severity: FindingSeverity
+    rule_code: str | None = None
+    title: str = Field(..., min_length=1, max_length=200)
+    explanation: str = Field(..., min_length=1)
+    citations: list[PolicyCitation] = Field(default_factory=list)
+
+
+class PolicyAnalysisOutput(BaseModel):
+    """Structured output returned by Policy Intelligence LLM analysis."""
+
+    findings: list[PolicyAnalysisFinding] = Field(default_factory=list)
+    token_usage: dict[str, int] = Field(
+        default_factory=lambda: {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+    )
+
+
+class AuditSynthesisOutput(BaseModel):
+    """Pydantic-validated synthesis and risk routing output (Section 9)."""
+
+    recommended_status: Literal[
+        ClaimStatus.COMPLIANT,
+        ClaimStatus.NEEDS_INFORMATION,
+        ClaimStatus.NON_COMPLIANT,
+        ClaimStatus.ESCALATED,
+    ]
+    risk_level: RiskLevel
+    summary: str = Field(..., min_length=1)
+    has_rule_conflict: bool = False
+    citations: list[PolicyCitation] = Field(default_factory=list)
+    token_usage: dict[str, int] = Field(
+        default_factory=lambda: {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+    )
+
+
+class LLMProvider(Protocol):
+    """Contract for Policy Intelligence and Audit Synthesis LLM adapters."""
+
+    def analyze_policy_compliance(
+        self,
+        *,
+        claim_context: dict[str, Any],
+        retrieved_chunks: list[PolicySearchHitOut],
+        active_rules: list[dict[str, Any]],
+    ) -> PolicyAnalysisOutput:
+        """Interpret retrieved FAISS policy chunks against claim details."""
+
+    def synthesize_audit(
+        self,
+        *,
+        claim_context: dict[str, Any],
+        agent_findings: list[dict[str, Any]],
+    ) -> AuditSynthesisOutput:
+        """Combine parallel agent findings into a schema-validated routing decision."""
+
+
+def _chunk_to_citation(hit: PolicySearchHitOut) -> PolicyCitation:
+    return PolicyCitation(
+        policy_id=str(hit.policy_id),
+        policy_title=hit.policy_title,
+        version=hit.version,
+        section=hit.section,
+        page_number=hit.page_number,
+        chunk_id=str(hit.chunk_id),
+    )
+
+
+class DeterministicFallbackLLMProvider:
+    """Grounded deterministic policy and synthesis adapter for local execution and tests."""
+
+    def analyze_policy_compliance(
+        self,
+        *,
+        claim_context: dict[str, Any],
+        retrieved_chunks: list[PolicySearchHitOut],
+        active_rules: list[dict[str, Any]],
+    ) -> PolicyAnalysisOutput:
+        findings: list[PolicyAnalysisFinding] = []
+        citations = [_chunk_to_citation(hit) for hit in retrieved_chunks[:3]]
+
+        try:
+            total_amount = Decimal(str(claim_context.get("total_amount", "0")))
+        except (InvalidOperation, ValueError):
+            total_amount = Decimal("0")
+
+        text_parts = [str(claim_context.get("description") or "")]
+        for item in claim_context.get("line_items", []):
+            text_parts.append(str(item.get("description") or ""))
+        combined_text = " ".join(text_parts).lower()
+
+        for term, (rule_code, message) in _PROHIBITED_TERMS.items():
+            if term in combined_text:
+                findings.append(
+                    PolicyAnalysisFinding(
+                        severity=FindingSeverity.VIOLATION,
+                        rule_code=rule_code,
+                        title=f"Policy keyword flag: {term}",
+                        explanation=message,
+                        citations=citations,
+                    )
+                )
+
+        # Check textual numeric limits in retrieved FAISS policy chunks when no verified rule exists
+        if not active_rules:
+            for hit in retrieved_chunks:
+                match = _CHUNK_CAP_RE.search(hit.content)
+                if not match:
+                    continue
+                try:
+                    chunk_cap = Decimal(match.group(1))
+                except (InvalidOperation, ValueError):
+                    continue
+                if total_amount > chunk_cap:
+                    findings.append(
+                        PolicyAnalysisFinding(
+                            severity=FindingSeverity.VIOLATION,
+                            rule_code="POLICY_TEXT_CAP_EXCEEDED",
+                            title="Claim exceeds policy document threshold",
+                            explanation=(
+                                f"Claim total {total_amount:.2f} exceeds policy limit "
+                                f"{chunk_cap:.2f} cited in {hit.policy_title} ({hit.section})."
+                            ),
+                            citations=[_chunk_to_citation(hit)],
+                        )
+                    )
+                    break
+
+        if not retrieved_chunks and not active_rules:
+            findings.append(
+                PolicyAnalysisFinding(
+                    severity=FindingSeverity.INFO,
+                    rule_code="NO_ACTIVE_POLICY_MATCH",
+                    title="No category policy documents indexed",
+                    explanation="No matching policy chunks or structured rules were found for this category.",
+                    citations=[],
+                )
+            )
+        elif not findings:
+            findings.append(
+                PolicyAnalysisFinding(
+                    severity=FindingSeverity.INFO,
+                    rule_code="POLICY_RAG_COMPLIANT",
+                    title="Consistent with retrieved policy guidance",
+                    explanation="Claim details align with retrieved policy sections.",
+                    citations=citations,
+                )
+            )
+
+        return PolicyAnalysisOutput(
+            findings=findings,
+            token_usage={"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+        )
+
+    def synthesize_audit(
+        self,
+        *,
+        claim_context: dict[str, Any],
+        agent_findings: list[dict[str, Any]],
+    ) -> AuditSynthesisOutput:
+        del claim_context
+        severities = {str(f.get("severity", "info")) for f in agent_findings}
+        rule_codes = {str(f.get("rule_code") or "") for f in agent_findings}
+
+        all_citations: list[PolicyCitation] = []
+        seen_chunk_ids: set[str] = set()
+        for finding in agent_findings:
+            for cit in finding.get("citations") or []:
+                cid = str(cit.get("chunk_id", ""))
+                if cid and cid not in seen_chunk_ids:
+                    seen_chunk_ids.add(cid)
+                    all_citations.append(PolicyCitation.model_validate(cit))
+
+        if FindingSeverity.CRITICAL.value in severities or "EXACT_DUPLICATE_CLAIM" in rule_codes:
+            recommended = ClaimStatus.ESCALATED
+            risk = RiskLevel.CRITICAL
+            summary = "Critical audit finding or duplicate claim detected; escalated for investigation."
+        elif FindingSeverity.VIOLATION.value in severities:
+            recommended = ClaimStatus.NON_COMPLIANT
+            risk = RiskLevel.HIGH if len(agent_findings) > 2 else RiskLevel.MEDIUM
+            summary = "One or more deterministic or policy violations require finance reviewer assessment."
+        elif FindingSeverity.WARNING.value in severities or "MISSING_RECEIPT" in rule_codes:
+            recommended = ClaimStatus.NEEDS_INFORMATION
+            risk = RiskLevel.MEDIUM
+            summary = "Potential duplicate or missing supporting documentation requires clarification."
+        else:
+            recommended = ClaimStatus.COMPLIANT
+            risk = RiskLevel.LOW
+            summary = "All deterministic checks, duplicate screening, and policy checks passed."
+
+        return AuditSynthesisOutput(
+            recommended_status=recommended,
+            risk_level=risk,
+            summary=summary,
+            has_rule_conflict=False,
+            citations=all_citations,
+            token_usage={"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
+        )
+
+
+def _strip_json_fences(raw: str) -> str:
+    cleaned = raw.strip()
+    if cleaned.startswith("```"):
+        cleaned = re.sub(r"^```(?:json)?\s*", "", cleaned)
+        cleaned = re.sub(r"\s*```$", "", cleaned)
+    return cleaned.strip()
+
+
+class OpenAICompatibleLLMProvider:
+    """OpenAI-compatible `/chat/completions` JSON adapter."""
+
+    def __init__(
+        self,
+        *,
+        api_key: str,
+        model: str,
+        base_url: str = "https://api.openai.com/v1",
+        timeout_seconds: float = 30.0,
+    ) -> None:
+        self.api_key = api_key
+        self.model = model
+        self.base_url = base_url.rstrip("/")
+        self.timeout_seconds = timeout_seconds
+
+    def _chat_json(self, system_prompt: str, user_payload: dict[str, Any]) -> tuple[dict[str, Any], dict[str, int]]:
+        try:
+            with httpx.Client(timeout=self.timeout_seconds) as client:
+                resp = client.post(
+                    f"{self.base_url}/chat/completions",
+                    headers={
+                        "Authorization": f"Bearer {self.api_key}",
+                        "Content-Type": "application/json",
+                    },
+                    json={
+                        "model": self.model,
+                        "temperature": 0.0,
+                        "response_format": {"type": "json_object"},
+                        "messages": [
+                            {"role": "system", "content": system_prompt},
+                            {"role": "user", "content": json.dumps(user_payload, default=str)},
+                        ],
+                    },
+                )
+        except httpx.RequestError as exc:
+            raise TransientProcessingError(f"LLM request failed: {exc}") from exc
+
+        if resp.status_code in {429, 500, 502, 503, 504}:
+            raise TransientProcessingError(f"Transient LLM HTTP {resp.status_code}: {resp.text}")
+        resp.raise_for_status()
+
+        data = resp.json()
+        content = data["choices"][0]["message"]["content"]
+        usage = data.get("usage") or {}
+        token_usage = {
+            "prompt_tokens": int(usage.get("prompt_tokens", 0)),
+            "completion_tokens": int(usage.get("completion_tokens", 0)),
+            "total_tokens": int(usage.get("total_tokens", 0)),
+        }
+        return json.loads(_strip_json_fences(content)), token_usage
+
+    def analyze_policy_compliance(
+        self,
+        *,
+        claim_context: dict[str, Any],
+        retrieved_chunks: list[PolicySearchHitOut],
+        active_rules: list[dict[str, Any]],
+    ) -> PolicyAnalysisOutput:
+        system_prompt = (
+            "You are Docket Policy Intelligence Agent. Return strict JSON matching "
+            "{'findings': [{'severity': 'info|warning|violation|critical', 'rule_code': str|null, "
+            "'title': str, 'explanation': str, 'citations': [{'policy_id': str, 'policy_title': str, "
+            "'version': str, 'section': str, 'page_number': int, 'chunk_id': str}]}]}."
+        )
+        raw_json, token_usage = self._chat_json(
+            system_prompt,
+            {
+                "claim": claim_context,
+                "retrieved_chunks": [hit.model_dump(mode="json") for hit in retrieved_chunks],
+                "active_rules": active_rules,
+            },
+        )
+        raw_json["token_usage"] = token_usage
+        try:
+            return PolicyAnalysisOutput.model_validate(raw_json)
+        except ValidationError as exc:
+            raise TransientProcessingError(f"Invalid LLM policy analysis JSON: {exc}") from exc
+
+    def synthesize_audit(
+        self,
+        *,
+        claim_context: dict[str, Any],
+        agent_findings: list[dict[str, Any]],
+    ) -> AuditSynthesisOutput:
+        system_prompt = (
+            "You are Docket Audit Synthesis Agent. Return strict JSON matching "
+            "{'recommended_status': 'compliant|needs_information|non_compliant|escalated', "
+            "'risk_level': 'low|medium|high|critical', 'summary': str, "
+            "'has_rule_conflict': bool, 'citations': [...]}."
+        )
+        raw_json, token_usage = self._chat_json(
+            system_prompt,
+            {"claim": claim_context, "agent_findings": agent_findings},
+        )
+        raw_json["token_usage"] = token_usage
+        try:
+            return AuditSynthesisOutput.model_validate(raw_json)
+        except ValidationError as exc:
+            raise TransientProcessingError(f"Invalid LLM audit synthesis JSON: {exc}") from exc
+
+
+class GeminiLLMProvider:
+    """Google Gemini REST `generateContent` JSON adapter."""
+
+    def __init__(
+        self,
+        *,
+        api_key: str,
+        model: str = "gemini-2.5-flash",
+        timeout_seconds: float = 30.0,
+    ) -> None:
+        self.api_key = api_key
+        self.model = model
+        self.timeout_seconds = timeout_seconds
+
+    def _generate_json(self, prompt: str, user_payload: dict[str, Any]) -> tuple[dict[str, Any], dict[str, int]]:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent"
+        try:
+            with httpx.Client(timeout=self.timeout_seconds) as client:
+                resp = client.post(
+                    url,
+                    params={"key": self.api_key},
+                    json={
+                        "contents": [
+                            {
+                                "parts": [
+                                    {"text": f"{prompt}\n\nINPUT:\n{json.dumps(user_payload, default=str)}"}
+                                ]
+                            }
+                        ],
+                        "generationConfig": {
+                            "temperature": 0.0,
+                            "responseMimeType": "application/json",
+                        },
+                    },
+                )
+        except httpx.RequestError as exc:
+            raise TransientProcessingError(f"Gemini request failed: {exc}") from exc
+
+        if resp.status_code in {429, 500, 502, 503, 504}:
+            raise TransientProcessingError(f"Transient Gemini HTTP {resp.status_code}: {resp.text}")
+        resp.raise_for_status()
+
+        data = resp.json()
+        text = data["candidates"][0]["content"]["parts"][0]["text"]
+        usage = data.get("usageMetadata") or {}
+        token_usage = {
+            "prompt_tokens": int(usage.get("promptTokenCount", 0)),
+            "completion_tokens": int(usage.get("candidatesTokenCount", 0)),
+            "total_tokens": int(usage.get("totalTokenCount", 0)),
+        }
+        return json.loads(_strip_json_fences(text)), token_usage
+
+    def analyze_policy_compliance(
+        self,
+        *,
+        claim_context: dict[str, Any],
+        retrieved_chunks: list[PolicySearchHitOut],
+        active_rules: list[dict[str, Any]],
+    ) -> PolicyAnalysisOutput:
+        prompt = (
+            "You are Docket Policy Intelligence Agent. Return strict JSON matching "
+            "{'findings': [{'severity': 'info|warning|violation|critical', 'rule_code': str|null, "
+            "'title': str, 'explanation': str, 'citations': [{'policy_id': str, 'policy_title': str, "
+            "'version': str, 'section': str, 'page_number': int, 'chunk_id': str}]}]}."
+        )
+        raw_json, token_usage = self._generate_json(
+            prompt,
+            {
+                "claim": claim_context,
+                "retrieved_chunks": [hit.model_dump(mode="json") for hit in retrieved_chunks],
+                "active_rules": active_rules,
+            },
+        )
+        raw_json["token_usage"] = token_usage
+        try:
+            return PolicyAnalysisOutput.model_validate(raw_json)
+        except ValidationError as exc:
+            raise TransientProcessingError(f"Invalid Gemini policy analysis JSON: {exc}") from exc
+
+    def synthesize_audit(
+        self,
+        *,
+        claim_context: dict[str, Any],
+        agent_findings: list[dict[str, Any]],
+    ) -> AuditSynthesisOutput:
+        prompt = (
+            "You are Docket Audit Synthesis Agent. Return strict JSON matching "
+            "{'recommended_status': 'compliant|needs_information|non_compliant|escalated', "
+            "'risk_level': 'low|medium|high|critical', 'summary': str, "
+            "'has_rule_conflict': bool, 'citations': [...]}."
+        )
+        raw_json, token_usage = self._generate_json(
+            prompt,
+            {"claim": claim_context, "agent_findings": agent_findings},
+        )
+        raw_json["token_usage"] = token_usage
+        try:
+            return AuditSynthesisOutput.model_validate(raw_json)
+        except ValidationError as exc:
+            raise TransientProcessingError(f"Invalid Gemini synthesis JSON: {exc}") from exc

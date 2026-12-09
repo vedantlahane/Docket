@@ -1,0 +1,130 @@
+"""Tests for claim creation, idempotency keys, RBAC scoping, and document storage."""
+
+from __future__ import annotations
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+
+def _sample_claim_payload() -> dict[str, object]:
+    return {
+        "vendor_name": "Acme Travel Hotel",
+        "invoice_number": "INV-2026-0091",
+        "invoice_date": "2026-12-01",
+        "currency": "USD",
+        "subtotal": "200.00",
+        "tax_amount": "20.00",
+        "total_amount": "220.00",
+        "category": "lodging",
+        "description": "Two nights stay for client workshop",
+        "line_items": [
+            {
+                "description": "Standard Room x2",
+                "quantity": "2",
+                "unit_price": "100.00",
+                "amount": "200.00",
+                "category": "lodging",
+            }
+        ],
+    }
+
+
+def test_claim_submission_idempotency_and_queue(
+    app: FastAPI,
+    client: TestClient,
+    employee_headers: dict[str, str],
+    employee2_headers: dict[str, str],
+) -> None:
+    payload = _sample_claim_payload()
+    first = client.post(
+        "/api/v1/claims",
+        headers={**employee_headers, "Idempotency-Key": "idem-123"},
+        json=payload,
+    )
+    assert first.status_code == 201, first.text
+    claim_data = first.json()
+    assert claim_data["status"] == "submitted"
+    assert claim_data["fingerprint"] is not None
+    assert len(claim_data["line_items"]) == 1
+
+    queue_name = app.state.settings.claim_processing_queue
+    assert app.state.queue.queue_depth(queue_name) == 1
+
+    # Replaying identical idempotency key returns 200 and does NOT enqueue duplicate job
+    replay = client.post(
+        "/api/v1/claims",
+        headers={**employee_headers, "Idempotency-Key": "idem-123"},
+        json=payload,
+    )
+    assert replay.status_code == 200
+    assert replay.json()["id"] == claim_data["id"]
+    assert app.state.queue.queue_depth(queue_name) == 1
+
+    # Different submitter using same idempotency key gets a distinct claim
+    other = client.post(
+        "/api/v1/claims",
+        headers={**employee2_headers, "Idempotency-Key": "idem-123"},
+        json=payload,
+    )
+    assert other.status_code == 201
+    assert other.json()["id"] != claim_data["id"]
+    assert app.state.queue.queue_depth(queue_name) == 2
+
+
+def test_claim_rbac_and_document_upload_download(
+    client: TestClient,
+    employee_headers: dict[str, str],
+    employee2_headers: dict[str, str],
+    reviewer_headers: dict[str, str],
+) -> None:
+    created = client.post(
+        "/api/v1/claims",
+        headers=employee_headers,
+        json=_sample_claim_payload(),
+    )
+    assert created.status_code == 201
+    claim_id = created.json()["id"]
+
+    # Employee 2 cannot inspect Employee 1's claim
+    assert client.get(f"/api/v1/claims/{claim_id}", headers=employee2_headers).status_code == 403
+
+    # Reviewer can inspect all claims
+    rev_list = client.get("/api/v1/claims", headers=reviewer_headers)
+    assert rev_list.status_code == 200
+    assert rev_list.json()["total"] == 1
+
+    # Upload valid PDF invoice
+    pdf_bytes = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n"
+    upload_resp = client.post(
+        f"/api/v1/claims/{claim_id}/documents",
+        headers=employee_headers,
+        files={"file": ("hotel_invoice.pdf", pdf_bytes, "application/pdf")},
+        data={"document_type": "invoice"},
+    )
+    assert upload_resp.status_code == 201, upload_resp.text
+    doc = upload_resp.json()
+    assert doc["filename"] == "hotel_invoice.pdf"
+    assert doc["size_bytes"] == len(pdf_bytes)
+
+    # Employee 2 blocked from downloading; Reviewer allowed
+    assert (
+        client.get(f"/api/v1/documents/{doc['id']}", headers=employee2_headers).status_code == 403
+    )
+    dl = client.get(f"/api/v1/documents/{doc['id']}", headers=reviewer_headers)
+    assert dl.status_code == 200
+    assert dl.content == pdf_bytes
+
+    # Invalid file extension and oversized upload rejected with 422
+    bad_ext = client.post(
+        f"/api/v1/claims/{claim_id}/documents",
+        headers=employee_headers,
+        files={"file": ("malware.exe", b"MZ...", "application/octet-stream")},
+    )
+    assert bad_ext.status_code == 422
+
+    too_big = client.post(
+        f"/api/v1/claims/{claim_id}/documents",
+        headers=employee_headers,
+        files={"file": ("huge.pdf", b"x" * 70_000, "application/pdf")},
+    )
+    assert too_big.status_code == 422

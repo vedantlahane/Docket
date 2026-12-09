@@ -1,0 +1,224 @@
+"""Background worker for claim processing and policy ingestion with bounded retries and DLQ."""
+
+from __future__ import annotations
+
+import logging
+import time
+from collections.abc import Callable
+from typing import Any, TypeVar
+from uuid import UUID
+
+from sqlalchemy.orm import Session, sessionmaker
+
+from backend.app.adapters.queue import QueueBackend
+from backend.app.core.config import Settings, get_settings
+from backend.app.core.exceptions import (
+    InvalidStateTransitionError,
+    NotFoundError,
+    TransientProcessingError,
+)
+from backend.app.ingestion.pipeline import PolicyIngestionPipeline
+from backend.app.schemas.common import ActorType
+from backend.app.schemas.policy import PolicyIngestionResultOut, PolicyWorkerDrainResultOut
+from backend.app.schemas.workflow import ClaimProcessingResultOut, WorkerDrainResultOut
+from backend.app.services.audit_service import AuditService
+from backend.app.workflow.graph import ClaimWorkflowOrchestrator
+
+logger = logging.getLogger(__name__)
+TResult = TypeVar("TResult")
+
+
+class ClaimWorker:
+    """Consumes claim and policy queues from Redis/in-memory backend with bounded retries & DLQ."""
+
+    def __init__(
+        self,
+        *,
+        settings: Settings,
+        session_factory: sessionmaker[Session],
+        queue: QueueBackend,
+        orchestrator: ClaimWorkflowOrchestrator,
+        ingestion_pipeline: PolicyIngestionPipeline | None = None,
+    ) -> None:
+        self.settings = settings
+        self.session_factory = session_factory
+        self.queue = queue
+        self.orchestrator = orchestrator
+        self.ingestion_pipeline = ingestion_pipeline
+
+    def _record_worker_event(
+        self,
+        *,
+        claim_id: UUID | None,
+        event_type: str,
+        payload: dict[str, Any],
+    ) -> None:
+        with self.session_factory() as db:
+            AuditService.record_event(
+                db,
+                event_type=event_type,
+                actor_type=ActorType.WORKER,
+                claim_id=claim_id,
+                payload=payload,
+            )
+            db.commit()
+
+    def _process_queue_job(
+        self,
+        *,
+        queue_name: str,
+        id_field: str,
+        event_prefix: str,
+        run_fn: Callable[[UUID], TResult],
+        attach_claim_id: bool,
+    ) -> tuple[str, TResult | None]:
+        """Dequeue and process one job with bounded retries and DLQ routing."""
+        envelope = self.queue.dequeue(queue_name)
+        if envelope is None:
+            return "empty", None
+
+        payload = dict(envelope.get("payload") or {})
+        attempts = max(int(envelope.get("attempts", 0)), int(payload.get("_retry_attempt", 0)))
+        raw_id = payload.get(id_field)
+
+        try:
+            target_id = UUID(str(raw_id))
+        except (TypeError, ValueError):
+            self.queue.send_to_dlq(
+                self.settings.dead_letter_queue,
+                envelope,
+                error=f"Malformed {id_field} in queued job payload.",
+            )
+            self._record_worker_event(
+                claim_id=None,
+                event_type=f"{event_prefix}.processing_failed_dlq",
+                payload={"raw_payload": payload, "error": f"Malformed {id_field}"},
+            )
+            return "dlq", None
+
+        audit_claim_id = target_id if attach_claim_id else None
+        try:
+            return "processed", run_fn(target_id)
+        except (InvalidStateTransitionError, NotFoundError) as exc:
+            logger.info("Skipping %s job %s: %s", event_prefix, target_id, exc.message)
+            return "skipped", None
+        except TransientProcessingError as exc:
+            next_attempt = attempts + 1
+            if next_attempt < self.settings.max_job_retries:
+                payload["_retry_attempt"] = next_attempt
+                retry_job_id = self.queue.enqueue(queue_name, payload)
+                self._record_worker_event(
+                    claim_id=audit_claim_id,
+                    event_type=f"{event_prefix}.processing_retry_scheduled",
+                    payload={
+                        id_field: str(target_id),
+                        "attempt": next_attempt,
+                        "max_retries": self.settings.max_job_retries,
+                        "retry_job_id": retry_job_id,
+                        "error": exc.message,
+                    },
+                )
+                return "requeued", None
+
+            self.queue.send_to_dlq(self.settings.dead_letter_queue, envelope, error=exc.message)
+            self._record_worker_event(
+                claim_id=audit_claim_id,
+                event_type=f"{event_prefix}.processing_failed_dlq",
+                payload={id_field: str(target_id), "attempts": next_attempt, "error": exc.message},
+            )
+            return "dlq", None
+        except Exception as exc:
+            logger.exception("Unhandled error processing %s %s", event_prefix, target_id)
+            self.queue.send_to_dlq(self.settings.dead_letter_queue, envelope, error=str(exc))
+            self._record_worker_event(
+                claim_id=audit_claim_id,
+                event_type=f"{event_prefix}.processing_failed_dlq",
+                payload={id_field: str(target_id), "attempts": attempts + 1, "error": str(exc)},
+            )
+            return "dlq", None
+
+    @staticmethod
+    def _drain_with(
+        step_fn: Callable[[], tuple[str, TResult | None]], max_jobs: int
+    ) -> dict[str, Any]:
+        counts = {"processed": 0, "requeued": 0, "dlq": 0, "skipped": 0}
+        results: list[TResult] = []
+        for _ in range(max_jobs):
+            outcome, result = step_fn()
+            if outcome == "empty":
+                break
+            if outcome == "processed" and result is not None:
+                counts["processed"] += 1
+                results.append(result)
+            elif outcome in counts:
+                counts[outcome] += 1
+        return {**counts, "results": results}
+
+    def process_next_job(self) -> tuple[str, ClaimProcessingResultOut | None]:
+        """Pop and process a single queued claim processing job."""
+        return self._process_queue_job(
+            queue_name=self.settings.claim_processing_queue,
+            id_field="claim_id",
+            event_prefix="claim",
+            run_fn=self.orchestrator.run_claim,
+            attach_claim_id=True,
+        )
+
+    def drain_queue(self, max_jobs: int = 50) -> WorkerDrainResultOut:
+        """Process up to `max_jobs` queued claim jobs and summarize outcomes."""
+        summary = self._drain_with(self.process_next_job, max_jobs)
+        return WorkerDrainResultOut(
+            processed_count=summary["processed"],
+            requeued_count=summary["requeued"],
+            dlq_count=summary["dlq"],
+            skipped_count=summary["skipped"],
+            results=summary["results"],
+        )
+
+    def process_next_policy_job(self) -> tuple[str, PolicyIngestionResultOut | None]:
+        """Pop and process a single queued policy ingestion job."""
+        if self.ingestion_pipeline is None:
+            raise RuntimeError("PolicyIngestionPipeline is not configured on ClaimWorker.")
+        return self._process_queue_job(
+            queue_name=self.settings.policy_ingestion_queue,
+            id_field="policy_id",
+            event_prefix="policy",
+            run_fn=self.ingestion_pipeline.ingest_policy,
+            attach_claim_id=False,
+        )
+
+    def drain_policy_queue(self, max_jobs: int = 50) -> PolicyWorkerDrainResultOut:
+        """Process up to `max_jobs` queued policy ingestion jobs."""
+        summary = self._drain_with(self.process_next_policy_job, max_jobs)
+        return PolicyWorkerDrainResultOut(
+            processed_count=summary["processed"],
+            requeued_count=summary["requeued"],
+            dlq_count=summary["dlq"],
+            skipped_count=summary["skipped"],
+            results=summary["results"],
+        )
+
+
+def run_worker_forever(poll_interval_seconds: float = 1.0) -> None:
+    """CLI polling loop servicing claim processing and policy ingestion queues."""
+    from backend.app.factory import build_worker_components
+
+    settings = get_settings()
+    worker = build_worker_components(settings)
+    logger.info(
+        "Docket worker started on queues %s and %s",
+        settings.claim_processing_queue,
+        settings.policy_ingestion_queue,
+    )
+    try:
+        while True:
+            claim_outcome, _ = worker.process_next_job()
+            policy_outcome, _ = worker.process_next_policy_job()
+            if claim_outcome == "empty" and policy_outcome == "empty":
+                time.sleep(poll_interval_seconds)
+    except KeyboardInterrupt:
+        logger.info("Docket worker shutting down cleanly.")
+
+
+if __name__ == "__main__":
+    run_worker_forever()

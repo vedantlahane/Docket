@@ -1,0 +1,267 @@
+"""Claim submission, idempotency handling, status transitions, and retrieval."""
+
+from __future__ import annotations
+
+import hashlib
+import uuid
+from datetime import date, datetime, timezone
+from decimal import Decimal
+from uuid import UUID
+
+from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session, selectinload
+
+from backend.app.adapters.queue import QueueBackend
+from backend.app.core.config import Settings
+from backend.app.core.exceptions import AuthorizationError, NotFoundError
+from backend.app.db.models import Claim, ClaimLineItem, User
+from backend.app.schemas.claim import ClaimCreateIn
+from backend.app.schemas.common import ActorType, ClaimStatus, RiskLevel, UserRole
+from backend.app.services.audit_service import AuditService
+
+
+def compute_claim_fingerprint(
+    *,
+    vendor_name: str | None,
+    total_amount: Decimal,
+    invoice_date: date | None,
+    invoice_number: str | None,
+) -> str | None:
+    """Compute a normalized SHA-256 fingerprint for duplicate claim detection."""
+    if not vendor_name and not invoice_number:
+        return None
+    normalized_parts = [
+        (vendor_name or "").strip().lower(),
+        f"{total_amount:.2f}",
+        invoice_date.isoformat() if invoice_date else "",
+        (invoice_number or "").strip().lower(),
+    ]
+    raw = "|".join(normalized_parts).encode("utf-8")
+    return hashlib.sha256(raw).hexdigest()
+
+
+class ClaimService:
+    """Manages expense claim lifecycle, idempotency, and processing queue dispatch."""
+
+    @staticmethod
+    def _generate_claim_number() -> str:
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%d")
+        suffix = uuid.uuid4().hex[:6].upper()
+        return f"CLM-{stamp}-{suffix}"
+
+    @staticmethod
+    def _load_claim_detail(db: Session, claim_id: UUID) -> Claim | None:
+        stmt = (
+            select(Claim)
+            .where(Claim.id == claim_id)
+            .options(
+                selectinload(Claim.line_items),
+                selectinload(Claim.documents),
+                selectinload(Claim.extracted_records),
+            )
+        )
+        return db.scalar(stmt)
+
+    @classmethod
+    def create_claim(
+        cls,
+        db: Session,
+        *,
+        submitter: User,
+        payload: ClaimCreateIn,
+        idempotency_key: str | None,
+        queue: QueueBackend,
+        settings: Settings,
+    ) -> tuple[Claim, bool]:
+        """Create a claim idempotently and optionally queue asynchronous processing."""
+        clean_key = idempotency_key.strip() if idempotency_key else None
+        if clean_key == "":
+            clean_key = None
+
+        if clean_key is not None:
+            existing = db.scalar(
+                select(Claim)
+                .where(Claim.submitter_id == submitter.id, Claim.idempotency_key == clean_key)
+                .options(
+                    selectinload(Claim.line_items),
+                    selectinload(Claim.documents),
+                    selectinload(Claim.extracted_records),
+                )
+            )
+            if existing is not None:
+                return existing, False
+
+        fingerprint = compute_claim_fingerprint(
+            vendor_name=payload.vendor_name,
+            total_amount=payload.total_amount,
+            invoice_date=payload.invoice_date,
+            invoice_number=payload.invoice_number,
+        )
+
+        claim = Claim(
+            claim_number=cls._generate_claim_number(),
+            submitter_id=submitter.id,
+            idempotency_key=clean_key,
+            status=ClaimStatus.SUBMITTED,
+            vendor_name=payload.vendor_name.strip() if payload.vendor_name else None,
+            invoice_number=payload.invoice_number.strip() if payload.invoice_number else None,
+            invoice_date=payload.invoice_date,
+            currency=payload.currency,
+            subtotal=payload.subtotal,
+            tax_amount=payload.tax_amount,
+            total_amount=payload.total_amount,
+            category=payload.category.strip().lower(),
+            description=payload.description,
+            fingerprint=fingerprint,
+        )
+        for item in payload.line_items:
+            claim.line_items.append(
+                ClaimLineItem(
+                    description=item.description,
+                    quantity=item.quantity,
+                    unit_price=item.unit_price,
+                    amount=item.amount,
+                    category=item.category.strip().lower() if item.category else None,
+                )
+            )
+
+        db.add(claim)
+        try:
+            db.flush()
+        except IntegrityError:
+            db.rollback()
+            if clean_key is not None:
+                existing = db.scalar(
+                    select(Claim)
+                    .where(Claim.submitter_id == submitter.id, Claim.idempotency_key == clean_key)
+                    .options(
+                        selectinload(Claim.line_items),
+                        selectinload(Claim.documents),
+                        selectinload(Claim.extracted_records),
+                    )
+                )
+                if existing is not None:
+                    return existing, False
+            raise
+
+        AuditService.record_event(
+            db,
+            event_type="claim.created",
+            actor_type=ActorType.USER,
+            actor_id=submitter.id,
+            claim_id=claim.id,
+            payload={
+                "claim_number": claim.claim_number,
+                "total_amount": str(claim.total_amount),
+                "currency": claim.currency,
+                "category": claim.category,
+            },
+        )
+
+        if payload.enqueue_processing:
+            job_id = queue.enqueue(
+                settings.claim_processing_queue,
+                {
+                    "claim_id": str(claim.id),
+                    "submitter_id": str(submitter.id),
+                    "idempotency_key": clean_key,
+                },
+            )
+            AuditService.record_event(
+                db,
+                event_type="claim.queued",
+                actor_type=ActorType.SYSTEM,
+                actor_id=submitter.id,
+                claim_id=claim.id,
+                payload={"queue": settings.claim_processing_queue, "job_id": job_id},
+            )
+
+        db.commit()
+        loaded = cls._load_claim_detail(db, claim.id)
+        assert loaded is not None
+        return loaded, True
+
+    @classmethod
+    def get_claim_for_actor(cls, db: Session, *, claim_id: UUID, actor: User) -> Claim:
+        """Fetch detailed claim after enforcing submitter/reviewer/admin RBAC."""
+        claim = cls._load_claim_detail(db, claim_id)
+        if claim is None:
+            raise NotFoundError(f"Claim '{claim_id}' not found.")
+        if (
+            claim.submitter_id != actor.id
+            and actor.role not in {UserRole.REVIEWER, UserRole.ADMIN}
+        ):
+            raise AuthorizationError("You do not have permission to view this claim.")
+        return claim
+
+    @staticmethod
+    def list_claims_for_actor(
+        db: Session,
+        *,
+        actor: User,
+        status: ClaimStatus | None = None,
+        category: str | None = None,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> tuple[list[Claim], int]:
+        """List claims visible to the actor with pagination and optional filters."""
+        base_stmt = select(Claim)
+        count_stmt = select(func.count(Claim.id))
+
+        if actor.role == UserRole.EMPLOYEE:
+            base_stmt = base_stmt.where(Claim.submitter_id == actor.id)
+            count_stmt = count_stmt.where(Claim.submitter_id == actor.id)
+
+        if status is not None:
+            base_stmt = base_stmt.where(Claim.status == status)
+            count_stmt = count_stmt.where(Claim.status == status)
+
+        if category is not None:
+            norm_cat = category.strip().lower()
+            base_stmt = base_stmt.where(Claim.category == norm_cat)
+            count_stmt = count_stmt.where(Claim.category == norm_cat)
+
+        total = int(db.scalar(count_stmt) or 0)
+        items = list(
+            db.scalars(
+                base_stmt.order_by(Claim.created_at.desc()).offset(offset).limit(limit)
+            ).all()
+        )
+        return items, total
+
+    @classmethod
+    def update_status(
+        cls,
+        db: Session,
+        *,
+        claim: Claim,
+        new_status: ClaimStatus,
+        actor_type: ActorType,
+        actor_id: UUID | None = None,
+        risk_level: RiskLevel | None = None,
+        reason: str | None = None,
+    ) -> Claim:
+        """Update claim status and record an append-only status transition audit event."""
+        previous_status = claim.status
+        claim.status = new_status
+        if risk_level is not None:
+            claim.risk_level = risk_level
+
+        AuditService.record_event(
+            db,
+            event_type="claim.status_changed",
+            actor_type=actor_type,
+            actor_id=actor_id,
+            claim_id=claim.id,
+            payload={
+                "previous_status": previous_status.value,
+                "new_status": new_status.value,
+                "risk_level": claim.risk_level.value if claim.risk_level else None,
+                "reason": reason,
+            },
+        )
+        db.commit()
+        loaded = cls._load_claim_detail(db, claim.id)
+        assert loaded is not None
+        return loaded
