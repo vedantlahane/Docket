@@ -1,0 +1,344 @@
+import openapi from "@/api/openapi.json";
+import { env, isFlagEnabled, readFeatureEnvOverride } from "@/lib/env";
+
+export type FeatureMode = "real" | "mock";
+
+export type FeatureKey =
+  | "auth"
+  | "rbac"
+  | "claim_submit"
+  | "claim_list_detail"
+  | "claim_findings"
+  | "document_retrieval"
+  | "human_decision"
+  | "policy_management"
+  | "structured_rules"
+  | "audit_events"
+  | "notifications"
+  | "policy_ingestion"
+  | "sse_stream"
+  | "manual_correction_resume"
+  | "clarification_roundtrip"
+  | "policy_chat"
+  | "workflow_trace"
+  | "failed_jobs_retry"
+  | "failure_simulation"
+  | "insights_metrics"
+  | "eval_runner"
+  | "audit_chain_verify"
+  | "fast_lane_batch";
+
+interface EndpointRequirement {
+  method: "get" | "post" | "put" | "patch" | "delete";
+  path: string;
+}
+
+export interface FeatureDefinition {
+  key: FeatureKey;
+  title: string;
+  envVar: string;
+  sectionRef: string;
+  requiredEndpoints: readonly EndpointRequirement[];
+  backendReady: boolean;
+  notes: string;
+}
+
+const openApiPaths = openapi.paths as Record<string, Record<string, unknown>>;
+
+function hasOpenApiEndpoint(method: EndpointRequirement["method"], path: string): boolean {
+  const pathEntry = openApiPaths[path];
+  if (!pathEntry) {
+    return false;
+  }
+  return Boolean(pathEntry[method]);
+}
+
+export const FEATURE_DEFINITIONS: readonly FeatureDefinition[] = [
+  {
+    key: "auth",
+    title: "Login / logout & profile",
+    envVar: "VITE_MOCK_AUTH",
+    sectionRef: "5.1",
+    requiredEndpoints: [
+      { method: "post", path: "/api/v1/auth/login" },
+      { method: "post", path: "/api/v1/auth/register" },
+      { method: "get", path: "/api/v1/auth/me" },
+    ],
+    backendReady: true,
+    notes: "Real JWT bearer auth; logout clears in-memory session client-side.",
+  },
+  {
+    key: "rbac",
+    title: "RBAC (employee, reviewer, admin)",
+    envVar: "VITE_MOCK_RBAC",
+    sectionRef: "5.2",
+    requiredEndpoints: [{ method: "post", path: "/api/v1/auth/users" }],
+    backendReady: true,
+    notes: "Server enforces RBAC via require_roles; admin user provisioning exists.",
+  },
+  {
+    key: "claim_submit",
+    title: "Claim submission with document upload",
+    envVar: "VITE_MOCK_CLAIM_SUBMIT",
+    sectionRef: "5.3",
+    requiredEndpoints: [
+      { method: "post", path: "/api/v1/claims" },
+      { method: "post", path: "/api/v1/claims/{claim_id}/documents" },
+    ],
+    backendReady: true,
+    notes: "Multipart upload via POST /claims/{id}/documents; no S3 presigned PUT endpoint.",
+  },
+  {
+    key: "claim_list_detail",
+    title: "Claim list and detail",
+    envVar: "VITE_MOCK_CLAIM_LIST_DETAIL",
+    sectionRef: "5.4",
+    requiredEndpoints: [
+      { method: "get", path: "/api/v1/claims" },
+      { method: "get", path: "/api/v1/claims/{claim_id}" },
+      { method: "get", path: "/api/v1/reviews/queue" },
+    ],
+    backendReady: true,
+    notes: "Offset pagination only (limit/offset); extracted_records lacks per-field bbox.",
+  },
+  {
+    key: "claim_findings",
+    title: "Findings and citations",
+    envVar: "VITE_MOCK_CLAIM_FINDINGS",
+    sectionRef: "5.5",
+    requiredEndpoints: [{ method: "get", path: "/api/v1/claims/{claim_id}/findings" }],
+    backendReady: true,
+    notes: "Citations omit effectiveDate/excerpt directly on AgentFindingOut.",
+  },
+  {
+    key: "document_retrieval",
+    title: "Document retrieval",
+    envVar: "VITE_MOCK_DOCUMENT_RETRIEVAL",
+    sectionRef: "5.6",
+    requiredEndpoints: [{ method: "get", path: "/api/v1/documents/{document_id}" }],
+    backendReady: true,
+    notes: "Streams document bytes with Bearer auth; no presigned download URL.",
+  },
+  {
+    key: "human_decision",
+    title: "Human decision with reason",
+    envVar: "VITE_MOCK_HUMAN_DECISION",
+    sectionRef: "5.7",
+    requiredEndpoints: [
+      { method: "post", path: "/api/v1/reviews/claims/{claim_id}/decision" },
+      { method: "get", path: "/api/v1/reviews/claims/{claim_id}/decisions" },
+    ],
+    backendReady: true,
+    notes: "Supports approve, reject, request_clarification, and escalate with notes.",
+  },
+  {
+    key: "policy_management",
+    title: "Policy upload, metadata & versions",
+    envVar: "VITE_MOCK_POLICY_MANAGEMENT",
+    sectionRef: "5.8",
+    requiredEndpoints: [
+      { method: "post", path: "/api/v1/policies" },
+      { method: "get", path: "/api/v1/policies" },
+      { method: "get", path: "/api/v1/policies/{policy_id}" },
+      { method: "post", path: "/api/v1/policies/{policy_id}/deactivate" },
+    ],
+    backendReady: true,
+    notes: "Full CRUD, version metadata, FAISS search, and deactivation supported.",
+  },
+  {
+    key: "structured_rules",
+    title: "Structured rules lookup & verification",
+    envVar: "VITE_MOCK_STRUCTURED_RULES",
+    sectionRef: "5.9",
+    requiredEndpoints: [
+      { method: "get", path: "/api/v1/rules" },
+      { method: "post", path: "/api/v1/rules" },
+      { method: "patch", path: "/api/v1/rules/{rule_id}" },
+      { method: "post", path: "/api/v1/rules/{rule_id}/verify" },
+    ],
+    backendReady: true,
+    notes: "PATCH updates rules in place instead of creating a new rule version.",
+  },
+  {
+    key: "audit_events",
+    title: "Audit events",
+    envVar: "VITE_MOCK_AUDIT_EVENTS",
+    sectionRef: "5.10",
+    requiredEndpoints: [{ method: "get", path: "/api/v1/audit/events" }],
+    backendReady: true,
+    notes: "Append-only events exist; AuditEventOut omits hash and prevHash.",
+  },
+  {
+    key: "notifications",
+    title: "Employee notifications",
+    envVar: "VITE_MOCK_NOTIFICATIONS",
+    sectionRef: "5.11",
+    requiredEndpoints: [
+      { method: "get", path: "/api/v1/notifications" },
+      { method: "post", path: "/api/v1/notifications/{notification_id}/read" },
+    ],
+    backendReady: true,
+    notes: "Real notification listing and mark-read endpoints exist.",
+  },
+  {
+    key: "policy_ingestion",
+    title: "Policy ingestion status & rule verify",
+    envVar: "VITE_MOCK_POLICY_INGESTION",
+    sectionRef: "5.12",
+    requiredEndpoints: [
+      { method: "post", path: "/api/v1/policies/{policy_id}/ingest" },
+      { method: "post", path: "/api/v1/worker/drain-policies" },
+    ],
+    backendReady: true,
+    notes: "Policy status transitions (uploaded/ingesting/indexed/failed) are real.",
+  },
+  {
+    key: "sse_stream",
+    title: "Live workflow status stream (SSE)",
+    envVar: "VITE_MOCK_SSE_STREAM",
+    sectionRef: "5.13",
+    requiredEndpoints: [{ method: "get", path: "/api/v1/claims/{claim_id}/stream" }],
+    backendReady: false,
+    notes: "No SSE endpoint; POST /claims/{id}/process runs synchronously.",
+  },
+  {
+    key: "manual_correction_resume",
+    title: "Manual correction + bbox + resume",
+    envVar: "VITE_MOCK_MANUAL_CORRECTION_RESUME",
+    sectionRef: "5.14",
+    requiredEndpoints: [
+      { method: "post", path: "/api/v1/reviews/claims/{claim_id}/manual-correction" },
+      { method: "post", path: "/api/v1/claims/{claim_id}/resume" },
+    ],
+    backendReady: false,
+    notes:
+      "manual-correction exists, but per-field bbox/confidence and auto-resume lack backend support.",
+  },
+  {
+    key: "clarification_roundtrip",
+    title: "Clarification reply round-trip",
+    envVar: "VITE_MOCK_CLARIFICATION_ROUNDTRIP",
+    sectionRef: "5.15",
+    requiredEndpoints: [{ method: "post", path: "/api/v1/claims/{claim_id}/clarification-reply" }],
+    backendReady: false,
+    notes: "No dedicated endpoint for employee text + file reply to clarification requests.",
+  },
+  {
+    key: "policy_chat",
+    title: "Policy chat (Why was this flagged?)",
+    envVar: "VITE_MOCK_POLICY_CHAT",
+    sectionRef: "5.16",
+    requiredEndpoints: [
+      { method: "get", path: "/api/v1/claims/{claim_id}/chat" },
+      { method: "post", path: "/api/v1/claims/{claim_id}/chat" },
+    ],
+    backendReady: false,
+    notes: "No claim-scoped RAG chat or conversation memory endpoint.",
+  },
+  {
+    key: "workflow_trace",
+    title: "Workflow trace timeline",
+    envVar: "VITE_MOCK_WORKFLOW_TRACE",
+    sectionRef: "5.17",
+    requiredEndpoints: [{ method: "get", path: "/api/v1/claims/{claim_id}/trace" }],
+    backendReady: false,
+    notes:
+      "No endpoint returning per-agent spans, tools, tokensIn/Out, retries, model, or usedFallback.",
+  },
+  {
+    key: "failed_jobs_retry",
+    title: "Failed jobs list and retry (DLQ)",
+    envVar: "VITE_MOCK_FAILED_JOBS_RETRY",
+    sectionRef: "5.18",
+    requiredEndpoints: [
+      { method: "get", path: "/api/v1/ops/jobs" },
+      { method: "post", path: "/api/v1/ops/jobs/{job_id}/retry" },
+    ],
+    backendReady: false,
+    notes: "No DLQ job listing or single-job retry endpoints.",
+  },
+  {
+    key: "failure_simulation",
+    title: "Admin failure simulation switch",
+    envVar: "VITE_MOCK_FAILURE_SIMULATION",
+    sectionRef: "5.19",
+    requiredEndpoints: [
+      { method: "get", path: "/api/v1/ops/failure-simulation" },
+      { method: "put", path: "/api/v1/ops/failure-simulation" },
+    ],
+    backendReady: false,
+    notes: "No backend failure-injection toggle for demoing retries and fallback LLM.",
+  },
+  {
+    key: "insights_metrics",
+    title: "Insights KPIs & evaluation metrics",
+    envVar: "VITE_MOCK_INSIGHTS_METRICS",
+    sectionRef: "5.20",
+    requiredEndpoints: [{ method: "get", path: "/api/v1/insights" }],
+    backendReady: false,
+    notes: "No aggregate KPIs, flagged-rate time series, or human-agreement endpoint.",
+  },
+  {
+    key: "eval_runner",
+    title: "Admin evaluation runner",
+    envVar: "VITE_MOCK_EVAL_RUNNER",
+    sectionRef: "5.21",
+    requiredEndpoints: [{ method: "post", path: "/api/v1/insights/evaluations/run" }],
+    backendReady: false,
+    notes: "No backend benchmark/evaluation trigger endpoint.",
+  },
+  {
+    key: "audit_chain_verify",
+    title: "Audit hash chain verification",
+    envVar: "VITE_MOCK_AUDIT_CHAIN_VERIFY",
+    sectionRef: "5.22",
+    requiredEndpoints: [{ method: "get", path: "/api/v1/audit/verify" }],
+    backendReady: false,
+    notes: "AuditEventOut lacks hash/prevHash; chain verification endpoint is absent.",
+  },
+  {
+    key: "fast_lane_batch",
+    title: "Fast-lane batch approval",
+    envVar: "VITE_MOCK_FAST_LANE_BATCH",
+    sectionRef: "5.23",
+    requiredEndpoints: [{ method: "post", path: "/api/v1/reviews/batch-approve" }],
+    backendReady: false,
+    notes: "No batch-approve endpoint for compliant claims.",
+  },
+];
+
+const FEATURE_MAP = new Map<FeatureKey, FeatureDefinition>(
+  FEATURE_DEFINITIONS.map((def) => [def.key, def]),
+);
+
+export function getFeatureMode(key: FeatureKey): FeatureMode {
+  if (isFlagEnabled(env.VITE_MOCK_MODE)) {
+    return "mock";
+  }
+
+  const def = FEATURE_MAP.get(key);
+  if (!def) {
+    return "mock";
+  }
+
+  const envOverride = readFeatureEnvOverride(def.envVar);
+  if (envOverride === true) {
+    return "mock";
+  }
+  if (envOverride === false && def.backendReady) {
+    return "real";
+  }
+
+  const openApiMatches = def.requiredEndpoints.every((req) =>
+    hasOpenApiEndpoint(req.method, req.path),
+  );
+  return def.backendReady && openApiMatches ? "real" : "mock";
+}
+
+export function isFeatureMocked(key: FeatureKey): boolean {
+  return getFeatureMode(key) === "mock";
+}
+
+export function isAnyMockEnabled(): boolean {
+  return FEATURE_DEFINITIONS.some((def) => isFeatureMocked(def.key));
+}

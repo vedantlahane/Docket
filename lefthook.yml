@@ -1,0 +1,12 @@
+pre-commit:
+  parallel: true
+  commands:
+    typecheck:
+      glob: "frontend/**/*.{ts,tsx}"
+      run: pnpm --dir frontend typecheck
+    lint:
+      glob: "frontend/**/*.{ts,tsx,css,json}"
+      run: pnpm --dir frontend lint
+    test:
+      glob: "frontend/src/**/*.{ts,tsx}"
+      run: pnpm --dir frontend test

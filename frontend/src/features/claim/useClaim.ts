@@ -1,0 +1,32 @@
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { docketPorts } from "@/api";
+import type { ReviewDecisionIn } from "@/api/schemas";
+
+export function useClaimDetailQuery(claimId: string) {
+  return useQuery({
+    queryKey: ["claims", "detail", claimId],
+    queryFn: () => docketPorts.claims.get(claimId),
+  });
+}
+
+export function useClaimFindingsQuery(claimId: string) {
+  return useQuery({
+    queryKey: ["claims", "findings", claimId],
+    queryFn: () => docketPorts.claims.getFindings(claimId),
+  });
+}
+
+export function useSubmitDecisionMutation(claimId: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (input: ReviewDecisionIn) => docketPorts.reviews.submitDecision(claimId, input),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["claims", "detail", claimId] });
+      void queryClient.invalidateQueries({ queryKey: ["reviews", "queue"] });
+      void queryClient.invalidateQueries({ queryKey: ["reviews", "decisions", claimId] });
+      void queryClient.invalidateQueries({ queryKey: ["ops"] });
+      void queryClient.invalidateQueries({ queryKey: ["audit"] });
+    },
+  });
+}

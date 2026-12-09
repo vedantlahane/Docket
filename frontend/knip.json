@@ -1,0 +1,20 @@
+{
+  "$schema": "https://unpkg.com/knip@6/schema.json",
+  "entry": [
+    "src/main.tsx",
+    "src/ui/index.ts",
+    "src/api/index.ts",
+    "src/api/ports/index.ts",
+    "src/api/schemas/index.ts",
+    "src/mocks/browser.ts",
+    "src/mocks/server.ts",
+    "src/routes/**/*.tsx",
+    "src/**/*.stories.tsx",
+    "scripts/**/*.ts",
+    ".storybook/*.ts",
+    ".storybook/*.tsx",
+    "e2e/**/*.ts"
+  ],
+  "project": ["src/**/*.{ts,tsx}", "scripts/**/*.ts", ".storybook/**/*.{ts,tsx}", "e2e/**/*.ts"],
+  "ignoreDependencies": ["tailwindcss", "tw-animate-css"]
+}

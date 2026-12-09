@@ -1,0 +1,103 @@
+{
+  "numTotalTestSuites": 2,
+  "numPassedTestSuites": 0,
+  "numFailedTestSuites": 2,
+  "numPendingTestSuites": 0,
+  "numTotalTests": 5,
+  "numPassedTests": 1,
+  "numFailedTests": 4,
+  "numPendingTests": 0,
+  "numTodoTests": 0,
+  "snapshot": {
+    "added": 0,
+    "failure": false,
+    "filesAdded": 0,
+    "filesRemoved": 0,
+    "filesRemovedList": [],
+    "filesUnmatched": 0,
+    "filesUpdated": 0,
+    "matched": 0,
+    "total": 0,
+    "unchecked": 0,
+    "uncheckedKeysByFile": [],
+    "unmatched": 0,
+    "updated": 0,
+    "didUpdate": false
+  },
+  "startTime": 1796851365682,
+  "success": false,
+  "testResults": [
+    {
+      "assertionResults": [
+        {
+          "ancestorTitles": ["Milestone 3: Submit, Processing Stream, and Fix Fields"],
+          "fullName": "Milestone 3: Submit, Processing Stream, and Fix Fields validates rejected file types and oversized files in Submit dropzone",
+          "status": "passed",
+          "title": "validates rejected file types and oversized files in Submit dropzone",
+          "duration": 281.85519999999997,
+          "failureMessages": [],
+          "meta": {},
+          "tags": [],
+          "benchmarks": []
+        },
+        {
+          "ancestorTitles": ["Milestone 3: Submit, Processing Stream, and Fix Fields"],
+          "fullName": "Milestone 3: Submit, Processing Stream, and Fix Fields runs sample batch through quality gate, highlights focused bbox in Fix fields, resumes stream, and flags hotel claim",
+          "status": "failed",
+          "title": "runs sample batch through quality gate, highlights focused bbox in Fix fields, resumes stream, and flags hotel claim",
+          "duration": 5036.26,
+          "failureMessages": [
+            "TestTimeoutError: Test timed out in 5000ms.\nIf this is a long-running test, pass a timeout value as the last argument or configure it globally with \"testTimeout\".\n    at task (file:///C:/Users/Admin/Desktop/Docket/frontend/node_modules/.pnpm/vitest@5.1.2_@types+node@24_1c7d11c5ef8b8fa5ea73322bfc7edca2/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:2763:43)\n    at Object.<anonymous> (file:///C:/Users/Admin/Desktop/Docket/frontend/node_modules/.pnpm/vitest@5.1.2_@types+node@24_1c7d11c5ef8b8fa5ea73322bfc7edca2/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:2780:16)\n    at Object.<anonymous> (file:///C:/Users/Admin/Desktop/Docket/frontend/node_modules/.pnpm/vitest@5.1.2_@types+node@24_1c7d11c5ef8b8fa5ea73322bfc7edca2/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:2549:28)\n    at chain (file:///C:/Users/Admin/Desktop/Docket/frontend/node_modules/.pnpm/vitest@5.1.2_@types+node@24_1c7d11c5ef8b8fa5ea73322bfc7edca2/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:1933:14)\n    at C:/Users/Admin/Desktop/Docket/frontend/src/__tests__/m3-submit-fix-fields.test.tsx:107:3\n    at file:///C:/Users/Admin/Desktop/Docket/frontend/node_modules/.pnpm/vitest@5.1.2_@types+node@24_1c7d11c5ef8b8fa5ea73322bfc7edca2/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:2844:52\n    at runWithSuite (file:///C:/Users/Admin/Desktop/Docket/frontend/node_modules/.pnpm/vitest@5.1.2_@types+node@24_1c7d11c5ef8b8fa5ea73322bfc7edca2/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:3330:8)\n    at Object.collect (file:///C:/Users/Admin/Desktop/Docket/frontend/node_modules/.pnpm/vitest@5.1.2_@types+node@24_1c7d11c5ef8b8fa5ea73322bfc7edca2/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:2844:22)\n    at Object.collect (file:///C:/Users/Admin/Desktop/Docket/frontend/node_modules/.pnpm/vitest@5.1.2_@types+node@24_1c7d11c5ef8b8fa5ea73322bfc7edca2/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:2849:51)\n    at process.processTicksAndRejections (node:internal/process/task_queues:103:5)"
+          ],
+          "meta": {},
+          "tags": [],
+          "benchmarks": []
+        },
+        {
+          "ancestorTitles": ["Milestone 3: Submit, Processing Stream, and Fix Fields"],
+          "fullName": "Milestone 3: Submit, Processing Stream, and Fix Fields shows employee confirmation message after clean upload",
+          "status": "failed",
+          "title": "shows employee confirmation message after clean upload",
+          "duration": 5030.0018,
+          "failureMessages": [
+            "TestTimeoutError: Test timed out in 5000ms.\nIf this is a long-running test, pass a timeout value as the last argument or configure it globally with \"testTimeout\".\n    at task (file:///C:/Users/Admin/Desktop/Docket/frontend/node_modules/.pnpm/vitest@5.1.2_@types+node@24_1c7d11c5ef8b8fa5ea73322bfc7edca2/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:2763:43)\n    at Object.<anonymous> (file:///C:/Users/Admin/Desktop/Docket/frontend/node_modules/.pnpm/vitest@5.1.2_@types+node@24_1c7d11c5ef8b8fa5ea73322bfc7edca2/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:2780:16)\n    at Object.<anonymous> (file:///C:/Users/Admin/Desktop/Docket/frontend/node_modules/.pnpm/vitest@5.1.2_@types+node@24_1c7d11c5ef8b8fa5ea73322bfc7edca2/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:2549:28)\n    at chain (file:///C:/Users/Admin/Desktop/Docket/frontend/node_modules/.pnpm/vitest@5.1.2_@types+node@24_1c7d11c5ef8b8fa5ea73322bfc7edca2/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:1933:14)\n    at C:/Users/Admin/Desktop/Docket/frontend/src/__tests__/m3-submit-fix-fields.test.tsx:155:3\n    at file:///C:/Users/Admin/Desktop/Docket/frontend/node_modules/.pnpm/vitest@5.1.2_@types+node@24_1c7d11c5ef8b8fa5ea73322bfc7edca2/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:2844:52\n    at runWithSuite (file:///C:/Users/Admin/Desktop/Docket/frontend/node_modules/.pnpm/vitest@5.1.2_@types+node@24_1c7d11c5ef8b8fa5ea73322bfc7edca2/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:3330:8)\n    at Object.collect (file:///C:/Users/Admin/Desktop/Docket/frontend/node_modules/.pnpm/vitest@5.1.2_@types+node@24_1c7d11c5ef8b8fa5ea73322bfc7edca2/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:2844:22)\n    at Object.collect (file:///C:/Users/Admin/Desktop/Docket/frontend/node_modules/.pnpm/vitest@5.1.2_@types+node@24_1c7d11c5ef8b8fa5ea73322bfc7edca2/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:2849:51)\n    at process.processTicksAndRejections (node:internal/process/task_queues:103:5)"
+          ],
+          "meta": {},
+          "tags": [],
+          "benchmarks": []
+        },
+        {
+          "ancestorTitles": ["Milestone 3: Submit, Processing Stream, and Fix Fields"],
+          "fullName": "Milestone 3: Submit, Processing Stream, and Fix Fields falls back to TanStack Query polling when SSE returns 404",
+          "status": "failed",
+          "title": "falls back to TanStack Query polling when SSE returns 404",
+          "duration": 5033.9882,
+          "failureMessages": [
+            "TestTimeoutError: Test timed out in 5000ms.\nIf this is a long-running test, pass a timeout value as the last argument or configure it globally with \"testTimeout\".\n    at task (file:///C:/Users/Admin/Desktop/Docket/frontend/node_modules/.pnpm/vitest@5.1.2_@types+node@24_1c7d11c5ef8b8fa5ea73322bfc7edca2/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:2763:43)\n    at Object.<anonymous> (file:///C:/Users/Admin/Desktop/Docket/frontend/node_modules/.pnpm/vitest@5.1.2_@types+node@24_1c7d11c5ef8b8fa5ea73322bfc7edca2/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:2780:16)\n    at Object.<anonymous> (file:///C:/Users/Admin/Desktop/Docket/frontend/node_modules/.pnpm/vitest@5.1.2_@types+node@24_1c7d11c5ef8b8fa5ea73322bfc7edca2/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:2549:28)\n    at chain (file:///C:/Users/Admin/Desktop/Docket/frontend/node_modules/.pnpm/vitest@5.1.2_@types+node@24_1c7d11c5ef8b8fa5ea73322bfc7edca2/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:1933:14)\n    at C:/Users/Admin/Desktop/Docket/frontend/src/__tests__/m3-submit-fix-fields.test.tsx:186:3\n    at file:///C:/Users/Admin/Desktop/Docket/frontend/node_modules/.pnpm/vitest@5.1.2_@types+node@24_1c7d11c5ef8b8fa5ea73322bfc7edca2/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:2844:52\n    at runWithSuite (file:///C:/Users/Admin/Desktop/Docket/frontend/node_modules/.pnpm/vitest@5.1.2_@types+node@24_1c7d11c5ef8b8fa5ea73322bfc7edca2/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:3330:8)\n    at Object.collect (file:///C:/Users/Admin/Desktop/Docket/frontend/node_modules/.pnpm/vitest@5.1.2_@types+node@24_1c7d11c5ef8b8fa5ea73322bfc7edca2/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:2844:22)\n    at Object.collect (file:///C:/Users/Admin/Desktop/Docket/frontend/node_modules/.pnpm/vitest@5.1.2_@types+node@24_1c7d11c5ef8b8fa5ea73322bfc7edca2/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:2849:51)\n    at process.processTicksAndRejections (node:internal/process/task_queues:103:5)"
+          ],
+          "meta": {},
+          "tags": [],
+          "benchmarks": []
+        },
+        {
+          "ancestorTitles": ["Milestone 3: Submit, Processing Stream, and Fix Fields"],
+          "fullName": "Milestone 3: Submit, Processing Stream, and Fix Fields shows Try again recovery when stream emits error and succeeds on retry",
+          "status": "failed",
+          "title": "shows Try again recovery when stream emits error and succeeds on retry",
+          "duration": 1300.3529999999992,
+          "failureMessages": [
+            "Error: Unable to find role=\"button\" and name \"Try again\"\n\nIgnored nodes: comments, script, style\n\u001b[36m<body>\u001b[39m\n  \u001b[36m<div>\u001b[39m\n    \u001b[36m<div\u001b[39m\n      \u001b[33mclass\u001b[39m=\u001b[32m\"min-h-screen bg-paper text-ink\"\u001b[39m\n    \u001b[36m>\u001b[39m\n      \u001b[36m<a\u001b[39m\n        \u001b[33mclass\u001b[39m=\u001b[32m\"sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:bg-ink focus:px-4 focus:py-2 focus:text-paper\"\u001b[39m\n        \u001b[33mhref\u001b[39m=\u001b[32m\"#main-content\"\u001b[39m\n      \u001b[36m>\u001b[39m\n        \u001b[0mSkip to content\u001b[0m\n      \u001b[36m</a>\u001b[39m\n      \u001b[36m<header\u001b[39m\n        \u001b[33mclass\u001b[39m=\u001b[32m\"border-b border-line\"\u001b[39m\n      \u001b[36m>\u001b[39m\n        \u001b[36m<div\u001b[39m\n          \u001b[33mclass\u001b[39m=\u001b[32m\"mx-auto flex max-w-table flex-wrap items-center justify-between gap-4 px-4 py-2\"\u001b[39m\n        \u001b[36m>\u001b[39m\n          \u001b[36m<a\u001b[39m\n            \u001b[33mclass\u001b[39m=\u001b[32m\"inline-flex min-h-11 items-center text-body font-semibold text-ink focus-visible:outline-2 focus-visible:outline-ink focus-visible:outline-offset-2\"\u001b[39m\n            \u001b[33mhref\u001b[39m=\u001b[32m\"/queue\"\u001b[39m\n          \u001b[36m>\u001b[39m\n            \u001b[0mDocket\u001b[0m\n          \u001b[36m</a>\u001b[39m\n          \u001b[36m<nav\u001b[39m\n            \u001b[33maria-label\u001b[39m=\u001b[32m\"Primary\"\u001b[39m\n            \u001b[33mclass\u001b[39m=\u001b[32m\"flex flex-wrap items-center gap-6\"\u001b[39m\n          \u001b[36m>\u001b[39m\n            \u001b[36m<a\u001b[39m\n              \u001b[33mclass\u001b[39m=\u001b[32m\"inline-flex min-h-11 items-center gap-1.5 transition-colors duration-150 ease-out underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ink focus-visible:outline-offset-2 text-ink-2 hover:text-ink cursor-pointer\"\u001b[39m\n              \u001b[33mhref\u001b[39m=\u001b[32m\"/queue\"\u001b[39m\n            \u001b[36m>\u001b[39m\n              \u001b[0mQueue\u001b[0m\n            \u001b[36m</a>\u001b[39m\n            \u001b[36m<a\u001b[39m\n              \u001b[33maria-current\u001b[39m=\u001b[32m\"page\"\u001b[39m\n              \u001b[33mclass\u001b[39m=\u001b[32m\"inline-flex min-h-11 items-center gap-1.5 transition-colors duration-150 ease-out underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ink focus-visible:outline-offset-2 font-semibold text-ink underline cursor-pointer active\"\u001b[39m\n              \u001b[33mdata-status\u001b[39m=\u001b[32m\"active\"\u001b[39m\n              \u001b[33mhref\u001b[39m=\u001b[32m\"/submit\"\u001b[39m\n            \u001b[36m>\u001b[39m\n              \u001b[0mSubmit\u001b[0m\n            \u001b[36m</a>\u001b[39m\n            \u001b[36m<a\u001b[39m\n              \u001b[33mclass\u001b[39m=\u001b[32m\"inline-flex min-h-11 items-center gap-1.5 transition-colors duration-150 ease-out underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ink focus-visible:outline-offset-2 text-ink-2 hover:text-ink cursor-pointer\"\u001b[39m\n              \u001b[33mhref\u001b[39m=\u001b[32m\"/insights\"\u001b[39m\n            \u001b[36m>\u001b[39m\n              \u001b[0mInsights\u001b[0m\n            \u001b[36m</a>\u001b[39m\n            \u001b[36m<a\u001b[39m\n              \u001b[33mclass\u001b[39m=\u001b[32m\"inline-flex min-h-11 items-center gap-1.5 transition-colors duration-150 ease-out underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-ink focus-visible:outline-offset-2 text-ink-2 hover:text-ink cursor-pointer\"\u001b[39m\n              \u001b[33mhref\u001b[39m=\u001b[32m\"/log\"\u001b[39m\n            \u001b[36m>\u001b[39m\n              \u001b[0mLog\u001b[0m\n            \u001b[36m</a>\u001b[39m\n            \u001b[36m<button\u001b[39m\n              \u001b[33mclass\u001b[39m=\u001b[32m\"inline-flex min-h-11 cursor-pointer items-center text-body text-ink-2 underline-offset-4 hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-ink focus-visible:outline-offset-2\"\u001b[39m\n              \u001b[33mtype\u001b[39m=\u001b[32m\"button\"\u001b[39m\n            \u001b[36m>\u001b[39m\n              \u001b[0mRohan Kapoor\u001b[0m\n            \u001b[36m</button>\u001b[39m\n          \u001b[36m</nav>\u001b[39m\n        \u001b[36m</div>\u001b[39m\n      \u001b[36m</header>\u001b[39m\n      \u001b[36m<main\u001b[39m\n        \u001b[33mclass\u001b[39m=\u001b[32m\"mx-auto max-w-column px-4 pt-24 pb-32\"\u001b[39m\n        \u001b[33mid\u001b[39m=\u001b[32m\"main-content\"\u001b[39m\n      \u001b[36m>\u001b[39m\n        \u001b[36m<section\u001b[39m\n          \u001b[33mclass\u001b[39m=\u001b[32m\"space-y-12\"\u001b[39m\n        \u001b[36m>\u001b[39m\n          \u001b[36m<header\u001b[39m\n            \u001b[33mclass\u001b[39m=\u001b[32m\"space-y-2\"\u001b[39m\n          \u001b[36m>\u001b[39m\n            \u001b[36m<div\u001b[39m\n              \u001b[33mclass\u001b[39m=\u001b[32m\"flex flex-wrap items-baseline gap-4\"\u001b[39m\n            \u001b[36m>\u001b[39m\n              \u001b[36m<h1\u001b[39m\n                \u001b[33mclass\u001b[39m=\u001b[32m\"text-value font-semibold text-ink\"\u001b[39m\n              \u001b[36m>\u001b[39m\n                \u001b[0mWhat are you sending?\u001b[0m\n              \u001b[36m</h1>\u001b[39m\n              \u001b[36m<span\u001b[39m\n                \u001b[33mclass\u001b[39m=\u001b[32m\"font-mono lowercase text-ink-2 select-none\"\u001b[39m\n                \u001b[33mtitle\u001b[39m=\u001b[32m\"Mocked endpoint (see docs/BACKEND_GAPS.md)\"\u001b[39m\n              \u001b[36m>\u001b[39m\n                \u001b[0mmock\u001b[0m\n              \u001b[36m</span>\u001b[39m\n            \u001b[36m</div>\u001b[39m\n          \u001b[36m</header>\u001b[39m\n          \u001b[36m<div\u001b[39m\n            \u001b[33mclass\u001b[39m=\u001b[32m\"space-y-8\"\u001b[39m\n          \u001b[36m>\u001b[39m\n            \u001b[36m<div\u001b[39m\n              \u001b[33mclass\u001b[39m=\u001b[32m\"space-y-3\"\u001b[39m\n            \u001b[36m>\u001b[39m\n              \u001b[36m<div\u001b[39m\n                \u001b[33mclass\u001b[39m=\u001b[32m\"border transition-colors duration-150 border-line bg-paper\"\u001b[39m\n                \u001b[33mrole\u001b[39m=\u001b[32m\"presentation\"\u001b[39m\n              \u001b[36m>\u001b[39m\n                \u001b[36m<input\u001b[39m\n                  \u001b[33maccept\u001b[39m=\u001b[32m\"application/pdf,.pdf,image/jpeg,.jpg,.jpeg,image/png,.png\"\u001b[39m\n                  \u001b[33maria-label\u001b[39m=\u001b[32m\"Choose invoice files\"\u001b[39m\n                  \u001b[33mmultiple\u001b[39m=\u001b[32m\"\"\u001b[39m\n                  \u001b[33mstyle\u001b[39m=\u001b[32m\"border: 0px; display: block; height: 0px; margin: 0px; max-width: 0px; opacity: 0; overflow: hidden; padding: 0px; width: 0px;\"\u001b[39m\n                  \u001b[33mtabindex\u001b[39m=\u001b[32m\"-1\"\u001b[39m\n                  \u001b[33mtype\u001b[39m=\u001b[32m\"file\"\u001b[39m\n                \u001b[36m/>\u001b[39m\n                \u001b[36m<button\u001b[39m\n                  \u001b[33mclass\u001b[39m=\u001b[32m\"flex w-full cursor-pointer flex-col items-start justify-center p-8 text-left focus-visible:outline-2 focus-visible:outline-ink focus-visible:outline-offset-2 min-h-32\"\u001b[39m\n                  \u001b[33mtype\u001b[39m=\u001b[32m\"button\"\u001b[39m\n                \u001b[36m>\u001b[39m\n                  \u001b[36m<span\u001b[39m\n                    \u001b[33mclass\u001b[39m=\u001b[32m\"text-lead text-ink\"\u001b[39m\n                  \u001b[36m>\u001b[39m\n                    \u001b[0mDrop invoices here.\u001b[0m\n                  \u001b[36m</span>\u001b[39m\n                  \u001b[36m<span\u001b[39m\n                    \u001b[33mclass\u001b[39m=\u001b[32m\"mt-2 text-body text-ink-2\"\u001b[39m\n                  \u001b[36m>\u001b[39m\n                    \u001b[0mClick or drop PDF, JPG, or PNG files (up to 10 MB each).\u001b[0m\n                  \u001b[36m</span>\u001b[39m\n                \u001b[36m</button>\u001b[39m\n              \u001b[36m</div>\u001b[39m\n              \u001b[36m<div>\u001b[39m\n                \u001b[36m<button\u001b[39m\n                  \u001b[33mclass\u001b[39m=\u001b[32m\"inline-flex items-center justify-center gap-2 whitespace-nowrap font-normal transition-opacity duration-150 ease-out cursor-pointer focus-visible:outline-2 focus-visible:outline-ink focus-visible:outline-offset-2 disabled:pointer-events-none disabled:cursor-not-allowed bg-transparent text-ink rounded-none border border-transparent hover:bg-paper-2 active:bg-paper-2 disabled:text-ink-3 min-h-11 px-4\"\u001b[39m\n                  \u001b[33mtype\u001b[39m=\u001b[32m\"button\"\u001b[3...\n    at waitForWrapper (C:\\Users\\Admin\\Desktop\\Docket\\frontend\\node_modules\\.pnpm\\@testing-library+dom@10.4.2\\node_modules\\@testing-library\\dom\\dist\\wait-for.js:163:27)\n    at C:/Users/Admin/Desktop/Docket/frontend/src/__tests__/m3-submit-fix-fields.test.tsx:274:11\n    at async file:///C:/Users/Admin/Desktop/Docket/frontend/node_modules/.pnpm/vitest@5.1.2_@types+node@24_1c7d11c5ef8b8fa5ea73322bfc7edca2/node_modules/vitest/dist/chunks/run.zBhXlcZQ.js:2864:20"
+          ],
+          "meta": {},
+          "tags": [],
+          "benchmarks": []
+        }
+      ],
+      "startTime": 1796851373703,
+      "endTime": 1796851390385.353,
+      "status": "failed",
+      "message": "",
+      "name": "C:/Users/Admin/Desktop/Docket/frontend/src/__tests__/m3-submit-fix-fields.test.tsx"
+    }
+  ]
+}
