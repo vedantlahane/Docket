@@ -1,5 +1,31 @@
+import { useSyncExternalStore } from "react";
 import { OPENAPI_PATHS } from "@/api/generated/openapi-paths";
 import { env, isFlagEnabled, readFeatureEnvOverride } from "@/lib/env";
+
+let runtimeMockModeOverride: boolean | null = null;
+const mockOverrideListeners = new Set<() => void>();
+
+export function setRuntimeMockMode(enabled: boolean | null): void {
+  runtimeMockModeOverride = enabled;
+  for (const listener of mockOverrideListeners) {
+    listener();
+  }
+}
+
+function getRuntimeMockMode(): boolean | null {
+  return runtimeMockModeOverride;
+}
+
+function subscribeRuntimeMockMode(callback: () => void): () => void {
+  mockOverrideListeners.add(callback);
+  return () => {
+    mockOverrideListeners.delete(callback);
+  };
+}
+
+export function useRuntimeMockMode(): boolean | null {
+  return useSyncExternalStore(subscribeRuntimeMockMode, getRuntimeMockMode, getRuntimeMockMode);
+}
 
 export type FeatureMode = "real" | "mock";
 
@@ -310,8 +336,18 @@ const FEATURE_MAP = new Map<FeatureKey, FeatureDefinition>(
 );
 
 export function getFeatureMode(key: FeatureKey): FeatureMode {
-  if (isFlagEnabled(env.VITE_MOCK_MODE)) {
+  if (runtimeMockModeOverride === true || isFlagEnabled(env.VITE_MOCK_MODE)) {
     return "mock";
+  }
+  if (runtimeMockModeOverride === false) {
+    const def = FEATURE_MAP.get(key);
+    if (!def) {
+      return "mock";
+    }
+    const openApiMatches = def.requiredEndpoints.every((req) =>
+      hasOpenApiEndpoint(req.method, req.path),
+    );
+    return def.backendReady && openApiMatches ? "real" : "mock";
   }
 
   const def = FEATURE_MAP.get(key);

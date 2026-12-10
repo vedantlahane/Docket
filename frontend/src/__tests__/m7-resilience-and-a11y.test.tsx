@@ -1,13 +1,16 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { HttpResponse, http } from "msw";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { formatApiError } from "@/api/client";
 import * as features from "@/api/features";
 import { OPENAPI_PATHS } from "@/api/generated/openapi-paths";
 import openapiSpec from "@/api/openapi.json";
+import { realAuthAdapter } from "@/api/real/auth.real";
 import { useAuthStore } from "@/lib/auth";
-import { setMockLatencyRange } from "@/mocks/config";
+import { setMockEnforceFeatureFlags, setMockLatencyRange } from "@/mocks/config";
 import { db } from "@/mocks/db";
 import { ensureMockSeeded } from "@/mocks/seed";
 import { mockServer } from "@/mocks/server";
@@ -65,6 +68,8 @@ describe("Milestone 7 resilience, offline banner, stale data fallback, and contr
   afterEach(() => {
     mockServer.resetHandlers();
     vi.restoreAllMocks();
+    features.setRuntimeMockMode(null);
+    setMockEnforceFeatureFlags(false);
     Object.defineProperty(window.navigator, "onLine", {
       configurable: true,
       value: true,
@@ -233,5 +238,88 @@ describe("Milestone 7 resilience, offline banner, stale data fallback, and contr
       }
     }
     expect(Object.keys(OPENAPI_PATHS).length).toBeGreaterThan(0);
+  });
+
+  it("formats schema mismatch errors into a plain sentence instead of raw Zod JSON", async () => {
+    const user = userEvent.setup();
+    vi.restoreAllMocks();
+
+    mockServer.use(
+      http.post("*/api/v1/auth/login", () =>
+        HttpResponse.json({
+          access_token: "jwt-123",
+          token_type: "bearer",
+          expires_in_seconds: 3600,
+          user: { id: "u-1", email: "user@example.com", role: "admin" },
+        }),
+      ),
+    );
+
+    await renderAppAt("/login");
+    await user.type(screen.getByLabelText(/Email/), "user@example.com");
+    await user.type(screen.getByLabelText(/Password/), "secret123");
+    await user.click(screen.getByRole("button", { name: /^Sign in$/i }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("alert")).toHaveTextContent(
+        "Received an unexpected response format from the server.",
+      );
+    });
+    expect(screen.getByRole("alert").textContent).not.toContain('"invalid_type"');
+
+    const mapped = formatApiError(new TypeError("Failed to fetch"));
+    expect(mapped.message).toBe("Could not reach the API server.");
+  });
+
+  it("keeps auth mock accounts hidden in real mode and allows switching into mock demo mode", async () => {
+    const user = userEvent.setup();
+    vi.restoreAllMocks();
+    setMockEnforceFeatureFlags(true);
+
+    await renderAppAt("/login");
+
+    expect(screen.queryByRole("button", { name: "Sign in as admin" })).not.toBeInTheDocument();
+    const switchBtn = screen.getByRole("button", { name: "Use mock demo data" });
+    await user.click(switchBtn);
+
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Sign in as admin" })).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole("button", { name: "Sign in as admin" }));
+
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: "What's waiting for me?" })).toBeInTheDocument();
+    });
+  });
+
+  it("parses snake_case FastAPI login responses cleanly in realAuthAdapter", async () => {
+    mockServer.use(
+      http.post("*/api/v1/auth/login", () =>
+        HttpResponse.json({
+          access_token: "real-jwt-token",
+          token_type: "bearer",
+          expires_in_seconds: 3600,
+          user: {
+            id: "11111111-1111-4111-8111-111111111111",
+            email: "admin@company.com",
+            full_name: "Priya Nair",
+            role: "admin",
+            is_active: true,
+            created_at: "2026-12-01T10:00:00Z",
+          },
+        }),
+      ),
+    );
+
+    const token = await realAuthAdapter.login({
+      email: "admin@company.com",
+      password: "Password123!",
+    });
+
+    expect(token.accessToken).toBe("real-jwt-token");
+    expect(token.user.fullName).toBe("Priya Nair");
+    expect(token.user.isActive).toBe(true);
+    expect(token.user.createdAt).toBe("2026-12-01T10:00:00Z");
   });
 });

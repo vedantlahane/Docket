@@ -1,4 +1,4 @@
-"""FAISS vector store replacing ChromaDB for versioned policy embeddings."""
+"""FAISS vector store for versioned policy chunk embeddings."""
 
 from __future__ import annotations
 

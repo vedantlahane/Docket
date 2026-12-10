@@ -6,7 +6,7 @@ Implementation of **Part 1**, **Part 2**, **Part 3**, and **Part 4** of the Dock
 
 - **Backend API & RBAC** (`FastAPI`, JWT auth, role guards for `employee`, `reviewer`, and `admin`)
 - **Relational Data Models** (`SQLAlchemy` supporting PostgreSQL and local SQLite fallback)
-- **Core Services**: `ClaimService`, `DocumentService`, `ReviewService`, `PolicyService` (**FAISS** replacing ChromaDB), `RuleService`, `NotificationService`, and append-only `AuditService`
+- **Core Services**: `ClaimService`, `DocumentService`, `ReviewService`, `PolicyService` (**FAISS** vector store), `RuleService`, `NotificationService`, and append-only `AuditService`
 
 ## Part 2: Async Worker, LangGraph Orchestrator & Parallel Audit Agents
 

@@ -18,8 +18,8 @@ Docket is an automated expense-claim audit and policy-compliance platform combin
 | **Part 4: React + TypeScript Web App** | Implemented | Vite + React 18 + TypeScript SPA (`AuthPage`, `ClaimsPage`, `ReviewQueuePage`, `PolicyManagementPage`), typed API client, Vitest specs & Vite production bundle |
 | **Part 5: Containerization & AWS Deployment** | Folder skeleton only | Empty directories created under `deploy/` (`docker/`, `nginx/`, `aws/`, `backups/`); Dockerfiles, Compose, Nginx config, and AWS scripts are not yet written |
 
-> **Architecture Deviations from Original Diagram**:
-> - **ChromaDB replaced with FAISS**: Policy chunk vectors use `faiss.IndexIDMap2(faiss.IndexFlatIP)` persisted to disk rather than ChromaDB.
+> **Architecture Notes**:
+> - **FAISS Vector Store**: Policy chunk vectors use `faiss.IndexIDMap2(faiss.IndexFlatIP)` persisted to disk and backed by SQL chunk metadata.
 > - **Local-first adapters**: SQLite, local disk object storage, in-memory queue/cache, `LocalHashEmbeddingProvider`, and `DeterministicFallbackLLMProvider` run out of the box without Docker or external API keys, while PostgreSQL, AWS S3, Redis, OpenAI, and Gemini adapters are selectable via `.env`.
 
 ---

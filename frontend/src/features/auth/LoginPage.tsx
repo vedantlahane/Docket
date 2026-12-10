@@ -1,7 +1,8 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useNavigate } from "@tanstack/react-router";
 import { useForm } from "react-hook-form";
-import { DocketApiError } from "@/api/client";
+import { formatApiError } from "@/api/client";
+import { isFeatureMocked, setRuntimeMockMode, useRuntimeMockMode } from "@/api/features";
 import { type LoginIn, LoginInSchema } from "@/api/schemas";
 import { useLoginMutation } from "@/features/auth/useAuth";
 import { getHomeRouteForRole, type UserRole } from "@/lib/auth";
@@ -33,6 +34,8 @@ const DEMO_CREDENTIALS: Record<UserRole, { email: string; password: string; labe
 export function LoginPage({ redirectTo }: { redirectTo?: string }) {
   const navigate = useNavigate();
   const loginMutation = useLoginMutation();
+  useRuntimeMockMode();
+  const authMocked = isFeatureMocked("auth");
   const allowDemo = isFlagEnabled(env.VITE_DEMO_MODE) || isFlagEnabled(env.VITE_MOCK_MODE);
 
   const form = useForm<LoginIn>({
@@ -74,17 +77,24 @@ export function LoginPage({ redirectTo }: { redirectTo?: string }) {
   };
 
   const apiError = loginMutation.error;
-  const errorMessage =
-    apiError instanceof DocketApiError
-      ? apiError.message
-      : apiError instanceof Error
-        ? apiError.message
-        : null;
-  const requestId = apiError instanceof DocketApiError ? apiError.requestId : undefined;
+  const formattedError = apiError ? formatApiError(apiError) : null;
+  const errorMessage = formattedError?.message ?? null;
+  const requestId = formattedError?.requestId;
+
+  const enableMockDemoMode = async () => {
+    setRuntimeMockMode(true);
+    const { startMockWorker } = await import("@/mocks/browser");
+    await startMockWorker();
+    loginMutation.reset();
+  };
 
   return (
     <section className="space-y-12">
-      <PageTitle title="Sign in" subtitle="Docket expense-audit workbench." mockFeature="auth" />
+      <PageTitle
+        title="Sign in"
+        subtitle="Docket expense-audit workbench."
+        mockFeature={authMocked ? "auth" : undefined}
+      />
 
       <form onSubmit={onSubmit} noValidate className="space-y-6">
         <Field id="login-email" label="Email" error={form.formState.errors.email?.message} required>
@@ -128,7 +138,7 @@ export function LoginPage({ redirectTo }: { redirectTo?: string }) {
         </Button>
       </form>
 
-      {allowDemo ? (
+      {allowDemo && authMocked ? (
         <>
           <Hairline />
           <div className="space-y-4">
@@ -145,6 +155,16 @@ export function LoginPage({ redirectTo }: { redirectTo?: string }) {
                 </Button>
               ))}
             </div>
+          </div>
+        </>
+      ) : allowDemo && !authMocked ? (
+        <>
+          <Hairline />
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <p className="text-body text-ink-2">Testing without the local backend?</p>
+            <Button variant="text" size="compact" onClick={() => void enableMockDemoMode()}>
+              Use mock demo data
+            </Button>
           </div>
         </>
       ) : null}

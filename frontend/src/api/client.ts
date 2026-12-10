@@ -1,4 +1,5 @@
 import createClient, { type Middleware } from "openapi-fetch";
+import { z } from "zod";
 import type { paths } from "@/api/generated/schema";
 import { ApiErrorPayloadSchema } from "@/api/schemas/common";
 import { useAuthStore } from "@/lib/auth";
@@ -30,10 +31,11 @@ export class DocketApiError extends Error {
 
 function getApiBaseUrl(): string {
   const configured = env.VITE_API_URL.replace(/\/+$/, "");
-  if (configured.endsWith("/api/v1")) {
-    return configured.slice(0, -"/api/v1".length) || "";
+  const root = configured.endsWith("/api/v1") ? configured.slice(0, -"/api/v1".length) : configured;
+  if (!root && typeof window !== "undefined" && window.location?.origin?.startsWith("http")) {
+    return window.location.origin;
   }
-  return configured;
+  return root;
 }
 
 export function resolveApiUrl(path: string): string {
@@ -84,6 +86,32 @@ export async function parseErrorResponse(response: Response): Promise<DocketApiE
   return new DocketApiError(response.statusText || "Request failed.", {
     status: response.status,
   });
+}
+
+export function formatApiError(
+  error: unknown,
+  fallback = "Request failed.",
+): { message: string; requestId?: string } {
+  if (error instanceof DocketApiError) {
+    return { message: error.message, requestId: error.requestId };
+  }
+  if (error instanceof z.ZodError) {
+    return {
+      message: "Received an unexpected response format from the server.",
+    };
+  }
+  if (error instanceof TypeError) {
+    return {
+      message: "Could not reach the API server.",
+    };
+  }
+  if (error instanceof Error) {
+    if (/failed to fetch|networkerror|load failed/i.test(error.message)) {
+      return { message: "Could not reach the API server." };
+    }
+    return { message: error.message || fallback };
+  }
+  return { message: fallback };
 }
 
 const authMiddleware: Middleware = {

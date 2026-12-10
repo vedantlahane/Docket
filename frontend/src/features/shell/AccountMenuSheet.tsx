@@ -1,4 +1,5 @@
 import { useNavigate } from "@tanstack/react-router";
+import { isFeatureMocked, useRuntimeMockMode } from "@/api/features";
 import { useLoginMutation, useLogoutMutation } from "@/features/auth/useAuth";
 import { getHomeRouteForRole, type UserRole, useAuthStore } from "@/lib/auth";
 import { type ThemePreference, useThemeStore } from "@/lib/theme";
@@ -29,6 +30,8 @@ export function AccountMenuSheet({ open, onOpenChange, allowDemoSwitch }: Accoun
   const setShortcutsOpen = useUiStore((state) => state.setShortcutsOpen);
   const theme = useThemeStore((state) => state.theme);
   const setTheme = useThemeStore((state) => state.setTheme);
+  useRuntimeMockMode();
+  const authMocked = isFeatureMocked("auth");
 
   const switchDemoAccount = async (role: UserRole) => {
     const creds = DEMO_ACCOUNTS[role];
@@ -92,7 +95,7 @@ export function AccountMenuSheet({ open, onOpenChange, allowDemoSwitch }: Accoun
             </button>
           </div>
 
-          {allowDemoSwitch ? (
+          {allowDemoSwitch && authMocked ? (
             <>
               <Hairline />
               <div className="space-y-3">

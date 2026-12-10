@@ -5,6 +5,7 @@ export interface MockRuntimeControls {
   maxLatencyMs: number;
   errorRate: number;
   timeoutRate: number;
+  enforceFeatureFlags: boolean;
   failureSimulation: FailureSimulationConfig;
 }
 
@@ -18,12 +19,17 @@ export const mockRuntimeControls: MockRuntimeControls = {
   maxLatencyMs: isTestEnv ? 0 : 1200,
   errorRate: 0,
   timeoutRate: 0,
+  enforceFeatureFlags: false,
   failureSimulation: {
     enabled: false,
     agent: "policy_rag",
     mode: "transient",
   },
 };
+
+export function setMockEnforceFeatureFlags(enforce: boolean): void {
+  mockRuntimeControls.enforceFeatureFlags = enforce;
+}
 
 export function setMockLatencyRange(minMs: number, maxMs: number): void {
   mockRuntimeControls.minLatencyMs = Math.max(0, minMs);
