@@ -46,3 +46,9 @@ class TokenOut(BaseModel):
     token_type: str = "bearer"
     expires_in_seconds: int
     user: UserOut
+
+
+class LogoutOut(BaseModel):
+    """Logout confirmation response."""
+
+    status: str = "logged_out"

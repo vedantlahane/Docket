@@ -1,21 +1,37 @@
-"""Authentication, user provisioning, and RBAC helpers."""
+"""Authentication, user provisioning, rotating refresh sessions, and RBAC helpers."""
 
 from __future__ import annotations
 
-from sqlalchemy import func, select
+from datetime import timedelta
+from uuid import uuid4
+
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from backend.app.core.config import Settings
-from backend.app.core.exceptions import AuthenticationError, AuthorizationError, ConflictError
-from backend.app.core.security import create_access_token, hash_password, verify_password
-from backend.app.db.models import User
+from backend.app.core.exceptions import (
+    AccountLockedError,
+    AuthenticationError,
+    AuthorizationError,
+    ConflictError,
+)
+from backend.app.core.security import (
+    create_access_token,
+    generate_opaque_token,
+    hash_opaque_token,
+    hash_password,
+    password_needs_rehash,
+    verify_password,
+)
+from backend.app.db.base import ensure_utc, utcnow
+from backend.app.db.models import RefreshToken, User
 from backend.app.schemas.auth import TokenOut, UserLoginIn, UserOut, UserRegisterIn
 from backend.app.schemas.common import ActorType, UserRole
 from backend.app.services.audit_service import AuditService
 
 
 class AuthService:
-    """Handles user registration, login, and role-safe provisioning."""
+    """Handles user registration, Argon2 login, lockout, and rotating refresh tokens."""
 
     @staticmethod
     def create_user(
@@ -56,15 +72,7 @@ class AuthService:
         return user
 
     @staticmethod
-    def authenticate(db: Session, *, payload: UserLoginIn, settings: Settings) -> TokenOut:
-        """Authenticate email/password credentials and mint a JWT bearer token."""
-        normalized_email = payload.email.strip().lower()
-        user = db.scalar(select(User).where(User.email == normalized_email))
-        if user is None or not verify_password(payload.password, user.password_hash):
-            raise AuthenticationError("Invalid email or password.")
-        if not user.is_active:
-            raise AuthenticationError("User account is inactive.")
-
+    def _mint_access_token_response(user: User, *, settings: Settings) -> TokenOut:
         token = create_access_token(
             subject=str(user.id),
             role=user.role.value,
@@ -76,6 +84,152 @@ class AuthService:
             expires_in_seconds=settings.access_token_expire_minutes * 60,
             user=UserOut.model_validate(user),
         )
+
+    @classmethod
+    def issue_session_tokens(
+        cls,
+        db: Session,
+        *,
+        payload: UserLoginIn,
+        settings: Settings,
+    ) -> tuple[TokenOut, str, str]:
+        """Authenticate credentials, rotate failure counters, and mint access + refresh + CSRF tokens."""
+        normalized_email = payload.email.strip().lower()
+        user = db.scalar(select(User).where(User.email == normalized_email))
+
+        now = utcnow()
+        if user is not None and user.locked_until is not None:
+            if ensure_utc(user.locked_until) > now:
+                raise AccountLockedError("Account temporarily locked due to repeated failed login attempts.")
+            user.locked_until = None
+            user.failed_login_attempts = 0
+
+        if user is None or not verify_password(payload.password, user.password_hash):
+            if user is not None:
+                user.failed_login_attempts += 1
+                if user.failed_login_attempts >= settings.login_lockout_threshold:
+                    user.locked_until = now + timedelta(seconds=settings.login_lockout_seconds)
+                AuditService.record_event(
+                    db,
+                    event_type="auth.login_failed",
+                    actor_type=ActorType.USER,
+                    actor_id=user.id,
+                    payload={
+                        "failed_attempts": user.failed_login_attempts,
+                        "locked": user.locked_until is not None,
+                    },
+                )
+                db.commit()
+            raise AuthenticationError("Invalid email or password.")
+
+        if not user.is_active:
+            raise AuthenticationError("User account is inactive.")
+
+        user.failed_login_attempts = 0
+        user.locked_until = None
+        if password_needs_rehash(user.password_hash):
+            user.password_hash = hash_password(payload.password)
+
+        raw_refresh = generate_opaque_token(32)
+        csrf_token = generate_opaque_token(24)
+        db.add(
+            RefreshToken(
+                id=uuid4(),
+                user_id=user.id,
+                family_id=uuid4(),
+                token_hash=hash_opaque_token(raw_refresh),
+                expires_at=now + timedelta(days=settings.refresh_token_expire_days),
+            )
+        )
+        db.commit()
+        db.refresh(user)
+        return cls._mint_access_token_response(user, settings=settings), raw_refresh, csrf_token
+
+    @classmethod
+    def authenticate(cls, db: Session, *, payload: UserLoginIn, settings: Settings) -> TokenOut:
+        """Authenticate email/password credentials and return TokenOut."""
+        token_out, _, _ = cls.issue_session_tokens(db, payload=payload, settings=settings)
+        return token_out
+
+    @classmethod
+    def refresh_session(
+        cls,
+        db: Session,
+        *,
+        raw_refresh_token: str,
+        settings: Settings,
+    ) -> tuple[TokenOut, str, str]:
+        """Rotate an active refresh token; revoke entire session family on reuse."""
+        token_hash = hash_opaque_token(raw_refresh_token)
+        row = db.scalar(select(RefreshToken).where(RefreshToken.token_hash == token_hash))
+        if row is None:
+            raise AuthenticationError("Invalid refresh token.")
+
+        now = utcnow()
+        if row.revoked_at is not None:
+            db.execute(
+                update(RefreshToken)
+                .where(RefreshToken.family_id == row.family_id, RefreshToken.revoked_at.is_(None))
+                .values(revoked_at=now)
+            )
+            AuditService.record_event(
+                db,
+                event_type="auth.refresh_reuse_detected",
+                actor_type=ActorType.USER,
+                actor_id=row.user_id,
+                payload={"family_id": str(row.family_id), "reused_token_id": str(row.id)},
+            )
+            db.commit()
+            raise AuthenticationError("Refresh token reuse detected; session family revoked.")
+
+        if ensure_utc(row.expires_at) <= now:
+            raise AuthenticationError("Refresh token has expired.")
+
+        user = db.get(User, row.user_id)
+        if user is None or not user.is_active:
+            raise AuthenticationError("User account is inactive or missing.")
+
+        new_raw_refresh = generate_opaque_token(32)
+        new_csrf = generate_opaque_token(24)
+        new_id = uuid4()
+        db.add(
+            RefreshToken(
+                id=new_id,
+                user_id=user.id,
+                family_id=row.family_id,
+                token_hash=hash_opaque_token(new_raw_refresh),
+                expires_at=now + timedelta(days=settings.refresh_token_expire_days),
+            )
+        )
+        db.flush()
+        row.revoked_at = now
+        row.replaced_by_id = new_id
+        db.commit()
+        return cls._mint_access_token_response(user, settings=settings), new_raw_refresh, new_csrf
+
+    @staticmethod
+    def logout_session(db: Session, *, raw_refresh_token: str | None) -> None:
+        """Revoke the caller's refresh token family if present."""
+        if not raw_refresh_token:
+            return
+        token_hash = hash_opaque_token(raw_refresh_token)
+        row = db.scalar(select(RefreshToken).where(RefreshToken.token_hash == token_hash))
+        if row is None:
+            return
+        now = utcnow()
+        db.execute(
+            update(RefreshToken)
+            .where(RefreshToken.family_id == row.family_id, RefreshToken.revoked_at.is_(None))
+            .values(revoked_at=now)
+        )
+        AuditService.record_event(
+            db,
+            event_type="auth.logout",
+            actor_type=ActorType.USER,
+            actor_id=row.user_id,
+            payload={"family_id": str(row.family_id)},
+        )
+        db.commit()
 
     @classmethod
     def bootstrap_first_admin(cls, db: Session, *, payload: UserRegisterIn) -> User:

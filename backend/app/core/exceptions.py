@@ -35,6 +35,30 @@ class AuthenticationError(DocketError):
     error_code = "authentication_failed"
 
 
+class AccountLockedError(DocketError):
+    """Raised when repeated failed logins trigger temporary account lockout."""
+
+    status_code = 423
+    error_code = "account_locked"
+
+
+class RateLimitExceededError(DocketError):
+    """Raised when a client exceeds configured API rate limits."""
+
+    status_code = 429
+    error_code = "rate_limit_exceeded"
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        details: Any = None,
+        retry_after: int | None = None,
+    ) -> None:
+        super().__init__(message, details=details)
+        self.retry_after = retry_after
+
+
 class AuthorizationError(DocketError):
     """Raised when an authenticated actor lacks required RBAC permissions."""
 

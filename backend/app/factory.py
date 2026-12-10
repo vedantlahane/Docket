@@ -33,7 +33,7 @@ from backend.app.adapters.storage import (
 from backend.app.adapters.vector_store import FaissPolicyVectorStore
 from backend.app.api.v1.router import api_v1_router
 from backend.app.core.config import Settings, get_settings
-from backend.app.core.exceptions import DocketError
+from backend.app.core.exceptions import DocketError, RateLimitExceededError
 from backend.app.core.logging import (
     bind_log_context,
     clear_log_context,
@@ -41,6 +41,7 @@ from backend.app.core.logging import (
     get_logger,
 )
 from backend.app.core.metrics import HTTP_REQUEST_DURATION_SECONDS, HTTP_REQUESTS_TOTAL
+from backend.app.core.rate_limit import RateLimiterService
 from backend.app.db.session import create_db_engine, create_session_factory, init_db
 from backend.app.ingestion.pipeline import PolicyIngestionPipeline
 from backend.app.worker.runner import ClaimWorker
@@ -184,6 +185,7 @@ def _error_response(
     message: str,
     request_id: str,
     details: object = None,
+    extra_headers: dict[str, str] | None = None,
 ) -> JSONResponse:
     error_body: dict[str, object] = {
         "code": code,
@@ -192,10 +194,13 @@ def _error_response(
     }
     if details is not None:
         error_body["details"] = details
+    headers = {"X-Request-ID": request_id}
+    if extra_headers:
+        headers.update(extra_headers)
     return JSONResponse(
         status_code=status_code,
         content={"error": error_body},
-        headers={"X-Request-ID": request_id},
+        headers=headers,
     )
 
 
@@ -225,8 +230,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             CORSMiddleware,
             allow_origins=resolved_settings.cors_origins,
             allow_credentials=True,
-            allow_methods=["*"],
-            allow_headers=["*"],
+            allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+            allow_headers=[
+                "Authorization",
+                "Content-Type",
+                "X-CSRF-Token",
+                "Idempotency-Key",
+                "X-Request-ID",
+                "Last-Event-ID",
+            ],
         )
 
     container = build_runtime_container(resolved_settings)
@@ -242,6 +254,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.orchestrator = container.orchestrator
     app.state.ingestion_pipeline = container.ingestion_pipeline
     app.state.worker = container.worker
+    app.state.rate_limiter = RateLimiterService(resolved_settings)
     app.state.llm_health_cache = {}
     app.state.llm_health_probe = None
 
@@ -275,6 +288,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         else:
             duration_s = time.perf_counter() - t0
             response.headers["X-Request-ID"] = request_id
+            response.headers.setdefault("X-Content-Type-Options", "nosniff")
+            response.headers.setdefault("X-Frame-Options", "DENY")
+            response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
+            response.headers.setdefault("Permissions-Policy", "camera=(), microphone=(), geolocation=()")
+            if request.url.path.startswith(f"{resolved_settings.api_v1_prefix}/auth"):
+                response.headers.setdefault("Cache-Control", "no-store")
+            if resolved_settings.app_env == "production":
+                response.headers.setdefault(
+                    "Strict-Transport-Security", "max-age=31536000; includeSubDomains"
+                )
         finally:
             route = request.scope.get("route")
             route_path = getattr(route, "path", "unmatched")
@@ -298,12 +321,16 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     @app.exception_handler(DocketError)
     async def _domain_error_handler(request: Request, exc: DocketError) -> JSONResponse:
         request_id = _resolve_request_id(request)
+        extra_headers: dict[str, str] | None = None
+        if isinstance(exc, RateLimitExceededError) and exc.retry_after is not None:
+            extra_headers = {"Retry-After": str(exc.retry_after)}
         return _error_response(
             status_code=exc.status_code,
             code=exc.error_code,
             message=exc.message,
             details=exc.details,
             request_id=request_id,
+            extra_headers=extra_headers,
         )
 
     @app.exception_handler(StarletteHTTPException)

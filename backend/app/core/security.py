@@ -1,4 +1,4 @@
-"""Password hashing and HS256 JWT token utilities."""
+"""Password hashing (Argon2id + legacy PBKDF2), opaque token hashing, and HS256 JWT helpers."""
 
 from __future__ import annotations
 
@@ -6,13 +6,16 @@ import base64
 import hashlib
 import hmac
 import json
-import os
+import secrets
 import time
 from typing import Any
 
+from argon2 import PasswordHasher
+from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
+
 from backend.app.core.exceptions import AuthenticationError
 
-_PBKDF2_ITERATIONS = 200_000
+_ARGON2_HASHER = PasswordHasher()
 
 
 def _b64url_encode(data: bytes) -> str:
@@ -25,16 +28,13 @@ def _b64url_decode(data: str) -> bytes:
 
 
 def hash_password(password: str) -> str:
-    """Hash a plaintext password using PBKDF2-HMAC-SHA256 with a random salt."""
+    """Hash a plaintext password using Argon2id."""
     if not password or len(password) < 8:
         raise ValueError("Password must be at least 8 characters long.")
-    salt = os.urandom(16)
-    derived = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, _PBKDF2_ITERATIONS)
-    return f"pbkdf2_sha256${_PBKDF2_ITERATIONS}${_b64url_encode(salt)}${_b64url_encode(derived)}"
+    return _ARGON2_HASHER.hash(password)
 
 
-def verify_password(password: str, stored_hash: str) -> bool:
-    """Verify a plaintext password against a stored PBKDF2 hash in constant time."""
+def _verify_legacy_pbkdf2(password: str, stored_hash: str) -> bool:
     try:
         scheme, iter_str, salt_b64, digest_b64 = stored_hash.split("$", 3)
         if scheme != "pbkdf2_sha256":
@@ -47,6 +47,38 @@ def verify_password(password: str, stored_hash: str) -> bool:
 
     candidate = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iterations)
     return hmac.compare_digest(candidate, expected)
+
+
+def verify_password(password: str, stored_hash: str) -> bool:
+    """Verify a plaintext password against an Argon2id or legacy PBKDF2 hash."""
+    if stored_hash.startswith("$argon2"):
+        try:
+            return bool(_ARGON2_HASHER.verify(stored_hash, password))
+        except (VerifyMismatchError, VerificationError, InvalidHashError):
+            return False
+    if stored_hash.startswith("pbkdf2_sha256$"):
+        return _verify_legacy_pbkdf2(password, stored_hash)
+    return False
+
+
+def password_needs_rehash(stored_hash: str) -> bool:
+    """Return True if a stored hash uses legacy PBKDF2 or outdated Argon2 parameters."""
+    if not stored_hash.startswith("$argon2"):
+        return True
+    try:
+        return bool(_ARGON2_HASHER.check_needs_rehash(stored_hash))
+    except InvalidHashError:
+        return True
+
+
+def generate_opaque_token(n_bytes: int = 32) -> str:
+    """Generate a high-entropy URL-safe random token."""
+    return secrets.token_urlsafe(n_bytes)
+
+
+def hash_opaque_token(token: str) -> str:
+    """Return SHA-256 hex digest of an opaque refresh or CSRF token."""
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
 def create_access_token(
