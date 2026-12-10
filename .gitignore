@@ -11,6 +11,8 @@ __pycache__/
 
 # Environment & Local Data
 .env
+.env.prod
+deploy/nginx/certs/
 data/
 *.db
 *.sqlite

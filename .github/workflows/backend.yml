@@ -5,6 +5,10 @@ on:
     branches: [master, main]
     paths:
       - "backend/**"
+      - "alembic/**"
+      - "alembic.ini"
+      - "contracts/**"
+      - "scripts/**"
       - "tests/**"
       - "eval/**"
       - "pyproject.toml"
@@ -13,6 +17,10 @@ on:
   pull_request:
     paths:
       - "backend/**"
+      - "alembic/**"
+      - "alembic.ini"
+      - "contracts/**"
+      - "scripts/**"
       - "tests/**"
       - "eval/**"
       - "pyproject.toml"
@@ -49,6 +57,7 @@ jobs:
     env:
       APP_ENV: test
       DATABASE_URL: postgresql+psycopg://docket:docket@localhost:5432/docket_test
+      TEST_POSTGRES_URL: postgresql+psycopg://docket:docket@localhost:5432/docket_test
       REDIS_URL: redis://localhost:6379/0
 
     steps:
@@ -63,13 +72,20 @@ jobs:
 
       - name: Ruff lint & format check
         run: |
-          uv run ruff check backend tests
-          uv run ruff format --check backend tests
+          uv run ruff check backend tests alembic scripts
+          uv run ruff format --check backend tests alembic scripts
 
       - name: Mypy type check
         run: uv run mypy backend
 
-      - name: Pytest suite with coverage
+      - name: Alembic migration round-trip on PostgreSQL
+        run: |
+          uv run alembic upgrade head
+          uv run alembic check
+          uv run alembic downgrade base
+          uv run alembic upgrade head
+
+      - name: Pytest suite (SQLite unit + PostgreSQL integration/migration) with coverage
         run: uv run pytest -v --cov=backend/app --cov-report=term-missing --cov-fail-under=80
 
   security-scan:
@@ -85,7 +101,7 @@ jobs:
         run: uv sync --frozen
 
       - name: Bandit static security check
-        run: uv run bandit -r backend -ll
+        run: uv run bandit -r backend scripts -ll
 
       - name: Dependency vulnerability audit
         run: uv run pip-audit
