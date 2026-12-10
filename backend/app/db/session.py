@@ -5,14 +5,14 @@ from __future__ import annotations
 from collections.abc import Generator
 from pathlib import Path
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 
 from backend.app.db.base import Base
 
 
-def create_db_engine(database_url: str) -> Engine:
+def create_db_engine(database_url: str, *, statement_timeout_ms: int | None = None) -> Engine:
     """Create a SQLAlchemy engine configured for SQLite or PostgreSQL."""
     connect_args: dict[str, object] = {}
     if database_url.startswith("sqlite"):
@@ -36,6 +36,15 @@ def create_db_engine(database_url: str) -> Engine:
             cursor.execute("PRAGMA foreign_keys=ON")
             cursor.close()
 
+    elif statement_timeout_ms is not None:
+        timeout_ms = int(statement_timeout_ms)
+
+        @event.listens_for(engine, "connect")
+        def _set_postgres_statement_timeout(dbapi_conn, _connection_record) -> None:
+            cursor = dbapi_conn.cursor()
+            cursor.execute(f"SET statement_timeout = {timeout_ms}")
+            cursor.close()
+
     return engine
 
 
@@ -44,11 +53,73 @@ def create_session_factory(engine: Engine) -> sessionmaker[Session]:
     return sessionmaker(bind=engine, autoflush=False, autocommit=False, expire_on_commit=False)
 
 
+def install_audit_immutability_triggers(engine: Engine) -> None:
+    """Install database triggers blocking UPDATE and DELETE on audit_events."""
+    dialect = engine.dialect.name
+    with engine.begin() as conn:
+        if dialect == "sqlite":
+            conn.execute(
+                text(
+                    """
+                    CREATE TRIGGER IF NOT EXISTS trg_audit_events_prevent_update
+                    BEFORE UPDATE ON audit_events
+                    BEGIN
+                        SELECT RAISE(ABORT, 'audit_events is append-only; updates are forbidden');
+                    END;
+                    """
+                )
+            )
+            conn.execute(
+                text(
+                    """
+                    CREATE TRIGGER IF NOT EXISTS trg_audit_events_prevent_delete
+                    BEFORE DELETE ON audit_events
+                    BEGIN
+                        SELECT RAISE(ABORT, 'audit_events is append-only; deletes are forbidden');
+                    END;
+                    """
+                )
+            )
+        elif dialect == "postgresql":
+            conn.execute(
+                text(
+                    """
+                    CREATE OR REPLACE FUNCTION prevent_audit_events_mutation()
+                    RETURNS trigger AS $$
+                    BEGIN
+                        RAISE EXCEPTION 'audit_events is append-only; % operations are forbidden', TG_OP;
+                    END;
+                    $$ LANGUAGE plpgsql;
+                    """
+                )
+            )
+            conn.execute(
+                text(
+                    """
+                    DO $$
+                    BEGIN
+                        IF NOT EXISTS (
+                            SELECT 1 FROM pg_trigger
+                            WHERE tgname = 'trg_audit_events_immutable'
+                              AND tgrelid = 'audit_events'::regclass
+                        ) THEN
+                            CREATE TRIGGER trg_audit_events_immutable
+                            BEFORE UPDATE OR DELETE ON audit_events
+                            FOR EACH ROW EXECUTE FUNCTION prevent_audit_events_mutation();
+                        END IF;
+                    END;
+                    $$;
+                    """
+                )
+            )
+
+
 def init_db(engine: Engine) -> None:
-    """Create all ORM tables if they do not exist."""
+    """Create all ORM tables if they do not exist and enforce audit immutability triggers."""
     import backend.app.db.models  # noqa: F401
 
     Base.metadata.create_all(bind=engine)
+    install_audit_immutability_triggers(engine)
 
 
 def yield_db_session(session_factory: sessionmaker[Session]) -> Generator[Session, None, None]:

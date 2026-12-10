@@ -107,7 +107,10 @@ def _build_llm(settings: Settings) -> LLMProvider:
 def build_runtime_container(settings: Settings | None = None) -> AppContainer:
     """Construct all shared database, storage, queue, FAISS, OCR, LLM, and worker components."""
     resolved = Settings.model_validate(settings) if settings is not None else get_settings()
-    engine = create_db_engine(resolved.database_url)
+    engine = create_db_engine(
+        resolved.database_url,
+        statement_timeout_ms=resolved.db_statement_timeout_ms,
+    )
     init_db(engine)
     session_factory = create_session_factory(engine)
     storage = _build_storage(resolved)

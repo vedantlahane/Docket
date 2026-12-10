@@ -46,9 +46,17 @@ class Settings(BaseSettings):
         min_length=16,
     )
     access_token_expire_minutes: int = Field(default=60, ge=1)
+    refresh_token_expire_days: int = Field(default=7, ge=1, le=90)
+    refresh_cookie_name: str = "docket_refresh_token"
+    csrf_cookie_name: str = "docket_csrf_token"
+    cookie_secure: bool | None = None
+    login_rate_limit: str = "10/minute"
+    login_lockout_threshold: int = Field(default=5, ge=1, le=50)
+    login_lockout_seconds: int = Field(default=300, ge=10, le=86400)
 
     # Database
     database_url: str = "sqlite:///./data/docket.db"
+    db_statement_timeout_ms: int = Field(default=10000, ge=100, le=300000)
 
     # Object Storage (S3 / local fallback)
     storage_backend: Literal["local", "s3"] = "local"
@@ -119,8 +127,17 @@ class Settings(BaseSettings):
                 raise ValueError("CORS_ORIGINS must be an explicit non-wildcard allowlist in production.")
             if self.database_url.strip().lower().startswith("sqlite"):
                 raise ValueError("DATABASE_URL must use PostgreSQL (not SQLite) when APP_ENV='production'.")
+            if self.cookie_secure is False:
+                raise ValueError("COOKIE_SECURE cannot be false when APP_ENV='production'.")
 
         return self
+
+    @property
+    def resolved_cookie_secure(self) -> bool:
+        """Return whether auth cookies require HTTPS (always True in production)."""
+        if self.cookie_secure is not None:
+            return self.cookie_secure
+        return self.app_env == "production"
 
 
 @lru_cache

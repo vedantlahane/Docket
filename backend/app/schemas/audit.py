@@ -34,12 +34,28 @@ class AuditEventOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
+    seq: int
     claim_id: UUID | None
+    claim_number: str | None = None
     actor_id: UUID | None
+    actor_name: str | None = None
     actor_type: ActorType
     event_type: str
     payload: dict[str, Any]
+    prev_hash: str
+    hash: str
     created_at: datetime
+
+
+class AuditChainVerifyOut(BaseModel):
+    """Hash-chain verification summary matching BACKEND_GAPS.md camelCase contract."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    intact: bool
+    checkedCount: int
+    brokenEventId: str | None
+    brokenReason: str | None
 
 
 class NotificationOut(BaseModel):
