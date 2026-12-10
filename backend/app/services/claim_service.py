@@ -3,19 +3,22 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import uuid
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from backend.app.adapters.queue import QueueBackend
 from backend.app.core.config import Settings
-from backend.app.core.exceptions import AuthorizationError, NotFoundError
-from backend.app.db.models import Claim, ClaimLineItem, User
+from backend.app.core.exceptions import AuthorizationError, ConflictError, NotFoundError
+from backend.app.core.pagination import decode_time_uuid_cursor, encode_time_uuid_cursor
+from backend.app.db.base import utcnow
+from backend.app.db.models import Claim, ClaimLineItem, IdempotencyKey, User
 from backend.app.schemas.claim import ClaimCreateIn
 from backend.app.schemas.common import ActorType, ClaimStatus, RiskLevel, UserRole
 from backend.app.services.audit_service import AuditService
@@ -79,8 +82,28 @@ class ClaimService:
         if clean_key == "":
             clean_key = None
 
+        request_hash = hashlib.sha256(
+            json.dumps(payload.model_dump(mode="json"), sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+
         if clean_key is not None:
-            existing = db.scalar(
+            idem = db.scalar(
+                select(IdempotencyKey).where(
+                    IdempotencyKey.actor_id == submitter.id,
+                    IdempotencyKey.scope == "claims:create",
+                    IdempotencyKey.key == clean_key,
+                    IdempotencyKey.expires_at > utcnow(),
+                )
+            )
+            if idem is not None:
+                if idem.request_hash != request_hash:
+                    raise ConflictError("Idempotency-Key was already used with a different request payload.")
+                if idem.resource_id is not None:
+                    existing = cls._load_claim_detail(db, idem.resource_id)
+                    if existing is not None:
+                        return existing, False
+
+            existing_claim = db.scalar(
                 select(Claim)
                 .where(Claim.submitter_id == submitter.id, Claim.idempotency_key == clean_key)
                 .options(
@@ -89,8 +112,8 @@ class ClaimService:
                     selectinload(Claim.extracted_records),
                 )
             )
-            if existing is not None:
-                return existing, False
+            if existing_claim is not None:
+                return existing_claim, False
 
         fingerprint = compute_claim_fingerprint(
             vendor_name=payload.vendor_name,
@@ -129,9 +152,39 @@ class ClaimService:
         db.add(claim)
         try:
             db.flush()
+            if clean_key is not None:
+                db.add(
+                    IdempotencyKey(
+                        actor_id=submitter.id,
+                        scope="claims:create",
+                        key=clean_key,
+                        request_hash=request_hash,
+                        response_status=201,
+                        resource_id=claim.id,
+                        response_body={"claim_id": str(claim.id), "claim_number": claim.claim_number},
+                        expires_at=utcnow() + timedelta(hours=24),
+                    )
+                )
+                db.flush()
         except IntegrityError:
             db.rollback()
             if clean_key is not None:
+                idem = db.scalar(
+                    select(IdempotencyKey).where(
+                        IdempotencyKey.actor_id == submitter.id,
+                        IdempotencyKey.scope == "claims:create",
+                        IdempotencyKey.key == clean_key,
+                    )
+                )
+                if idem is not None:
+                    if idem.request_hash != request_hash:
+                        raise ConflictError(
+                            "Idempotency-Key was already used with a different request payload."
+                        ) from None
+                    if idem.resource_id is not None:
+                        existing = cls._load_claim_detail(db, idem.resource_id)
+                        if existing is not None:
+                            return existing, False
                 existing = db.scalar(
                     select(Claim)
                     .where(Claim.submitter_id == submitter.id, Claim.idempotency_key == clean_key)
@@ -201,8 +254,9 @@ class ClaimService:
         category: str | None = None,
         limit: int = 20,
         offset: int = 0,
-    ) -> tuple[list[Claim], int]:
-        """List claims visible to the actor with pagination and optional filters."""
+        cursor: str | None = None,
+    ) -> tuple[list[Claim], int, str | None]:
+        """List claims visible to the actor with cursor or offset pagination."""
         base_stmt = select(Claim)
         count_stmt = select(func.count(Claim.id))
 
@@ -220,10 +274,25 @@ class ClaimService:
             count_stmt = count_stmt.where(Claim.category == norm_cat)
 
         total = int(db.scalar(count_stmt) or 0)
-        items = list(
-            db.scalars(base_stmt.order_by(Claim.created_at.desc()).offset(offset).limit(limit)).all()
+        ordered_stmt = base_stmt.order_by(Claim.created_at.desc(), Claim.id.desc())
+        if cursor is not None:
+            cursor_ts, cursor_id = decode_time_uuid_cursor(cursor)
+            ordered_stmt = ordered_stmt.where(
+                or_(
+                    Claim.created_at < cursor_ts,
+                    and_(Claim.created_at == cursor_ts, Claim.id < cursor_id),
+                )
+            ).limit(limit + 1)
+        else:
+            ordered_stmt = ordered_stmt.offset(offset).limit(limit + 1)
+
+        rows = list(db.scalars(ordered_stmt).all())
+        has_more = len(rows) > limit
+        items = rows[:limit]
+        next_cursor = (
+            encode_time_uuid_cursor(items[-1].created_at, items[-1].id) if has_more and items else None
         )
-        return items, total
+        return items, total, next_cursor
 
     @classmethod
     def update_status(

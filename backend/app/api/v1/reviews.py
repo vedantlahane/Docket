@@ -37,16 +37,24 @@ def list_review_queue(
     status_filter: ClaimStatus | None = Query(default=None, alias="status"),
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
+    cursor: str | None = Query(default=None),
     db: Session = Depends(get_db),
     _reviewer: User = Depends(require_roles(UserRole.REVIEWER, UserRole.ADMIN)),
 ) -> ReviewQueueListOut:
     """Fetch claims pending Finance Reviewer action or manual data correction."""
-    items, total = ReviewService.list_review_queue(db, status=status_filter, limit=limit, offset=offset)
+    items, total, next_cursor = ReviewService.list_review_queue(
+        db,
+        status=status_filter,
+        limit=limit,
+        offset=offset,
+        cursor=cursor,
+    )
     return ReviewQueueListOut(
         items=[ReviewQueueItemOut.model_validate(item) for item in items],
         total=total,
         limit=limit,
         offset=offset,
+        next_cursor=next_cursor,
     )
 
 

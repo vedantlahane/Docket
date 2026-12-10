@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from backend.app.adapters.queue import QueueBackend
@@ -15,6 +15,7 @@ from backend.app.core.exceptions import (
     InvalidStateTransitionError,
     NotFoundError,
 )
+from backend.app.core.pagination import decode_time_uuid_cursor, encode_time_uuid_cursor
 from backend.app.db.models import Claim, ReviewDecision, User
 from backend.app.schemas.common import ActorType, ClaimStatus, ReviewAction, UserRole
 from backend.app.schemas.review import ManualCorrectionIn, ReviewDecisionIn
@@ -50,7 +51,8 @@ class ReviewService:
         status: ClaimStatus | None = None,
         limit: int = 20,
         offset: int = 0,
-    ) -> tuple[list[Claim], int]:
+        cursor: str | None = None,
+    ) -> tuple[list[Claim], int, str | None]:
         """Fetch claims awaiting human review or manual correction."""
         base_stmt = select(Claim)
         count_stmt = select(func.count(Claim.id))
@@ -63,8 +65,25 @@ class ReviewService:
             count_stmt = count_stmt.where(Claim.status.in_(REVIEW_QUEUE_STATUSES))
 
         total = int(db.scalar(count_stmt) or 0)
-        items = list(db.scalars(base_stmt.order_by(Claim.updated_at.asc()).offset(offset).limit(limit)).all())
-        return items, total
+        ordered_stmt = base_stmt.order_by(Claim.updated_at.asc(), Claim.id.asc())
+        if cursor is not None:
+            cursor_ts, cursor_id = decode_time_uuid_cursor(cursor)
+            ordered_stmt = ordered_stmt.where(
+                or_(
+                    Claim.updated_at > cursor_ts,
+                    and_(Claim.updated_at == cursor_ts, Claim.id > cursor_id),
+                )
+            ).limit(limit + 1)
+        else:
+            ordered_stmt = ordered_stmt.offset(offset).limit(limit + 1)
+
+        rows = list(db.scalars(ordered_stmt).all())
+        has_more = len(rows) > limit
+        items = rows[:limit]
+        next_cursor = (
+            encode_time_uuid_cursor(items[-1].updated_at, items[-1].id) if has_more and items else None
+        )
+        return items, total, next_cursor
 
     @staticmethod
     def submit_decision(

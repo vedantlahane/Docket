@@ -58,23 +58,26 @@ def list_claims(
     category: str | None = Query(default=None),
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
+    cursor: str | None = Query(default=None),
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ) -> ClaimListOut:
     """List claims scoped by RBAC (submitters see own claims; reviewers/admins see all)."""
-    items, total = ClaimService.list_claims_for_actor(
+    items, total, next_cursor = ClaimService.list_claims_for_actor(
         db,
         actor=current_user,
         status=status_filter,
         category=category,
         limit=limit,
         offset=offset,
+        cursor=cursor,
     )
     return ClaimListOut(
         items=[ClaimSummaryOut.model_validate(c) for c in items],
         total=total,
         limit=limit,
         offset=offset,
+        next_cursor=next_cursor,
     )
 
 

@@ -130,3 +130,4 @@ class ClaimListOut(BaseModel):
     total: int
     limit: int
     offset: int
+    next_cursor: str | None = None

@@ -126,3 +126,52 @@ def test_claim_rbac_and_document_upload_download(
         files={"file": ("huge.pdf", b"x" * 70_000, "application/pdf")},
     )
     assert too_big.status_code == 422
+
+
+def test_claim_idempotency_conflict_and_cursor_pagination(
+    client: TestClient,
+    employee_headers: dict[str, str],
+) -> None:
+    payload = _sample_claim_payload()
+    first = client.post(
+        "/api/v1/claims",
+        headers={**employee_headers, "Idempotency-Key": "conflict-key-1"},
+        json=payload,
+    )
+    assert first.status_code == 201
+
+    different_payload = dict(payload)
+    different_payload["total_amount"] = "999.00"
+    conflict = client.post(
+        "/api/v1/claims",
+        headers={**employee_headers, "Idempotency-Key": "conflict-key-1"},
+        json=different_payload,
+    )
+    assert conflict.status_code == 409
+    assert conflict.json()["error"]["code"] == "conflict"
+
+    # Submit 2 more claims and verify keyset cursor pagination traverses all 3 without overlap
+    for idx in range(2):
+        next_payload = dict(payload)
+        next_payload["invoice_number"] = f"INV-PAGE-{idx}"
+        resp = client.post("/api/v1/claims", headers=employee_headers, json=next_payload)
+        assert resp.status_code == 201
+
+    page1 = client.get("/api/v1/claims?limit=2", headers=employee_headers)
+    assert page1.status_code == 200
+    body1 = page1.json()
+    assert body1["total"] == 3
+    assert len(body1["items"]) == 2
+    assert body1["next_cursor"]
+
+    page2 = client.get(f"/api/v1/claims?limit=2&cursor={body1['next_cursor']}", headers=employee_headers)
+    assert page2.status_code == 200
+    body2 = page2.json()
+    assert len(body2["items"]) == 1
+    assert body2["next_cursor"] is None
+
+    seen_ids = {item["id"] for item in body1["items"]} | {item["id"] for item in body2["items"]}
+    assert len(seen_ids) == 3
+
+    bad_cursor = client.get("/api/v1/claims?cursor=not-a-valid-cursor", headers=employee_headers)
+    assert bad_cursor.status_code == 422
