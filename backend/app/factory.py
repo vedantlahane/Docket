@@ -2,13 +2,19 @@
 
 from __future__ import annotations
 
+import re
+import time
+import uuid
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from backend.app.adapters.embeddings import EmbeddingProvider, LocalHashEmbeddingProvider
 from backend.app.adapters.llm import (
@@ -28,11 +34,20 @@ from backend.app.adapters.vector_store import FaissPolicyVectorStore
 from backend.app.api.v1.router import api_v1_router
 from backend.app.core.config import Settings, get_settings
 from backend.app.core.exceptions import DocketError
-from backend.app.core.logging import configure_logging
+from backend.app.core.logging import (
+    bind_log_context,
+    clear_log_context,
+    configure_logging,
+    get_logger,
+)
+from backend.app.core.metrics import HTTP_REQUEST_DURATION_SECONDS, HTTP_REQUESTS_TOTAL
 from backend.app.db.session import create_db_engine, create_session_factory, init_db
 from backend.app.ingestion.pipeline import PolicyIngestionPipeline
 from backend.app.worker.runner import ClaimWorker
 from backend.app.workflow.graph import ClaimWorkflowOrchestrator, WorkflowRuntime
+
+_REQUEST_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+logger = get_logger("docket.http")
 
 
 @dataclass
@@ -91,7 +106,7 @@ def _build_llm(settings: Settings) -> LLMProvider:
 
 def build_runtime_container(settings: Settings | None = None) -> AppContainer:
     """Construct all shared database, storage, queue, FAISS, OCR, LLM, and worker components."""
-    resolved = settings or get_settings()
+    resolved = Settings.model_validate(settings) if settings is not None else get_settings()
     engine = create_db_engine(resolved.database_url)
     init_db(engine)
     session_factory = create_session_factory(engine)
@@ -149,15 +164,57 @@ def build_worker_components(settings: Settings | None = None) -> ClaimWorker:
     return build_runtime_container(settings).worker
 
 
+def _resolve_request_id(request: Request) -> str:
+    existing = getattr(request.state, "request_id", None)
+    if isinstance(existing, str) and existing:
+        return existing
+    incoming = (request.headers.get("X-Request-ID") or "").strip()
+    if incoming and _REQUEST_ID_RE.match(incoming):
+        return incoming
+    return uuid.uuid4().hex
+
+
+def _error_response(
+    *,
+    status_code: int,
+    code: str,
+    message: str,
+    request_id: str,
+    details: object = None,
+) -> JSONResponse:
+    error_body: dict[str, object] = {
+        "code": code,
+        "message": message,
+        "request_id": request_id,
+    }
+    if details is not None:
+        error_body["details"] = details
+    return JSONResponse(
+        status_code=status_code,
+        content={"error": error_body},
+        headers={"X-Request-ID": request_id},
+    )
+
+
 def create_app(settings: Settings | None = None) -> FastAPI:
     """Construct and configure an isolated Docket FastAPI application."""
-    resolved_settings = settings or get_settings()
-    configure_logging(debug=resolved_settings.debug)
+    resolved_settings = Settings.model_validate(settings) if settings is not None else get_settings()
+    configure_logging(
+        debug=resolved_settings.debug,
+        redact_sensitive=resolved_settings.log_redact_sensitive,
+    )
+
+    docs_url = None if resolved_settings.app_env == "production" else "/docs"
+    redoc_url = None if resolved_settings.app_env == "production" else "/redoc"
+    openapi_url = None if resolved_settings.app_env == "production" else "/openapi.json"
 
     app = FastAPI(
         title=resolved_settings.app_name,
         version="0.2.0",
         description="Docket Backend API, LangGraph Audit Pipeline, and FAISS Policy Vector Store",
+        docs_url=docs_url,
+        redoc_url=redoc_url,
+        openapi_url=openapi_url,
     )
 
     if resolved_settings.cors_origins:
@@ -182,18 +239,89 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.orchestrator = container.orchestrator
     app.state.ingestion_pipeline = container.ingestion_pipeline
     app.state.worker = container.worker
+    app.state.llm_health_cache = {}
+    app.state.llm_health_probe = None
+
+    @app.middleware("http")
+    async def _request_context_middleware(
+        request: Request,
+        call_next: Callable[[Request], Awaitable[Response]],
+    ) -> Response:
+        request_id = _resolve_request_id(request)
+        request.state.request_id = request_id
+        clear_log_context()
+        bind_log_context(
+            request_id=request_id,
+            method=request.method,
+            path=request.url.path,
+        )
+        t0 = time.perf_counter()
+        status_code = 500
+        try:
+            response = await call_next(request)
+            status_code = response.status_code
+        except Exception:
+            duration_s = time.perf_counter() - t0
+            logger.exception("http.request.unhandled_exception", duration_ms=round(duration_s * 1000, 2))
+            response = _error_response(
+                status_code=500,
+                code="internal_error",
+                message="An internal server error occurred.",
+                request_id=request_id,
+            )
+        else:
+            duration_s = time.perf_counter() - t0
+            response.headers["X-Request-ID"] = request_id
+        finally:
+            route = request.scope.get("route")
+            route_path = getattr(route, "path", "unmatched")
+            HTTP_REQUESTS_TOTAL.labels(
+                method=request.method,
+                path=route_path,
+                status_code=str(status_code),
+            ).inc()
+            HTTP_REQUEST_DURATION_SECONDS.labels(
+                method=request.method,
+                path=route_path,
+            ).observe(time.perf_counter() - t0)
+            logger.info(
+                "http.request.completed",
+                status_code=status_code,
+                duration_ms=round((time.perf_counter() - t0) * 1000, 2),
+            )
+            clear_log_context()
+        return response
 
     @app.exception_handler(DocketError)
-    async def _domain_error_handler(_request: Request, exc: DocketError) -> JSONResponse:
-        return JSONResponse(
+    async def _domain_error_handler(request: Request, exc: DocketError) -> JSONResponse:
+        request_id = _resolve_request_id(request)
+        return _error_response(
             status_code=exc.status_code,
-            content={
-                "error": {
-                    "code": exc.error_code,
-                    "message": exc.message,
-                    "details": exc.details,
-                }
-            },
+            code=exc.error_code,
+            message=exc.message,
+            details=exc.details,
+            request_id=request_id,
+        )
+
+    @app.exception_handler(StarletteHTTPException)
+    async def _http_exception_handler(request: Request, exc: StarletteHTTPException) -> JSONResponse:
+        request_id = _resolve_request_id(request)
+        return _error_response(
+            status_code=exc.status_code,
+            code=f"http_{exc.status_code}",
+            message=str(exc.detail),
+            request_id=request_id,
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def _validation_exception_handler(request: Request, exc: RequestValidationError) -> JSONResponse:
+        request_id = _resolve_request_id(request)
+        return _error_response(
+            status_code=422,
+            code="validation_error",
+            message="Request validation failed.",
+            details={"errors": exc.errors()},
+            request_id=request_id,
         )
 
     app.include_router(api_v1_router, prefix=resolved_settings.api_v1_prefix)

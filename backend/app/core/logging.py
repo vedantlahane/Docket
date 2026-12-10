@@ -1,36 +1,136 @@
-"""Structured application logging setup."""
+"""Structured JSON logging with structlog, request contextvars, and secret/OCR redaction."""
 
 from __future__ import annotations
 
-import json
 import logging
+import re
 import sys
-from datetime import datetime, timezone
-from typing import Any
+from collections.abc import Callable
+from typing import Any, cast
+
+import structlog
+from structlog.typing import EventDict, WrappedLogger
+
+_SECRET_KEYS = frozenset(
+    {
+        "password",
+        "password_hash",
+        "secret",
+        "secret_key",
+        "token",
+        "access_token",
+        "refresh_token",
+        "authorization",
+        "cookie",
+        "set_cookie",
+        "set-cookie",
+        "api_key",
+        "llm_api_key",
+        "x-api-key",
+        "x_api_key",
+    }
+)
+_OCR_TEXT_KEYS = frozenset(
+    {
+        "raw_text",
+        "ocr_text",
+        "document_text",
+        "document_bytes",
+        "raw_bytes",
+        "file_bytes",
+    }
+)
+_BEARER_RE = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9\-._~+/]+=*")
+_API_KEY_RE = re.compile(r"\b(?:sk-[A-Za-z0-9_-]{12,}|AIza[0-9A-Za-z_-]{20,})\b")
 
 
-class JsonFormatter(logging.Formatter):
-    """Formats log records as single-line JSON for centralized log aggregation."""
+def redact_value(value: Any, *, redact_sensitive: bool = True) -> Any:
+    """Recursively redact secrets, bearer tokens, and raw OCR/document payloads."""
+    if not redact_sensitive:
+        return value
+    if isinstance(value, dict):
+        sanitized: dict[str, Any] = {}
+        for k, v in value.items():
+            key_lower = str(k).lower()
+            if key_lower in _SECRET_KEYS:
+                sanitized[str(k)] = "[REDACTED]"
+            elif key_lower in _OCR_TEXT_KEYS:
+                sanitized[str(k)] = "[REDACTED_OCR_TEXT]"
+            else:
+                sanitized[str(k)] = redact_value(v, redact_sensitive=redact_sensitive)
+        return sanitized
+    if isinstance(value, list):
+        return [redact_value(item, redact_sensitive=redact_sensitive) for item in value]
+    if isinstance(value, tuple):
+        return [redact_value(item, redact_sensitive=redact_sensitive) for item in value]
+    if isinstance(value, str):
+        masked = _BEARER_RE.sub("Bearer [REDACTED]", value)
+        masked = _API_KEY_RE.sub("[REDACTED_KEY]", masked)
+        return masked
+    return value
 
-    def format(self, record: logging.LogRecord) -> str:
-        payload: dict[str, Any] = {
-            "timestamp": datetime.now(timezone.utc).isoformat(),
-            "level": record.levelname,
-            "logger": record.name,
-            "message": record.getMessage(),
-        }
-        if record.exc_info:
-            payload["exception"] = self.formatException(record.exc_info)
-        for extra_key in ("request_id", "claim_id", "user_id", "event_type"):
-            if hasattr(record, extra_key):
-                payload[extra_key] = getattr(record, extra_key)
-        return json.dumps(payload, default=str)
+
+def _make_redaction_processor(
+    redact_sensitive: bool,
+) -> Callable[[WrappedLogger, str, EventDict], EventDict]:
+    def _processor(_logger: WrappedLogger, _method_name: str, event_dict: EventDict) -> EventDict:
+        if not redact_sensitive:
+            return event_dict
+        return cast(EventDict, redact_value(event_dict, redact_sensitive=True))
+
+    return _processor
 
 
-def configure_logging(debug: bool = False) -> None:
-    """Configure root logger with structured JSON output."""
-    root = logging.getLogger()
-    root.setLevel(logging.DEBUG if debug else logging.INFO)
+def bind_log_context(**kwargs: Any) -> None:
+    """Bind request/claim/run context fields to structlog contextvars."""
+    clean = {k: v for k, v in kwargs.items() if v is not None}
+    if clean:
+        structlog.contextvars.bind_contextvars(**clean)
+
+
+def clear_log_context() -> None:
+    """Clear bound structlog contextvars at request/job boundary."""
+    structlog.contextvars.clear_contextvars()
+
+
+def get_logger(name: str = "docket") -> structlog.stdlib.BoundLogger:
+    """Return a structlog bound logger."""
+    return structlog.stdlib.get_logger(name)
+
+
+def configure_logging(debug: bool = False, redact_sensitive: bool = True) -> None:
+    """Configure stdlib + structlog single-line JSON logging."""
+    shared_processors: list[Any] = [
+        structlog.contextvars.merge_contextvars,
+        structlog.stdlib.add_log_level,
+        structlog.stdlib.add_logger_name,
+        structlog.processors.TimeStamper(fmt="iso", utc=True, key="timestamp"),
+        structlog.processors.StackInfoRenderer(),
+        structlog.processors.format_exc_info,
+        _make_redaction_processor(redact_sensitive),
+    ]
+
+    structlog.configure(
+        processors=[
+            *shared_processors,
+            structlog.stdlib.ProcessorFormatter.wrap_for_formatter,
+        ],
+        logger_factory=structlog.stdlib.LoggerFactory(),
+        wrapper_class=structlog.stdlib.BoundLogger,
+        cache_logger_on_first_use=True,
+    )
+
+    formatter = structlog.stdlib.ProcessorFormatter(
+        foreign_pre_chain=shared_processors,
+        processors=[
+            structlog.stdlib.ProcessorFormatter.remove_processors_meta,
+            structlog.processors.JSONRenderer(),
+        ],
+    )
+
     handler = logging.StreamHandler(sys.stdout)
-    handler.setFormatter(JsonFormatter())
+    handler.setFormatter(formatter)
+
+    root = logging.getLogger()
     root.handlers = [handler]
+    root.setLevel(logging.DEBUG if debug else logging.INFO)

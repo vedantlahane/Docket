@@ -6,8 +6,17 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+_INSECURE_SECRET_DEFAULTS = frozenset(
+    {
+        "change-this-in-production-use-at-least-32-bytes",
+        "docket-dev-secret-key-change-me-in-production",
+        "changeme",
+        "secret",
+    }
+)
 
 
 class Settings(BaseSettings):
@@ -20,7 +29,7 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "Docket API"
-    app_env: str = "development"
+    app_env: Literal["development", "test", "production"] = "development"
     debug: bool = False
     api_v1_prefix: str = "/api/v1"
     cors_origins: list[str] = Field(
@@ -36,7 +45,7 @@ class Settings(BaseSettings):
         default="docket-dev-secret-key-change-me-in-production",
         min_length=16,
     )
-    access_token_expire_minutes: int = 60
+    access_token_expire_minutes: int = Field(default=60, ge=1)
 
     # Database
     database_url: str = "sqlite:///./data/docket.db"
@@ -46,7 +55,7 @@ class Settings(BaseSettings):
     local_storage_dir: Path = Path("./data/s3")
     s3_bucket_name: str = "docket-documents"
     aws_region: str = "us-east-1"
-    max_upload_size_bytes: int = 10 * 1024 * 1024  # 10 MB
+    max_upload_size_bytes: int = Field(default=10 * 1024 * 1024, ge=1)  # 10 MB
 
     # Queue & Cache (Redis / in-memory fallback)
     queue_backend: Literal["memory", "redis"] = "memory"
@@ -54,14 +63,14 @@ class Settings(BaseSettings):
     claim_processing_queue: str = "docket:claims:processing"
     policy_ingestion_queue: str = "docket:policies:ingestion"
     dead_letter_queue: str = "docket:dlq"
-    max_job_retries: int = 3
+    max_job_retries: int = Field(default=3, ge=1)
 
     # Vector Store (FAISS)
     faiss_index_path: Path = Path("./data/faiss/policies.index")
-    embedding_backend: Literal["local_hash"] = "local_hash"
-    embedding_dimension: int = 384
+    embedding_backend: Literal["local_hash", "fastembed"] = "local_hash"
+    embedding_dimension: int = Field(default=384, ge=1)
 
-    # OCR & LLM Adapters (Part 2)
+    # OCR & LLM Adapters
     ocr_backend: Literal["auto", "tesseract", "text_only"] = "auto"
     min_ocr_confidence: float = Field(default=0.5, ge=0.0, le=1.0)
     llm_provider: Literal["fallback", "openai", "gemini"] = "fallback"
@@ -69,6 +78,49 @@ class Settings(BaseSettings):
     llm_model: str = "gpt-4o-mini"
     llm_base_url: str = "https://api.openai.com/v1"
     llm_timeout_seconds: float = Field(default=30.0, gt=0.0)
+    llm_daily_cost_cap_inr: float = Field(default=500.0, ge=0.0)
+
+    # Observability & Readiness
+    log_redact_sensitive: bool = True
+    readyz_llm_cache_ttl_seconds: int = Field(default=60, ge=1, le=3600)
+
+    @field_validator("app_env", mode="before")
+    @classmethod
+    def _normalize_app_env(cls, value: object) -> object:
+        if isinstance(value, str):
+            lowered = value.strip().lower()
+            aliases = {"dev": "development", "prod": "production"}
+            return aliases.get(lowered, lowered)
+        return value
+
+    @model_validator(mode="after")
+    def _validate_runtime_constraints(self) -> Settings:
+        if self.storage_backend == "s3" and (not self.s3_bucket_name.strip() or not self.aws_region.strip()):
+            raise ValueError("S3_BUCKET_NAME and AWS_REGION must be non-empty when STORAGE_BACKEND='s3'.")
+
+        if self.queue_backend == "redis" and not self.redis_url.strip():
+            raise ValueError("REDIS_URL must be non-empty when QUEUE_BACKEND='redis'.")
+
+        if (
+            self.llm_provider in {"openai", "gemini"}
+            and self.app_env != "test"
+            and not (self.llm_api_key and self.llm_api_key.strip())
+        ):
+            raise ValueError(f"LLM_API_KEY must be configured when LLM_PROVIDER='{self.llm_provider}'.")
+
+        if self.app_env == "production":
+            if len(self.secret_key) < 32 or self.secret_key in _INSECURE_SECRET_DEFAULTS:
+                raise ValueError(
+                    "SECRET_KEY must be at least 32 characters and not a default placeholder in production."
+                )
+            if self.debug:
+                raise ValueError("DEBUG must be false when APP_ENV='production'.")
+            if not self.cors_origins or any(origin.strip() == "*" for origin in self.cors_origins):
+                raise ValueError("CORS_ORIGINS must be an explicit non-wildcard allowlist in production.")
+            if self.database_url.strip().lower().startswith("sqlite"):
+                raise ValueError("DATABASE_URL must use PostgreSQL (not SQLite) when APP_ENV='production'.")
+
+        return self
 
 
 @lru_cache
