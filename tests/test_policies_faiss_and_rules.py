@@ -219,3 +219,92 @@ def test_structured_policy_rules_crud_and_verification(
     assert verified.status_code == 200
     assert len(verified.json()) == 1
     assert verified.json()[0]["rule_code"] == "LODGING_MAX_250"
+
+
+def test_rule_versioning_allows_retire_and_recreate_same_rule_code(
+    client: TestClient,
+    admin_headers: dict[str, str],
+) -> None:
+    """Regression test: deactivating a rule and creating a new version with the same rule_code succeeds."""
+    v1 = client.post(
+        "/api/v1/rules",
+        headers=admin_headers,
+        json={
+            "rule_code": "HOTEL_CAP_INR",
+            "name": "Domestic Hotel Cap v1",
+            "category": "lodging",
+            "max_amount": "6000.00",
+            "currency": "INR",
+            "requires_receipt_over": "500.00",
+            "approval_role_required": "reviewer",
+            "effective_date": "2026-01-01",
+            "is_active": True,
+        },
+    )
+    assert v1.status_code == 201, v1.text
+    v1_id = v1.json()["id"]
+
+    # Creating a second active rule with the same rule_code must still conflict
+    dup_active = client.post(
+        "/api/v1/rules",
+        headers=admin_headers,
+        json={
+            "rule_code": "HOTEL_CAP_INR",
+            "name": "Duplicate Active Rule",
+            "category": "lodging",
+            "max_amount": "7000.00",
+            "currency": "INR",
+            "effective_date": "2026-06-01",
+            "is_active": True,
+        },
+    )
+    assert dup_active.status_code == 409
+
+    # Deactivate v1 then create v2 with the same rule_code (matches frontend useSaveRuleVersionMutation)
+    deact = client.patch(
+        f"/api/v1/rules/{v1_id}",
+        headers=admin_headers,
+        json={"is_active": False},
+    )
+    assert deact.status_code == 200
+    assert deact.json()["is_active"] is False
+
+    v2 = client.post(
+        "/api/v1/rules",
+        headers=admin_headers,
+        json={
+            "rule_code": "HOTEL_CAP_INR",
+            "name": "Domestic Hotel Cap v2",
+            "category": "lodging",
+            "max_amount": "7500.00",
+            "currency": "INR",
+            "requires_receipt_over": "500.00",
+            "approval_role_required": "reviewer",
+            "effective_date": "2026-12-01",
+            "is_active": True,
+            "conditions_json": {"supersedes_rule_id": v1_id},
+        },
+    )
+    assert v2.status_code == 201, v2.text
+    v2_data = v2.json()
+    assert v2_data["id"] != v1_id
+    assert v2_data["rule_code"] == "HOTEL_CAP_INR"
+    assert v2_data["max_amount"] == "7500.00"
+    assert v2_data["conditions_json"]["supersedes_rule_id"] == v1_id
+
+    # Re-activating v1 while v2 is active returns 409 Conflict instead of IntegrityError
+    reactivate = client.patch(
+        f"/api/v1/rules/{v1_id}",
+        headers=admin_headers,
+        json={"is_active": True},
+    )
+    assert reactivate.status_code == 409
+
+    active_only = client.get("/api/v1/rules?category=lodging", headers=admin_headers).json()
+    assert [r["id"] for r in active_only] == [v2_data["id"]]
+
+    all_versions = client.get(
+        "/api/v1/rules?category=lodging&include_inactive=true",
+        headers=admin_headers,
+    ).json()
+    assert {r["id"] for r in all_versions} == {v1_id, v2_data["id"]}

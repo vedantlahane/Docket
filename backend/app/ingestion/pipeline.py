@@ -38,9 +38,7 @@ class PolicyIngestionPipeline:
         self.embedder = embedder
         self.vector_store = vector_store
 
-    def ingest_policy(
-        self, policy_id: UUID, *, actor: User | None = None
-    ) -> PolicyIngestionResultOut:
+    def ingest_policy(self, policy_id: UUID, *, actor: User | None = None) -> PolicyIngestionResultOut:
         """Extract text, build section-aware chunks, index in FAISS, and draft structured rules."""
         with self.session_factory() as db:
             policy = db.get(Policy, policy_id)
@@ -95,7 +93,15 @@ class PolicyIngestionPipeline:
                 for candidate in rule_candidates:
                     if candidate.rule_code in preserved_codes:
                         continue
-                    if db.scalar(select(PolicyRule).where(PolicyRule.rule_code == candidate.rule_code)) is not None:
+                    if (
+                        db.scalar(
+                            select(PolicyRule).where(
+                                PolicyRule.rule_code == candidate.rule_code,
+                                PolicyRule.is_active.is_(True),
+                            )
+                        )
+                        is not None
+                    ):
                         continue
                     rule = PolicyRule(
                         policy_id=policy_id,

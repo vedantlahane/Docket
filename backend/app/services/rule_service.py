@@ -22,9 +22,15 @@ class RuleService:
     def create_rule(db: Session, *, actor: User, payload: PolicyRuleCreateIn) -> PolicyRule:
         """Create a structured policy rule linked optionally to a policy document."""
         clean_code = payload.rule_code.strip().upper()
-        existing = db.scalar(select(PolicyRule).where(PolicyRule.rule_code == clean_code))
-        if existing is not None:
-            raise ConflictError(f"Policy rule with code '{clean_code}' already exists.")
+        if payload.is_active:
+            existing = db.scalar(
+                select(PolicyRule).where(
+                    PolicyRule.rule_code == clean_code,
+                    PolicyRule.is_active.is_(True),
+                )
+            )
+            if existing is not None:
+                raise ConflictError(f"An active policy rule with code '{clean_code}' already exists.")
 
         if payload.policy_id is not None and db.get(Policy, payload.policy_id) is None:
             raise NotFoundError(f"Linked policy '{payload.policy_id}' not found.")
@@ -58,15 +64,23 @@ class RuleService:
         return rule
 
     @staticmethod
-    def update_rule(
-        db: Session, *, rule_id: UUID, actor: User, payload: PolicyRuleUpdateIn
-    ) -> PolicyRule:
+    def update_rule(db: Session, *, rule_id: UUID, actor: User, payload: PolicyRuleUpdateIn) -> PolicyRule:
         """Update structured limits or metadata on an existing rule."""
         rule = db.get(PolicyRule, rule_id)
         if rule is None:
             raise NotFoundError(f"Policy rule '{rule_id}' not found.")
 
         updates = payload.model_dump(exclude_unset=True)
+        if updates.get("is_active") is True and not rule.is_active:
+            active_conflict = db.scalar(
+                select(PolicyRule).where(
+                    PolicyRule.rule_code == rule.rule_code,
+                    PolicyRule.is_active.is_(True),
+                    PolicyRule.id != rule.id,
+                )
+            )
+            if active_conflict is not None:
+                raise ConflictError(f"An active policy rule with code '{rule.rule_code}' already exists.")
         for field_name, value in updates.items():
             if field_name == "name" and isinstance(value, str):
                 value = value.strip()

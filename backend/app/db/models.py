@@ -13,16 +13,18 @@ from sqlalchemy import (
     Boolean,
     Date,
     DateTime,
-    Enum as SAEnum,
     Float,
     ForeignKey,
+    Index,
     Integer,
     Numeric,
     String,
     Text,
     UniqueConstraint,
     Uuid,
+    text,
 )
+from sqlalchemy import Enum as SAEnum
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from backend.app.db.base import Base, utcnow
@@ -108,9 +110,7 @@ class Claim(Base):
     extracted_records: Mapped[list[ExtractedData]] = relationship(
         back_populates="claim", cascade="all, delete-orphan"
     )
-    findings: Mapped[list[AgentFinding]] = relationship(
-        back_populates="claim", cascade="all, delete-orphan"
-    )
+    findings: Mapped[list[AgentFinding]] = relationship(back_populates="claim", cascade="all, delete-orphan")
     review_decisions: Mapped[list[ReviewDecision]] = relationship(
         back_populates="claim", cascade="all, delete-orphan"
     )
@@ -258,16 +258,16 @@ class AuditEvent(Base):
     )
     event_type: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
     payload: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow, index=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, index=True
+    )
 
 
 class Policy(Base):
     """Policy document metadata stored in relational database."""
 
     __tablename__ = "policies"
-    __table_args__ = (
-        UniqueConstraint("title", "version", name="uq_policy_title_version"),
-    )
+    __table_args__ = (UniqueConstraint("title", "version", name="uq_policy_title_version"),)
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     title: Mapped[str] = mapped_column(String(200), nullable=False)
@@ -283,14 +283,10 @@ class Policy(Base):
     storage_key: Mapped[str] = mapped_column(String(512), nullable=False)
     filename: Mapped[str] = mapped_column(String(255), nullable=False)
     sha256_checksum: Mapped[str] = mapped_column(String(64), nullable=False)
-    uploaded_by: Mapped[uuid.UUID] = mapped_column(
-        Uuid(as_uuid=True), ForeignKey("users.id"), nullable=False
-    )
+    uploaded_by: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), ForeignKey("users.id"), nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, default=utcnow)
 
-    chunks: Mapped[list[PolicyChunk]] = relationship(
-        back_populates="policy", cascade="all, delete-orphan"
-    )
+    chunks: Mapped[list[PolicyChunk]] = relationship(back_populates="policy", cascade="all, delete-orphan")
     rules: Mapped[list[PolicyRule]] = relationship(back_populates="policy")
 
 
@@ -321,12 +317,21 @@ class PolicyRule(Base):
     """Structured numeric limits, receipt thresholds, and approval rules."""
 
     __tablename__ = "policy_rules"
+    __table_args__ = (
+        Index(
+            "uq_policy_rules_active_rule_code",
+            "rule_code",
+            unique=True,
+            sqlite_where=text("is_active = 1"),
+            postgresql_where=text("is_active IS TRUE"),
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
     policy_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("policies.id", ondelete="SET NULL"), nullable=True, index=True
     )
-    rule_code: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    rule_code: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     name: Mapped[str] = mapped_column(String(200), nullable=False)
     category: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     max_amount: Mapped[Decimal | None] = mapped_column(Numeric(12, 2), nullable=True)
