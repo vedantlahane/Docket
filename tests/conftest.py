@@ -12,9 +12,13 @@ from fastapi.testclient import TestClient
 from backend.app.core.config import Settings
 from backend.app.db.models import User
 from backend.app.factory import create_app
+from backend.app.ingestion.pipeline import PolicyIngestionPipeline
 from backend.app.schemas.auth import UserRegisterIn
 from backend.app.schemas.common import UserRole
 from backend.app.services.auth_service import AuthService
+from backend.app.worker.runner import ClaimWorker
+from backend.app.workflow.graph import ClaimWorkflowOrchestrator, WorkflowRuntime
+from tests.fakes import FakeLLMProvider, FakeObjectStorage, FakeOcrAdapter
 
 
 @pytest.fixture()
@@ -78,23 +82,80 @@ def admin_headers(app: FastAPI, client: TestClient) -> dict[str, str]:
 
 @pytest.fixture()
 def reviewer_headers(app: FastAPI, client: TestClient) -> dict[str, str]:
-    _provision_user(
-        app, "reviewer@example.com", "Finance Reviewer", "StrongPass123!", UserRole.REVIEWER
-    )
+    _provision_user(app, "reviewer@example.com", "Finance Reviewer", "StrongPass123!", UserRole.REVIEWER)
     return login_headers(client, "reviewer@example.com", "StrongPass123!")
 
 
 @pytest.fixture()
 def employee_headers(app: FastAPI, client: TestClient) -> dict[str, str]:
-    _provision_user(
-        app, "alice@example.com", "Alice Employee", "StrongPass123!", UserRole.EMPLOYEE
-    )
+    _provision_user(app, "alice@example.com", "Alice Employee", "StrongPass123!", UserRole.EMPLOYEE)
     return login_headers(client, "alice@example.com", "StrongPass123!")
 
 
 @pytest.fixture()
 def employee2_headers(app: FastAPI, client: TestClient) -> dict[str, str]:
-    _provision_user(
-        app, "bob@example.com", "Bob Employee", "StrongPass123!", UserRole.EMPLOYEE
-    )
+    _provision_user(app, "bob@example.com", "Bob Employee", "StrongPass123!", UserRole.EMPLOYEE)
     return login_headers(client, "bob@example.com", "StrongPass123!")
+
+
+@pytest.fixture()
+def fake_llm() -> FakeLLMProvider:
+    return FakeLLMProvider()
+
+
+@pytest.fixture()
+def fake_ocr() -> FakeOcrAdapter:
+    return FakeOcrAdapter()
+
+
+@pytest.fixture()
+def fake_storage() -> FakeObjectStorage:
+    return FakeObjectStorage()
+
+
+@pytest.fixture()
+def offline_app(
+    test_settings: Settings,
+    fake_llm: FakeLLMProvider,
+    fake_ocr: FakeOcrAdapter,
+    fake_storage: FakeObjectStorage,
+) -> FastAPI:
+    """FastAPI app wired with in-memory FakeObjectStorage, FakeOcrAdapter, and FakeLLMProvider."""
+    app = create_app(test_settings)
+    runtime = WorkflowRuntime(
+        settings=test_settings,
+        session_factory=app.state.session_factory,
+        storage=fake_storage,
+        embedder=app.state.embedder,
+        vector_store=app.state.vector_store,
+        ocr=fake_ocr,
+        llm=fake_llm,
+    )
+    orchestrator = ClaimWorkflowOrchestrator(runtime)
+    ingestion_pipeline = PolicyIngestionPipeline(
+        session_factory=app.state.session_factory,
+        storage=fake_storage,
+        embedder=app.state.embedder,
+        vector_store=app.state.vector_store,
+    )
+    worker = ClaimWorker(
+        settings=test_settings,
+        session_factory=app.state.session_factory,
+        queue=app.state.queue,
+        orchestrator=orchestrator,
+        ingestion_pipeline=ingestion_pipeline,
+    )
+    app.state.storage = fake_storage
+    app.state.ocr = fake_ocr
+    app.state.llm = fake_llm
+    app.state.orchestrator = orchestrator
+    app.state.ingestion_pipeline = ingestion_pipeline
+    app.state.worker = worker
+    return app
+
+
+@pytest.fixture()
+def offline_client(offline_app: FastAPI) -> Generator[TestClient, None, None]:
+    """TestClient backed by offline fake LLM, OCR, and storage adapters."""
+    with TestClient(offline_app) as test_client:
+        yield test_client
