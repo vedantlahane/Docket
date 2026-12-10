@@ -5,6 +5,8 @@ description = "Docket Backend API, Data Models, Core Services, and FAISS Policy 
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "alembic>=1.20.1",
+    "argon2-cffi>=25.1.0",
     "boto3>=1.35.0",
     "faiss-cpu>=1.9.0",
     "fastapi>=0.115.0",
@@ -19,6 +21,7 @@ dependencies = [
     "python-docx>=1.1.0",
     "python-multipart>=0.0.18",
     "redis>=5.2.0",
+    "slowapi>=0.1.10",
     "sqlalchemy>=2.0.36",
     "structlog>=26.1.0",
     "uvicorn[standard]>=0.32.0",
@@ -28,12 +31,14 @@ dependencies = [
 dev = [
     "bandit>=1.9.4",
     "hypothesis>=6.170.40",
+    "jsonschema>=4.26.0",
     "mypy>=2.4.1",
     "pip-audit>=2.10.1",
     "pytest>=8.3.0",
     "pytest-asyncio>=1.5.0",
     "pytest-cov>=7.1.0",
     "ruff>=0.17.7",
+    "types-jsonschema>=4.26.0.20261006",
 ]
 
 [tool.pytest.ini_options]
