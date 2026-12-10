@@ -29,9 +29,7 @@ def hash_password(password: str) -> str:
     if not password or len(password) < 8:
         raise ValueError("Password must be at least 8 characters long.")
     salt = os.urandom(16)
-    derived = hashlib.pbkdf2_hmac(
-        "sha256", password.encode("utf-8"), salt, _PBKDF2_ITERATIONS
-    )
+    derived = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, _PBKDF2_ITERATIONS)
     return f"pbkdf2_sha256${_PBKDF2_ITERATIONS}${_b64url_encode(salt)}${_b64url_encode(derived)}"
 
 
@@ -47,9 +45,7 @@ def verify_password(password: str, stored_hash: str) -> bool:
     except (ValueError, TypeError):
         return False
 
-    candidate = hashlib.pbkdf2_hmac(
-        "sha256", password.encode("utf-8"), salt, iterations
-    )
+    candidate = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, iterations)
     return hmac.compare_digest(candidate, expected)
 
 
@@ -88,9 +84,7 @@ def decode_access_token(token: str, *, secret_key: str) -> dict[str, Any]:
         raise AuthenticationError("Malformed access token.") from exc
 
     signing_input = f"{encoded_header}.{encoded_payload}".encode("ascii")
-    expected_sig = hmac.new(
-        secret_key.encode("utf-8"), signing_input, hashlib.sha256
-    ).digest()
+    expected_sig = hmac.new(secret_key.encode("utf-8"), signing_input, hashlib.sha256).digest()
 
     try:
         provided_sig = _b64url_decode(encoded_sig)
@@ -106,7 +100,7 @@ def decode_access_token(token: str, *, secret_key: str) -> dict[str, Any]:
     if not isinstance(exp, int) or exp < int(time.time()):
         raise AuthenticationError("Access token has expired.")
 
-    if not payload.get("sub") or not payload.get("role"):
+    if not isinstance(payload, dict) or not payload.get("sub") or not payload.get("role"):
         raise AuthenticationError("Access token is missing required claims.")
 
     return payload

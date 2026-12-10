@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Generator
+from typing import cast
 from uuid import UUID
 
 from fastapi import Depends, Request
@@ -28,7 +29,7 @@ _bearer_scheme = HTTPBearer(auto_error=False)
 
 def get_app_settings(request: Request) -> Settings:
     """Return Settings attached to app.state."""
-    return request.app.state.settings
+    return cast(Settings, request.app.state.settings)
 
 
 def get_db(request: Request) -> Generator[Session, None, None]:
@@ -38,37 +39,37 @@ def get_db(request: Request) -> Generator[Session, None, None]:
 
 def get_storage(request: Request) -> ObjectStorageBackend:
     """Return configured object storage adapter (local or AWS S3)."""
-    return request.app.state.storage
+    return cast(ObjectStorageBackend, request.app.state.storage)
 
 
 def get_queue(request: Request) -> QueueBackend:
     """Return configured queue adapter (in-memory or Redis)."""
-    return request.app.state.queue
+    return cast(QueueBackend, request.app.state.queue)
 
 
 def get_embedder(request: Request) -> EmbeddingProvider:
     """Return configured text embedding provider."""
-    return request.app.state.embedder
+    return cast(EmbeddingProvider, request.app.state.embedder)
 
 
 def get_vector_store(request: Request) -> FaissPolicyVectorStore:
     """Return configured FAISS policy vector store."""
-    return request.app.state.vector_store
+    return cast(FaissPolicyVectorStore, request.app.state.vector_store)
 
 
 def get_orchestrator(request: Request) -> ClaimWorkflowOrchestrator:
     """Return configured LangGraph workflow orchestrator."""
-    return request.app.state.orchestrator
+    return cast(ClaimWorkflowOrchestrator, request.app.state.orchestrator)
 
 
 def get_ingestion_pipeline(request: Request) -> PolicyIngestionPipeline:
     """Return configured policy knowledge base ingestion pipeline."""
-    return request.app.state.ingestion_pipeline
+    return cast(PolicyIngestionPipeline, request.app.state.ingestion_pipeline)
 
 
 def get_worker(request: Request) -> ClaimWorker:
     """Return configured background claim processing worker."""
-    return request.app.state.worker
+    return cast(ClaimWorker, request.app.state.worker)
 
 
 def get_current_user(

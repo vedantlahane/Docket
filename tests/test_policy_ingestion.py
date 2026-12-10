@@ -95,10 +95,7 @@ def test_end_to_end_docx_policy_ingestion_rule_review_and_claim_enforcement(
 
     # Non-admins cannot drain policy queue or trigger ingest
     assert client.post("/api/v1/worker/drain-policies", headers=reviewer_headers).status_code == 403
-    assert (
-        client.post(f"/api/v1/policies/{policy_id}/ingest", headers=employee_headers).status_code
-        == 403
-    )
+    assert client.post(f"/api/v1/policies/{policy_id}/ingest", headers=employee_headers).status_code == 403
 
     # Admin drains policy ingestion queue -> extracts pages, chunks, FAISS vectors, and draft rules
     drain = client.post("/api/v1/worker/drain-policies", headers=admin_headers)

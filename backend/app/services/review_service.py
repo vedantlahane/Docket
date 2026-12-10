@@ -63,11 +63,7 @@ class ReviewService:
             count_stmt = count_stmt.where(Claim.status.in_(REVIEW_QUEUE_STATUSES))
 
         total = int(db.scalar(count_stmt) or 0)
-        items = list(
-            db.scalars(
-                base_stmt.order_by(Claim.updated_at.asc()).offset(offset).limit(limit)
-            ).all()
-        )
+        items = list(db.scalars(base_stmt.order_by(Claim.updated_at.asc()).offset(offset).limit(limit)).all())
         return items, total
 
     @staticmethod
@@ -83,9 +79,7 @@ class ReviewService:
             raise AuthorizationError("Only finance reviewers or admins can submit review decisions.")
 
         if payload.action == ReviewAction.MANUAL_CORRECTION:
-            raise DomainValidationError(
-                "Use the manual-correction endpoint for correcting extracted fields."
-            )
+            raise DomainValidationError("Use the manual-correction endpoint for correcting extracted fields.")
 
         claim = db.get(Claim, claim_id)
         if claim is None:

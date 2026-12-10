@@ -117,7 +117,9 @@ class HybridOcrAdapter:
                 confidence=0.1,
                 extracted_fields={},
                 engine="unavailable_tesseract",
-                warnings=["Tesseract binary is not installed; image OCR requires manual review or tesseract."],
+                warnings=[
+                    "Tesseract binary is not installed; image OCR requires manual review or tesseract."
+                ],
             )
         try:
             proc = subprocess.run(

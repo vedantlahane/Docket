@@ -97,9 +97,7 @@ def get_claim_findings(
     """Retrieve structured audit agent findings for a claim."""
     ClaimService.get_claim_for_actor(db, claim_id=claim_id, actor=current_user)
     stmt = (
-        select(AgentFinding)
-        .where(AgentFinding.claim_id == claim_id)
-        .order_by(AgentFinding.created_at.asc())
+        select(AgentFinding).where(AgentFinding.claim_id == claim_id).order_by(AgentFinding.created_at.asc())
     )
     return list(db.scalars(stmt).all())
 
@@ -114,7 +112,5 @@ def process_claim_now(
     """Run the LangGraph OCR, Quality Gate, Parallel Agents, and Synthesis pipeline on a claim."""
     claim = ClaimService.get_claim_for_actor(db, claim_id=claim_id, actor=current_user)
     if current_user.role == UserRole.EMPLOYEE and claim.status != ClaimStatus.SUBMITTED:
-        raise AuthorizationError(
-            "Only reviewers or admins may reprocess claims outside 'submitted' status."
-        )
+        raise AuthorizationError("Only reviewers or admins may reprocess claims outside 'submitted' status.")
     return orchestrator.run_claim(claim_id)

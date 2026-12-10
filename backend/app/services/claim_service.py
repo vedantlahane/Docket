@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import uuid
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from uuid import UUID
 
@@ -46,7 +46,7 @@ class ClaimService:
 
     @staticmethod
     def _generate_claim_number() -> str:
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%d")
+        stamp = datetime.now(UTC).strftime("%Y%m%d")
         suffix = uuid.uuid4().hex[:6].upper()
         return f"CLM-{stamp}-{suffix}"
 
@@ -188,10 +188,7 @@ class ClaimService:
         claim = cls._load_claim_detail(db, claim_id)
         if claim is None:
             raise NotFoundError(f"Claim '{claim_id}' not found.")
-        if (
-            claim.submitter_id != actor.id
-            and actor.role not in {UserRole.REVIEWER, UserRole.ADMIN}
-        ):
+        if claim.submitter_id != actor.id and actor.role not in {UserRole.REVIEWER, UserRole.ADMIN}:
             raise AuthorizationError("You do not have permission to view this claim.")
         return claim
 
@@ -224,9 +221,7 @@ class ClaimService:
 
         total = int(db.scalar(count_stmt) or 0)
         items = list(
-            db.scalars(
-                base_stmt.order_by(Claim.created_at.desc()).offset(offset).limit(limit)
-            ).all()
+            db.scalars(base_stmt.order_by(Claim.created_at.desc()).offset(offset).limit(limit)).all()
         )
         return items, total
 

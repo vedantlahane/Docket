@@ -44,9 +44,10 @@ def _extract_pdf_pages(data: bytes) -> list[ExtractedPage]:
 
 def _has_page_break(paragraph: Paragraph) -> bool:
     for elem in paragraph._element.iter():
-        if elem.tag.endswith("}br") and elem.get(
-            "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}type"
-        ) == "page":
+        if (
+            elem.tag.endswith("}br")
+            and elem.get("{http://schemas.openxmlformats.org/wordprocessingml/2006/main}type") == "page"
+        ):
             return True
     return False
 
@@ -118,8 +119,7 @@ def _extract_text_pages(data: bytes) -> list[ExtractedPage]:
 
     raw_pages = [part.strip() for part in text.split("\f") if part.strip()]
     return [
-        ExtractedPage(page_number=idx, text=page_text)
-        for idx, page_text in enumerate(raw_pages, start=1)
+        ExtractedPage(page_number=idx, text=page_text) for idx, page_text in enumerate(raw_pages, start=1)
     ]
 
 
@@ -135,6 +135,4 @@ def extract_policy_pages(*, filename: str, data: bytes) -> list[ExtractedPage]:
         return _extract_docx_pages(data)
     if ext in {".md", ".txt"}:
         return _extract_text_pages(data)
-    raise DomainValidationError(
-        f"Unsupported policy document format '{ext}' for text extraction."
-    )
+    raise DomainValidationError(f"Unsupported policy document format '{ext}' for text extraction.")

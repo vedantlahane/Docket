@@ -92,10 +92,7 @@ class DocumentService:
         if claim is None:
             raise NotFoundError(f"Claim '{document.claim_id}' not found.")
 
-        if (
-            claim.submitter_id != actor.id
-            and actor.role not in {UserRole.REVIEWER, UserRole.ADMIN}
-        ):
+        if claim.submitter_id != actor.id and actor.role not in {UserRole.REVIEWER, UserRole.ADMIN}:
             raise AuthorizationError("You do not have permission to access this document.")
 
         content = storage.get_object(document.storage_key)

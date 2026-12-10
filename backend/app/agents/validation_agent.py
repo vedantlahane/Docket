@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any
 
@@ -138,7 +138,7 @@ def run_validation_agent(
             )
 
     # V3: Check Dates, Currency, and Categories
-    today = datetime.now(timezone.utc).date()
+    today = datetime.now(UTC).date()
     if invoice_date is not None:
         if invoice_date > today:
             findings.append(

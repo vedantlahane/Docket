@@ -27,9 +27,7 @@ class AuthService:
     ) -> User:
         """Create a new user account, enforcing RBAC on privileged role assignment."""
         if not allow_privileged_roles and payload.role != UserRole.EMPLOYEE:
-            raise AuthorizationError(
-                "Self-registration is restricted to the 'employee' role."
-            )
+            raise AuthorizationError("Self-registration is restricted to the 'employee' role.")
 
         normalized_email = payload.email.strip().lower()
         existing = db.scalar(select(User).where(User.email == normalized_email))
@@ -82,9 +80,7 @@ class AuthService:
     @classmethod
     def bootstrap_first_admin(cls, db: Session, *, payload: UserRegisterIn) -> User:
         """Provision the very first Policy Admin when no admin account exists yet."""
-        admin_count = int(
-            db.scalar(select(func.count(User.id)).where(User.role == UserRole.ADMIN)) or 0
-        )
+        admin_count = int(db.scalar(select(func.count(User.id)).where(User.role == UserRole.ADMIN)) or 0)
         if admin_count > 0:
             raise AuthorizationError(
                 "An administrator account already exists; use admin user provisioning instead."

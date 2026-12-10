@@ -17,7 +17,10 @@ _CATEGORY_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("lodging", ("lodging", "hotel", "accommodation", "nightly room", "stay")),
     ("meals", ("meal", "meals", "dining", "breakfast", "lunch", "dinner", "per diem")),
     ("airfare", ("airfare", "flight", "airline", "economy", "cabin")),
-    ("ground_transport", ("ground transport", "taxi", "rideshare", "uber", "lyft", "mileage", "train", "rail")),
+    (
+        "ground_transport",
+        ("ground transport", "taxi", "rideshare", "uber", "lyft", "mileage", "train", "rail"),
+    ),
     ("software", ("software", "saas", "subscription", "cloud")),
     ("equipment", ("equipment", "hardware", "laptop", "monitor")),
 )
@@ -37,9 +40,7 @@ _ALWAYS_RECEIPT_PATTERN = re.compile(
     r"(?i)(?:itemized\s+receipt|receipts?\s+(?:are\s+)?(?:always\s+)?mandatory)"
 )
 
-_ADMIN_APPROVAL_PATTERN = re.compile(
-    r"(?i)\b(?:admin|vp|vice president|executive|cfo|director)\s+approval\b"
-)
+_ADMIN_APPROVAL_PATTERN = re.compile(r"(?i)\b(?:admin|vp|vice president|executive|cfo|director)\s+approval\b")
 
 
 @dataclass(frozen=True)
@@ -121,11 +122,7 @@ def extract_policy_rules(
             if max_amount is None and requires_receipt_over is None:
                 continue
 
-            approval_role = (
-                UserRole.ADMIN
-                if _ADMIN_APPROVAL_PATTERN.search(sentence)
-                else UserRole.REVIEWER
-            )
+            approval_role = UserRole.ADMIN if _ADMIN_APPROVAL_PATTERN.search(sentence) else UserRole.REVIEWER
 
             key = (category, currency)
             entry = merged_by_key.get(key)

@@ -29,6 +29,7 @@ def create_db_engine(database_url: str) -> Engine:
     )
 
     if database_url.startswith("sqlite"):
+
         @event.listens_for(engine, "connect")
         def _enable_sqlite_fks(dbapi_conn, _connection_record) -> None:
             cursor = dbapi_conn.cursor()

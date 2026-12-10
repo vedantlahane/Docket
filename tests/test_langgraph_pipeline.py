@@ -6,9 +6,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 
-def _seed_lodging_policy_and_rule(
-    client: TestClient, admin_headers: dict[str, str]
-) -> None:
+def _seed_lodging_policy_and_rule(client: TestClient, admin_headers: dict[str, str]) -> None:
     policy_resp = client.post(
         "/api/v1/policies",
         headers=admin_headers,
@@ -101,10 +99,7 @@ def test_compliant_claim_end_to_end_via_worker_drain(
     claim_id = claim_resp.json()["id"]
 
     invoice_txt = (
-        b"Vendor: Marriott Downtown\n"
-        b"Invoice Number: MAR-1001\n"
-        b"Invoice Date: 2026-12-01\n"
-        b"Total: 220.00\n"
+        b"Vendor: Marriott Downtown\nInvoice Number: MAR-1001\nInvoice Date: 2026-12-01\nTotal: 220.00\n"
     )
     upload = client.post(
         f"/api/v1/claims/{claim_id}/documents",
@@ -272,9 +267,7 @@ def test_validation_cap_violation_missing_receipt_and_duplicate_escalation(
     assert res_oc.json()["status"] == "non_compliant"
     oc_codes = {
         f["rule_code"]
-        for f in client.get(
-            f"/api/v1/claims/{over_cap['id']}/findings", headers=reviewer_headers
-        ).json()
+        for f in client.get(f"/api/v1/claims/{over_cap['id']}/findings", headers=reviewer_headers).json()
     }
     assert {"LODGING_MAX_300", "TOTAL_RECALCULATION_MISMATCH"}.issubset(oc_codes)
 
@@ -315,18 +308,19 @@ def test_validation_cap_violation_missing_receipt_and_duplicate_escalation(
             "enqueue_processing": False,
         },
     ).json()
-    assert client.post(
-        f"/api/v1/claims/{fuzzy_claim['id']}/documents",
-        headers=employee_headers,
-        files={"file": ("bi.txt", b"Vendor: Boutique Inns\nTotal: 88.00\n", "text/plain")},
-    ).status_code == 201
+    assert (
+        client.post(
+            f"/api/v1/claims/{fuzzy_claim['id']}/documents",
+            headers=employee_headers,
+            files={"file": ("bi.txt", b"Vendor: Boutique Inns\nTotal: 88.00\n", "text/plain")},
+        ).status_code
+        == 201
+    )
     res_fuzzy = client.post(f"/api/v1/claims/{fuzzy_claim['id']}/process", headers=employee_headers)
     assert res_fuzzy.status_code == 200
     assert res_fuzzy.json()["status"] == "needs_information"
     fuzzy_codes = {
         f["rule_code"]
-        for f in client.get(
-            f"/api/v1/claims/{fuzzy_claim['id']}/findings", headers=reviewer_headers
-        ).json()
+        for f in client.get(f"/api/v1/claims/{fuzzy_claim['id']}/findings", headers=reviewer_headers).json()
     }
     assert "FUZZY_DUPLICATE_CANDIDATE" in fuzzy_codes

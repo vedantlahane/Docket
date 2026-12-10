@@ -6,7 +6,7 @@ import operator
 import time
 import uuid
 from dataclasses import dataclass
-from datetime import date, datetime, timezone
+from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Annotated, Any, TypedDict
 from uuid import UUID
@@ -231,7 +231,6 @@ class ClaimWorkflowOrchestrator:
         def normalize_and_check_confidence(state: ClaimWorkflowState) -> dict[str, Any]:
             t0 = time.perf_counter()
             claim_uuid = UUID(state["claim_id"])
-            claim_ctx = dict(state["claim_ctx"])
             ocr_results = state.get("ocr_results", [])
 
             merged_ocr_fields: dict[str, Any] = {}
@@ -242,9 +241,7 @@ class ClaimWorkflowOrchestrator:
 
             with runtime.session_factory() as db:
                 claim = db.scalar(
-                    select(Claim)
-                    .where(Claim.id == claim_uuid)
-                    .options(selectinload(Claim.line_items))
+                    select(Claim).where(Claim.id == claim_uuid).options(selectinload(Claim.line_items))
                 )
                 assert claim is not None
 
@@ -304,8 +301,7 @@ class ClaimWorkflowOrchestrator:
                 if ocr_results:
                     avg_conf = sum(float(r["confidence"]) for r in ocr_results) / len(ocr_results)
                     unreadable = any(
-                        float(r["confidence"]) < runtime.settings.min_ocr_confidence
-                        for r in ocr_results
+                        float(r["confidence"]) < runtime.settings.min_ocr_confidence for r in ocr_results
                     )
                 else:
                     avg_conf = 0.85 if not missing_fields else 0.35

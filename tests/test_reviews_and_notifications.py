@@ -133,10 +133,7 @@ def test_reviewer_decision_updates_status_emits_notification_and_blocks_terminal
     notif_id = items[0]["id"]
     assert "approved" in items[0]["message"]
 
-    assert (
-        client.post(f"/api/v1/notifications/{notif_id}/read", headers=employee2_headers).status_code
-        == 403
-    )
+    assert client.post(f"/api/v1/notifications/{notif_id}/read", headers=employee2_headers).status_code == 403
     mark_read = client.post(f"/api/v1/notifications/{notif_id}/read", headers=employee_headers)
     assert mark_read.status_code == 200
     assert mark_read.json()["is_read"] is True

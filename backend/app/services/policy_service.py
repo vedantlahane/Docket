@@ -53,9 +53,7 @@ class PolicyService:
             select(Policy).where(Policy.title == clean_title, Policy.version == clean_version)
         )
         if existing is not None:
-            raise ConflictError(
-                f"Policy '{clean_title}' version '{clean_version}' already exists."
-            )
+            raise ConflictError(f"Policy '{clean_title}' version '{clean_version}' already exists.")
 
         safe_name, resolved_type, checksum = validate_and_prepare_upload(
             filename=filename,

@@ -8,6 +8,7 @@ import threading
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 import faiss
 import numpy as np
@@ -51,7 +52,7 @@ class FaissPolicyVectorStore:
                     f"Existing FAISS index dimension ({loaded.d}) does not match "
                     f"configured dimension ({self.dimension})."
                 )
-            return loaded
+            return cast(faiss.IndexIDMap2, loaded)
         return self._create_empty_index()
 
     def _persist(self) -> None:
@@ -77,9 +78,7 @@ class FaissPolicyVectorStore:
             return
         norm_vecs = self._normalize_matrix(vectors)
         if norm_vecs.shape[0] != len(ids) or norm_vecs.shape[1] != self.dimension:
-            raise ValueError(
-                f"Expected vector shape ({len(ids)}, {self.dimension}), got {norm_vecs.shape}."
-            )
+            raise ValueError(f"Expected vector shape ({len(ids)}, {self.dimension}), got {norm_vecs.shape}.")
         id_array = np.asarray(ids, dtype=np.int64)
         with self._lock:
             # Remove existing IDs if present so re-indexing chunks stays idempotent
@@ -114,16 +113,14 @@ class FaissPolicyVectorStore:
             return []
         norm_query = self._normalize_matrix(query_vector)
         if norm_query.shape != (1, self.dimension):
-            raise ValueError(
-                f"Expected query shape (1, {self.dimension}), got {norm_query.shape}."
-            )
+            raise ValueError(f"Expected query shape (1, {self.dimension}), got {norm_query.shape}.")
         with self._lock:
             if self._index.ntotal == 0:
                 return []
             if allowed_ids is not None:
                 k = min(top_k, int(self._index.ntotal), len(allowed_ids))
                 selector = faiss.IDSelectorBatch(np.asarray(allowed_ids, dtype=np.int64))
-                params = faiss.SearchParameters(sel=selector)
+                params = faiss.SearchParameters(sel=selector)  # type: ignore[call-arg]
                 scores, ids = self._index.search(norm_query, k, params=params)
             else:
                 k = min(top_k, int(self._index.ntotal))

@@ -7,7 +7,7 @@ import threading
 import time
 import uuid
 from collections import defaultdict, deque
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, Protocol
 
 
@@ -48,7 +48,7 @@ class InMemoryQueueBackend:
         job_id = str(uuid.uuid4())
         envelope = {
             "job_id": job_id,
-            "enqueued_at": datetime.now(timezone.utc).isoformat(),
+            "enqueued_at": datetime.now(UTC).isoformat(),
             "attempts": 0,
             "payload": payload,
         }
@@ -65,7 +65,7 @@ class InMemoryQueueBackend:
 
     def send_to_dlq(self, dlq_name: str, payload: dict[str, Any], error: str) -> None:
         dlq_entry = {
-            "failed_at": datetime.now(timezone.utc).isoformat(),
+            "failed_at": datetime.now(UTC).isoformat(),
             "error": error,
             "job": payload,
         }
@@ -109,7 +109,7 @@ class RedisQueueBackend:
         job_id = str(uuid.uuid4())
         envelope = {
             "job_id": job_id,
-            "enqueued_at": datetime.now(timezone.utc).isoformat(),
+            "enqueued_at": datetime.now(UTC).isoformat(),
             "attempts": 0,
             "payload": payload,
         }
@@ -118,13 +118,14 @@ class RedisQueueBackend:
 
     def dequeue(self, queue_name: str) -> dict[str, Any] | None:
         raw = self.client.rpop(queue_name)
-        if not raw:
+        if not isinstance(raw, (str, bytes)):
             return None
-        return json.loads(raw)
+        loaded = json.loads(raw)
+        return loaded if isinstance(loaded, dict) else None
 
     def send_to_dlq(self, dlq_name: str, payload: dict[str, Any], error: str) -> None:
         dlq_entry = {
-            "failed_at": datetime.now(timezone.utc).isoformat(),
+            "failed_at": datetime.now(UTC).isoformat(),
             "error": error,
             "job": payload,
         }
@@ -137,7 +138,10 @@ class RedisQueueBackend:
         self.client.setex(key, max(1, ttl_seconds), value)
 
     def cache_get(self, key: str) -> str | None:
-        return self.client.get(key)
+        val = self.client.get(key)
+        if isinstance(val, bytes):
+            return val.decode("utf-8")
+        return val if isinstance(val, str) else None
 
     def healthcheck(self) -> bool:
         try:

@@ -138,9 +138,7 @@ class ClaimWorker:
             return "dlq", None
 
     @staticmethod
-    def _drain_with(
-        step_fn: Callable[[], tuple[str, TResult | None]], max_jobs: int
-    ) -> dict[str, Any]:
+    def _drain_with(step_fn: Callable[[], tuple[str, TResult | None]], max_jobs: int) -> dict[str, Any]:
         counts = {"processed": 0, "requeued": 0, "dlq": 0, "skipped": 0}
         results: list[TResult] = []
         for _ in range(max_jobs):

@@ -124,7 +124,7 @@ class DeterministicFallbackLLMProvider:
         try:
             total_amount = Decimal(str(claim_context.get("total_amount", "0")))
         except (InvalidOperation, ValueError):
-            total_amount = Decimal("0")
+            total_amount = Decimal(0)
 
         text_parts = [str(claim_context.get("description") or "")]
         for item in claim_context.get("line_items", []):
@@ -213,6 +213,12 @@ class DeterministicFallbackLLMProvider:
                     seen_chunk_ids.add(cid)
                     all_citations.append(PolicyCitation.model_validate(cit))
 
+        recommended: Literal[
+            ClaimStatus.COMPLIANT,
+            ClaimStatus.NEEDS_INFORMATION,
+            ClaimStatus.NON_COMPLIANT,
+            ClaimStatus.ESCALATED,
+        ]
         if FindingSeverity.CRITICAL.value in severities or "EXACT_DUPLICATE_CLAIM" in rule_codes:
             recommended = ClaimStatus.ESCALATED
             risk = RiskLevel.CRITICAL
@@ -264,7 +270,9 @@ class OpenAICompatibleLLMProvider:
         self.base_url = base_url.rstrip("/")
         self.timeout_seconds = timeout_seconds
 
-    def _chat_json(self, system_prompt: str, user_payload: dict[str, Any]) -> tuple[dict[str, Any], dict[str, int]]:
+    def _chat_json(
+        self, system_prompt: str, user_payload: dict[str, Any]
+    ) -> tuple[dict[str, Any], dict[str, int]]:
         try:
             with httpx.Client(timeout=self.timeout_seconds) as client:
                 resp = client.post(
@@ -364,7 +372,9 @@ class GeminiLLMProvider:
         self.model = model
         self.timeout_seconds = timeout_seconds
 
-    def _generate_json(self, prompt: str, user_payload: dict[str, Any]) -> tuple[dict[str, Any], dict[str, int]]:
+    def _generate_json(
+        self, prompt: str, user_payload: dict[str, Any]
+    ) -> tuple[dict[str, Any], dict[str, int]]:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent"
         try:
             with httpx.Client(timeout=self.timeout_seconds) as client:

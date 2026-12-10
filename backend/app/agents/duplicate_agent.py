@@ -79,7 +79,9 @@ def run_duplicate_agent(
         other_vendor = (other.vendor_name or "").strip().lower()
         other_inv = (other.invoice_number or "").strip().lower()
         is_fp_match = fingerprint is not None and other.fingerprint == fingerprint
-        is_inv_match = bool(norm_vendor and norm_inv and other_vendor == norm_vendor and other_inv == norm_inv)
+        is_inv_match = bool(
+            norm_vendor and norm_inv and other_vendor == norm_vendor and other_inv == norm_inv
+        )
         if is_fp_match or is_inv_match:
             exact_matched_ids.add(other.id)
             findings.append(
@@ -115,12 +117,19 @@ def run_duplicate_agent(
         if (amount_diff / max_amt) > Decimal("0.02"):
             continue
 
-        if invoice_date is not None and other.invoice_date is not None:
-            if abs((invoice_date - other.invoice_date).days) > 3:
-                continue
+        if (
+            invoice_date is not None
+            and other.invoice_date is not None
+            and abs((invoice_date - other.invoice_date).days) > 3
+        ):
+            continue
 
         vendor_sim = _similarity(vendor_name, other.vendor_name or "")
-        inv_sim = _similarity(invoice_number, other.invoice_number or "") if invoice_number and other.invoice_number else 0.0
+        inv_sim = (
+            _similarity(invoice_number, other.invoice_number or "")
+            if invoice_number and other.invoice_number
+            else 0.0
+        )
         if vendor_sim >= 0.85 or (vendor_sim >= 0.65 and inv_sim >= 0.80):
             score = round(max(vendor_sim, (vendor_sim + inv_sim) / 2.0), 4)
             findings.append(

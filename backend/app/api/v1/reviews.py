@@ -41,9 +41,7 @@ def list_review_queue(
     _reviewer: User = Depends(require_roles(UserRole.REVIEWER, UserRole.ADMIN)),
 ) -> ReviewQueueListOut:
     """Fetch claims pending Finance Reviewer action or manual data correction."""
-    items, total = ReviewService.list_review_queue(
-        db, status=status_filter, limit=limit, offset=offset
-    )
+    items, total = ReviewService.list_review_queue(db, status=status_filter, limit=limit, offset=offset)
     return ReviewQueueListOut(
         items=[ReviewQueueItemOut.model_validate(item) for item in items],
         total=total,

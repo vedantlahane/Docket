@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -24,7 +24,7 @@ def _parse_iso_date(val: Any) -> date:
             return date.fromisoformat(val.strip()[:10])
         except ValueError:
             pass
-    return datetime.now(timezone.utc).date()
+    return datetime.now(UTC).date()
 
 
 def _build_policy_query(claim_ctx: dict[str, Any]) -> str:

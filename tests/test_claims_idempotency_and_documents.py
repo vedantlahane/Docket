@@ -107,9 +107,7 @@ def test_claim_rbac_and_document_upload_download(
     assert doc["size_bytes"] == len(pdf_bytes)
 
     # Employee 2 blocked from downloading; Reviewer allowed
-    assert (
-        client.get(f"/api/v1/documents/{doc['id']}", headers=employee2_headers).status_code == 403
-    )
+    assert client.get(f"/api/v1/documents/{doc['id']}", headers=employee2_headers).status_code == 403
     dl = client.get(f"/api/v1/documents/{doc['id']}", headers=reviewer_headers)
     assert dl.status_code == 200
     assert dl.content == pdf_bytes

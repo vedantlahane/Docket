@@ -26,9 +26,7 @@ def validate_and_prepare_upload(
     if not data:
         raise DomainValidationError("Uploaded file must not be empty.")
     if len(data) > max_size_bytes:
-        raise DomainValidationError(
-            f"Uploaded file exceeds maximum allowed size of {max_size_bytes} bytes."
-        )
+        raise DomainValidationError(f"Uploaded file exceeds maximum allowed size of {max_size_bytes} bytes.")
 
     base_name = Path(filename).name
     ext = Path(base_name).suffix.lower()
@@ -126,7 +124,7 @@ class S3ObjectStorage:
         clean_key = key.lstrip("/")
         try:
             response = self.client.get_object(Bucket=self.bucket_name, Key=clean_key)
-            return response["Body"].read()
+            return bytes(response["Body"].read())
         except self._boto_errors as exc:
             raise StorageBackendError(f"Failed to fetch object from S3: {exc}") from exc
 
