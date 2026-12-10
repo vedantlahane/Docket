@@ -5,12 +5,13 @@ import "@/styles/tokens.css";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { ReactQueryDevtools } from "@tanstack/react-query-devtools";
 import { RouterProvider } from "@tanstack/react-router";
-import { MotionConfig } from "motion/react";
+import { LazyMotion, MotionConfig } from "motion/react";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { isAnyMockEnabled } from "@/api/features";
 import { createAppRouter } from "@/router";
-import { TooltipProvider } from "@/ui";
+
+const loadMotionFeatures = () => import("motion/react").then((mod) => mod.domAnimation);
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -36,16 +37,18 @@ async function bootstrap() {
 
   createRoot(rootElement).render(
     <StrictMode>
-      <MotionConfig reducedMotion="user">
-        <QueryClientProvider client={queryClient}>
-          <TooltipProvider>
+      <LazyMotion features={loadMotionFeatures}>
+        <MotionConfig reducedMotion="user">
+          <QueryClientProvider client={queryClient}>
             <RouterProvider router={router} />
-          </TooltipProvider>
-          {import.meta.env.DEV ? <ReactQueryDevtools initialIsOpen={false} /> : null}
-        </QueryClientProvider>
-      </MotionConfig>
+            {import.meta.env.DEV ? <ReactQueryDevtools initialIsOpen={false} /> : null}
+          </QueryClientProvider>
+        </MotionConfig>
+      </LazyMotion>
     </StrictMode>,
   );
+
+  void import("@/lib/vitals").then((mod) => mod.initWebVitals());
 }
 
 void bootstrap();

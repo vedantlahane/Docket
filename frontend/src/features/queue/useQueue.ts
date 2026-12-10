@@ -47,6 +47,7 @@ export function useBatchApproveMutation() {
       void queryClient.invalidateQueries({ queryKey: ["claims"] });
       void queryClient.invalidateQueries({ queryKey: ["ops"] });
       void queryClient.invalidateQueries({ queryKey: ["audit"] });
+      void queryClient.invalidateQueries({ queryKey: ["insights"] });
     },
   });
 }

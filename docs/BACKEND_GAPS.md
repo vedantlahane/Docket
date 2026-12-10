@@ -1105,6 +1105,9 @@
                 "excerpt": {
                   "type": "string"
                 },
+                "citedSpan": {
+                  "type": "string"
+                },
                 "chunkId": {
                   "type": "string"
                 },
@@ -1225,6 +1228,9 @@
                 "type": "string"
               },
               "excerpt": {
+                "type": "string"
+              },
+              "citedSpan": {
                 "type": "string"
               },
               "chunkId": {

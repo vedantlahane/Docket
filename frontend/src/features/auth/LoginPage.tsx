@@ -6,7 +6,11 @@ import { type LoginIn, LoginInSchema } from "@/api/schemas";
 import { useLoginMutation } from "@/features/auth/useAuth";
 import { getHomeRouteForRole, type UserRole } from "@/lib/auth";
 import { env, isFlagEnabled } from "@/lib/env";
-import { Button, Field, Hairline, Input, PageTitle } from "@/ui";
+import { Button } from "@/ui/Button";
+import { Field } from "@/ui/Field";
+import { Hairline } from "@/ui/Hairline";
+import { Input } from "@/ui/Input";
+import { PageTitle } from "@/ui/PageTitle";
 
 const DEMO_CREDENTIALS: Record<UserRole, { email: string; password: string; label: string }> = {
   employee: {

@@ -32,7 +32,6 @@ export { Kbd, type KbdProps } from "@/ui/Kbd";
 export { MockMarker, type MockMarkerProps } from "@/ui/MockMarker";
 export { PageTitle, type PageTitleProps } from "@/ui/PageTitle";
 export { Row, type RowProps } from "@/ui/Row";
-export { SafeMarkdown, type SafeMarkdownProps } from "@/ui/SafeMarkdown";
 export {
   Select,
   SelectContent,

@@ -17,6 +17,58 @@ import { mockRuntimeControls, waitMockDelay } from "@/mocks/config";
 import { db } from "@/mocks/db";
 import { buildExtractedFields, buildTraceSteps, ensureMockSeeded } from "@/mocks/seed";
 
+const pendingPolicyIngestion = new Set<string>();
+
+async function extractMultipartFields(
+  request: Request,
+  defaultFilename: string,
+): Promise<{
+  fields: Record<string, string>;
+  filename: string;
+  contentType: string;
+  sizeBytes: number;
+}> {
+  const fields: Record<string, string> = {};
+  let filename = defaultFilename;
+  let contentType = "application/pdf";
+  let sizeBytes = 12400;
+
+  try {
+    const formData = await request.clone().formData();
+    formData.forEach((value, key) => {
+      if (typeof value === "string") {
+        fields[key] = value;
+      } else if (key === "file" && value && typeof value === "object" && "name" in value) {
+        filename = String(value.name || defaultFilename);
+        contentType = String(("type" in value ? value.type : "") || "application/pdf");
+        sizeBytes = Number("size" in value ? value.size : 12400) || 12400;
+      }
+    });
+  } catch {
+    const rawText = await request.text().catch(() => "");
+    const nameMatch = /filename="([^"]+)"/i.exec(rawText);
+    if (nameMatch?.[1]) {
+      filename = nameMatch[1];
+    }
+    const typeMatch = /Content-Type:\s*([^\r\n;]+)/i.exec(rawText);
+    if (typeMatch?.[1]) {
+      contentType = typeMatch[1].trim();
+    }
+    const fieldRegex =
+      /name="([^"]+)"(?:;\s*filename="[^"]*")?\r?\n(?:[^\r\n]+\r?\n)*\r?\n([^\r\n-][^\r\n]*)/g;
+    for (const match of rawText.matchAll(fieldRegex)) {
+      const key = match[1];
+      const val = match[2];
+      if (key && key !== "file" && val !== undefined) {
+        fields[key] = val.trim();
+      }
+    }
+    sizeBytes = Math.max(1024, rawText.length);
+  }
+
+  return { fields, filename, contentType, sizeBytes };
+}
+
 function isMessyDocumentName(filename: string): boolean {
   return /blur|messy|low[-_]?ocr|illegible|poor/i.test(filename);
 }
@@ -601,39 +653,11 @@ export const handlers = [
     const claim = db.claim.findFirst({ where: { id: { equals: claimId } } });
     if (!claim) return errorJson(404, "NOT_FOUND", "Claim not found.");
 
-    let docType = "invoice";
-    let filename = "receipt.pdf";
-    let contentType = "application/pdf";
-    let sizeBytes = 12400;
-
-    try {
-      const formData = await request.clone().formData();
-      const fileEntry = formData.get("file");
-      const rawDocType = formData.get("document_type");
-      if (typeof rawDocType === "string" && rawDocType) {
-        docType = rawDocType;
-      }
-      if (fileEntry && typeof fileEntry === "object" && "name" in fileEntry) {
-        filename = String(fileEntry.name || filename);
-        contentType = String(("type" in fileEntry ? fileEntry.type : "") || "application/pdf");
-        sizeBytes = Number("size" in fileEntry ? fileEntry.size : 12400) || 12400;
-      }
-    } catch {
-      const rawText = await request.text().catch(() => "");
-      const nameMatch = /filename="([^"]+)"/i.exec(rawText);
-      if (nameMatch?.[1]) {
-        filename = nameMatch[1];
-      }
-      const typeMatch = /Content-Type:\s*([^\r\n;]+)/i.exec(rawText);
-      if (typeMatch?.[1]) {
-        contentType = typeMatch[1].trim();
-      }
-      const docTypeMatch = /name="document_type"\r?\n\r?\n([^\r\n-]+)/i.exec(rawText);
-      if (docTypeMatch?.[1]) {
-        docType = docTypeMatch[1].trim();
-      }
-      sizeBytes = Math.max(1024, rawText.length);
-    }
+    const { fields, filename, contentType, sizeBytes } = await extractMultipartFields(
+      request,
+      "receipt.pdf",
+    );
+    const docType = fields.document_type || "invoice";
 
     const doc = db.document.create({
       id: crypto.randomUUID(),
@@ -1040,6 +1064,13 @@ export const handlers = [
         updatedAt: new Date().toISOString(),
       },
     });
+    const pendingNotes = db.notification.findMany({
+      where: { claimId: { equals: claimId }, recipientId: { equals: user.id } },
+    });
+    for (const note of pendingNotes) {
+      db.notification.update({ where: { id: { equals: note.id } }, data: { isRead: true } });
+    }
+
     appendMockAudit({
       claimId,
       claimNumber: existing.claimNumber,
@@ -1302,8 +1333,18 @@ export const handlers = [
     if (fault) return fault;
     const user = getRequestUser(request);
     if (!user) return errorJson(401, "AUTHENTICATION_ERROR", "Authentication required.");
-    const policy = db.policy.findFirst({ where: { id: { equals: String(params.policyId) } } });
+    let policy = db.policy.findFirst({ where: { id: { equals: String(params.policyId) } } });
     if (!policy) return errorJson(404, "NOT_FOUND", "Policy not found.");
+    if (pendingPolicyIngestion.has(policy.id) && policy.status === "ingesting") {
+      pendingPolicyIngestion.delete(policy.id);
+      const completed = db.policy.update({
+        where: { id: { equals: policy.id } },
+        data: { status: "indexed" },
+      });
+      if (completed) {
+        policy = completed;
+      }
+    }
     return HttpResponse.json(policy);
   }),
 
@@ -1314,15 +1355,13 @@ export const handlers = [
     if (!user) return errorJson(401, "AUTHENTICATION_ERROR", "Authentication required.");
     if (user.role !== "admin") return errorJson(403, "AUTHORIZATION_ERROR", "Admin role required.");
 
-    const formData = await request.formData();
-    const fileEntry = formData.get("file");
-    const filename = fileEntry instanceof File ? fileEntry.name : "policy.pdf";
+    const { fields, filename } = await extractMultipartFields(request, "policy.pdf");
     const created = db.policy.create({
       id: crypto.randomUUID(),
-      title: String(formData.get("title") ?? "Untitled Policy"),
-      category: String(formData.get("category") ?? "general"),
-      version: String(formData.get("version") ?? "1.0"),
-      effectiveDate: String(formData.get("effective_date") ?? "2026-12-01"),
+      title: fields.title || "Untitled Policy",
+      category: fields.category || "general",
+      version: fields.version || "1.0",
+      effectiveDate: fields.effective_date || "2026-12-01",
       isActive: true,
       status: "uploaded",
       storageKey: `policies/${filename}`,
@@ -1342,19 +1381,48 @@ export const handlers = [
     if (user.role !== "admin") return errorJson(403, "AUTHORIZATION_ERROR", "Admin role required.");
 
     const policyId = String(params.policyId);
+    const existing = db.policy.findFirst({ where: { id: { equals: policyId } } });
+    if (!existing) return errorJson(404, "NOT_FOUND", "Policy not found.");
+
+    pendingPolicyIngestion.add(policyId);
     const updated = db.policy.update({
       where: { id: { equals: policyId } },
-      data: { status: "indexed" },
+      data: { status: "ingesting" },
     });
-    if (!updated) return errorJson(404, "NOT_FOUND", "Policy not found.");
+
+    let policyRules = db.rule.findMany({ where: { policyId: { equals: policyId } } });
+    if (policyRules.length === 0) {
+      const ruleCode = `EXTRACTED_${existing.category.toUpperCase()}_${existing.version.replaceAll(".", "_")}`;
+      const newRule = db.rule.create({
+        id: crypto.randomUUID(),
+        policyId,
+        ruleCode,
+        name: `${existing.title} cap (${existing.version})`,
+        category: existing.category,
+        maxAmount: existing.category === "lodging" ? 6500 : 2500,
+        currency: "INR",
+        requiresReceiptOver: 500,
+        approvalRoleRequired: "reviewer",
+        effectiveDate: existing.effectiveDate,
+        isVerified: false,
+        isActive: true,
+        conditionsJson: JSON.stringify({ extracted_draft: true, source_policy: existing.version }),
+        createdAt: new Date().toISOString(),
+      });
+      policyRules = [newRule];
+    }
+
     return HttpResponse.json({
-      policyId: updated.id,
-      title: updated.title,
-      version: updated.version,
-      status: "indexed",
+      policyId: updated?.id ?? existing.id,
+      title: updated?.title ?? existing.title,
+      version: updated?.version ?? existing.version,
+      status: "ingesting",
       pagesExtracted: 8,
       chunksIndexed: 24,
-      extractedRules: [],
+      extractedRules: policyRules.map((r) => ({
+        ...r,
+        conditionsJson: parseJson<Record<string, unknown>>(r.conditionsJson, {}),
+      })),
     });
   }),
 
@@ -1411,11 +1479,29 @@ export const handlers = [
     if (fault) return fault;
     const user = getRequestUser(request);
     if (!user) return errorJson(401, "AUTHENTICATION_ERROR", "Authentication required.");
-    const rules = db.rule.getAll().map((r) => ({
-      ...r,
-      conditionsJson: parseJson<Record<string, unknown>>(r.conditionsJson, {}),
-    }));
-    return HttpResponse.json(rules);
+
+    const url = new URL(request.url);
+    const policyId = url.searchParams.get("policy_id");
+    const category = url.searchParams.get("category");
+    const asOfDate = url.searchParams.get("as_of_date");
+    const verifiedOnly =
+      url.searchParams.get("verified_only") === "true" ||
+      url.searchParams.get("is_verified") === "true";
+    const includeInactive = url.searchParams.get("include_inactive") === "true";
+
+    let rules = db.rule.getAll();
+    if (policyId) rules = rules.filter((r) => r.policyId === policyId);
+    if (category) rules = rules.filter((r) => r.category === category);
+    if (!includeInactive) rules = rules.filter((r) => r.isActive);
+    if (verifiedOnly) rules = rules.filter((r) => r.isVerified);
+    if (asOfDate) rules = rules.filter((r) => r.effectiveDate <= asOfDate);
+
+    return HttpResponse.json(
+      rules.map((r) => ({
+        ...r,
+        conditionsJson: parseJson<Record<string, unknown>>(r.conditionsJson, {}),
+      })),
+    );
   }),
 
   http.post("*/api/v1/rules", async ({ request }) => {
@@ -1645,7 +1731,7 @@ export const handlers = [
     const duplicatesCount = claims.filter(
       (c) => c.scenario === "exact_duplicate" || c.scenario === "fuzzy_duplicate",
     ).length;
-    const latestEval = db.evalRun.getAll()[0];
+    const latestEval = db.evalRun.getAll().sort((a, b) => b.runDate.localeCompare(a.runDate))[0];
 
     return HttpResponse.json({
       metrics: {

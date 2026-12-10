@@ -8,6 +8,8 @@
       "!**/storybook-static",
       "!**/playwright-report",
       "!**/test-results",
+      "!**/e2e-artifacts",
+      "!**/.lighthouseci",
       "!src/routeTree.gen.ts",
       "!src/api/generated",
       "!src/api/openapi.json",

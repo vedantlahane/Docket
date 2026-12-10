@@ -1,6 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Link, useNavigate } from "@tanstack/react-router";
-import { motion } from "motion/react";
+import { m } from "motion/react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
@@ -14,27 +14,25 @@ import {
 import { getHomeRouteForRole, hasAnyRole, useAuthStore } from "@/lib/auth";
 import { formatConfidence, formatShortDate } from "@/lib/format";
 import { usePendingUndoStore } from "@/lib/pending-undo";
+import { Amount } from "@/ui/Amount";
+import { Button } from "@/ui/Button";
 import {
-  Amount,
-  Button,
   Dialog,
   DialogContent,
   DialogDescription,
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  Dot,
-  type DotTone,
-  ErrorState,
-  Field,
-  Hairline,
-  Kbd,
-  MockMarker,
-  Skeleton,
-  Textarea,
-  TextLink,
-  useDelayedLoading,
-} from "@/ui";
+} from "@/ui/Dialog";
+import { Dot, type DotTone } from "@/ui/Dot";
+import { ErrorState } from "@/ui/ErrorState";
+import { Field } from "@/ui/Field";
+import { Hairline } from "@/ui/Hairline";
+import { Kbd } from "@/ui/Kbd";
+import { MockMarker } from "@/ui/MockMarker";
+import { Skeleton, useDelayedLoading } from "@/ui/Skeleton";
+import { Textarea } from "@/ui/Textarea";
+import { TextLink } from "@/ui/TextLink";
 
 type DecisionAction = ReviewDecisionIn["action"];
 
@@ -243,7 +241,7 @@ export function ClaimPage({ claimId }: { claimId: string }) {
     scheduleAction(action, values.notes);
   });
 
-  if (claimQuery.isError) {
+  if (claimQuery.isError && !claim) {
     const err = claimQuery.error;
     const cause = err instanceof Error ? err.message : "Could not load claim.";
     const requestId = err instanceof DocketApiError ? err.requestId : undefined;
@@ -265,6 +263,7 @@ export function ClaimPage({ claimId }: { claimId: string }) {
   if (showSkeleton || !claim) {
     return (
       <section className="space-y-10">
+        <h1 className="sr-only">Claim review</h1>
         <Skeleton className="h-12 w-80" />
         <Skeleton className="h-6 w-64" />
         <Skeleton className="h-8 w-full" />
@@ -281,9 +280,38 @@ export function ClaimPage({ claimId }: { claimId: string }) {
   const recommended = deriveRecommendedAction(claim);
   const summaryText = deriveSummary(claim, findings);
   const confidence = claim.aiConfidence ?? claim.ocrConfidence;
+  const staleError = claimQuery.isError
+    ? claimQuery.error
+    : findingsQuery.isError
+      ? findingsQuery.error
+      : null;
 
   return (
     <section className="space-y-12">
+      {staleError ? (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-4 border border-line bg-paper-2 px-4 py-3 text-body text-ink"
+        >
+          <span>
+            Showing cached claim data. Could not refresh latest updates.
+            {staleError instanceof DocketApiError && staleError.requestId ? (
+              <span className="ml-2 font-mono text-meta text-ink-2">{staleError.requestId}</span>
+            ) : null}
+          </span>
+          <Button
+            variant="outline"
+            size="compact"
+            onClick={() => {
+              void claimQuery.refetch();
+              void findingsQuery.refetch();
+            }}
+          >
+            Retry
+          </Button>
+        </div>
+      ) : null}
+
       <div className="space-y-4">
         <div className="flex flex-wrap items-baseline justify-between gap-4">
           <h1 className="text-value font-semibold text-ink">
@@ -302,23 +330,23 @@ export function ClaimPage({ claimId }: { claimId: string }) {
         </div>
 
         {claim.status === "clarification_requested" ? (
-          <motion.p
+          <m.p
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             transition={{ duration: 0.15, ease: "easeOut" }}
             className="text-body font-semibold text-ink"
           >
             Waiting on employee
-          </motion.p>
+          </m.p>
         ) : isTerminal ? (
-          <motion.p
+          <m.p
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             transition={{ duration: 0.15, ease: "easeOut" }}
             className="text-body font-semibold text-ink"
           >
             {claim.status === "approved" ? "Approved" : "Rejected"}
-          </motion.p>
+          </m.p>
         ) : null}
       </div>
 

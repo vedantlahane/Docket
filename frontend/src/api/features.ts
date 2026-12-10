@@ -1,4 +1,4 @@
-import openapi from "@/api/openapi.json";
+import { OPENAPI_PATHS } from "@/api/generated/openapi-paths";
 import { env, isFlagEnabled, readFeatureEnvOverride } from "@/lib/env";
 
 export type FeatureMode = "real" | "mock";
@@ -43,14 +43,12 @@ export interface FeatureDefinition {
   notes: string;
 }
 
-const openApiPaths = openapi.paths as Record<string, Record<string, unknown>>;
-
 function hasOpenApiEndpoint(method: EndpointRequirement["method"], path: string): boolean {
-  const pathEntry = openApiPaths[path];
-  if (!pathEntry) {
+  const methods = OPENAPI_PATHS[path];
+  if (!methods) {
     return false;
   }
-  return Boolean(pathEntry[method]);
+  return methods.includes(method);
 }
 
 export const FEATURE_DEFINITIONS: readonly FeatureDefinition[] = [

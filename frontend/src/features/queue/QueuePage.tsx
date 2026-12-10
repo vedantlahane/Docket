@@ -1,5 +1,5 @@
 import { Link, useNavigate } from "@tanstack/react-router";
-import { useEffect, useMemo, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { DocketApiError } from "@/api/client";
 import type { ClaimStatus, ReviewQueueItem, RiskLevel } from "@/api/schemas";
 import {
@@ -7,41 +7,28 @@ import {
   useCompliantFastLaneQuery,
   useQueueInfiniteQuery,
 } from "@/features/queue/useQueue";
-import { formatAmount } from "@/lib/format";
 import { usePendingUndoStore } from "@/lib/pending-undo";
-import {
-  Amount,
-  Button,
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle,
-  Dot,
-  type DotTone,
-  Empty,
-  ErrorState,
-  Field,
-  Hairline,
-  Kbd,
-  MockMarker,
-  PageTitle,
-  Row,
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-  Sheet,
-  SheetContent,
-  SheetDescription,
-  SheetHeader,
-  SheetTitle,
-  Skeleton,
-  TextLink,
-  useDelayedLoading,
-} from "@/ui";
+import { Amount } from "@/ui/Amount";
+import { Button } from "@/ui/Button";
+import { Dot, type DotTone } from "@/ui/Dot";
+import { Empty } from "@/ui/Empty";
+import { ErrorState } from "@/ui/ErrorState";
+import { Hairline } from "@/ui/Hairline";
+import { Kbd } from "@/ui/Kbd";
+import { MockMarker } from "@/ui/MockMarker";
+import { PageTitle } from "@/ui/PageTitle";
+import { Row } from "@/ui/Row";
+import { Skeleton, useDelayedLoading } from "@/ui/Skeleton";
+import { TextLink } from "@/ui/TextLink";
+
+const LazyQueueFilterSheet = lazy(() =>
+  import("@/features/queue/QueueFilterSheet").then((mod) => ({ default: mod.QueueFilterSheet })),
+);
+const LazyFastLaneApproveDialog = lazy(() =>
+  import("@/features/queue/FastLaneApproveDialog").then((mod) => ({
+    default: mod.FastLaneApproveDialog,
+  })),
+);
 
 function riskToDot(riskLevel: RiskLevel | null): { tone: DotTone; label: string } {
   if (riskLevel === "critical") return { tone: "high", label: "Critical" };
@@ -67,8 +54,24 @@ export function QueuePage({
   const pendingUndo = usePendingUndoStore((state) => state.pending);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [filterOpen, setFilterOpen] = useState(false);
+  const [filterActivated, setFilterActivated] = useState(false);
   const [fastLaneExpanded, setFastLaneExpanded] = useState(false);
   const [confirmBatchOpen, setConfirmBatchOpen] = useState(false);
+  const [confirmActivated, setConfirmActivated] = useState(false);
+
+  useEffect(() => {
+    if (filterOpen) setFilterActivated(true);
+  }, [filterOpen]);
+
+  useEffect(() => {
+    if (fastLaneExpanded) {
+      void import("@/features/queue/FastLaneApproveDialog");
+    }
+  }, [fastLaneExpanded]);
+
+  useEffect(() => {
+    if (confirmBatchOpen) setConfirmActivated(true);
+  }, [confirmBatchOpen]);
 
   const queueQuery = useQueueInfiniteQuery({ status: statusFilter, risk: riskFilter });
   const compliantQuery = useCompliantFastLaneQuery(!statusFilter && !riskFilter);
@@ -164,7 +167,7 @@ export function QueuePage({
     });
   };
 
-  if (queueQuery.isError) {
+  if (queueQuery.isError && !queueQuery.data) {
     const err = queueQuery.error;
     const cause = err instanceof Error ? err.message : "Could not load the review queue.";
     const requestId = err instanceof DocketApiError ? err.requestId : undefined;
@@ -204,6 +207,25 @@ export function QueuePage({
           ) : null}
         </div>
       </div>
+
+      {queueQuery.isError && queueQuery.data ? (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-4 border border-line bg-paper-2 px-4 py-3 text-body text-ink"
+        >
+          <span>
+            Showing cached queue data. Could not refresh latest claims.
+            {queueQuery.error instanceof DocketApiError && queueQuery.error.requestId ? (
+              <span className="ml-2 font-mono text-meta text-ink-2">
+                {queueQuery.error.requestId}
+              </span>
+            ) : null}
+          </span>
+          <Button variant="outline" size="compact" onClick={() => void queueQuery.refetch()}>
+            Retry
+          </Button>
+        </div>
+      ) : null}
 
       {showSkeleton ? (
         <div className="border-t border-line">
@@ -345,118 +367,47 @@ export function QueuePage({
         <Skeleton className="h-px w-full" label="Refreshing queue" />
       ) : null}
 
-      <Sheet open={filterOpen} onOpenChange={setFilterOpen}>
-        <SheetContent>
-          <SheetHeader>
-            <SheetTitle>Filter queue</SheetTitle>
-            <SheetDescription>Filters persist in the page URL.</SheetDescription>
-          </SheetHeader>
-          <div className="space-y-6 pt-6">
-            <Field id="queue-status-filter" label="Status">
-              <Select
-                value={statusFilter ?? "all"}
-                onValueChange={(val) =>
-                  updateFilters({
-                    status: val === "all" ? undefined : (val as ClaimStatus),
-                    risk: riskFilter,
-                  })
-                }
-              >
-                <SelectTrigger id="queue-status-filter">
-                  <SelectValue placeholder="All waiting statuses" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All waiting statuses</SelectItem>
-                  <SelectItem value="escalated">Escalated</SelectItem>
-                  <SelectItem value="non_compliant">Non-compliant</SelectItem>
-                  <SelectItem value="needs_information">Needs information</SelectItem>
-                  <SelectItem value="needs_manual_correction">Needs manual correction</SelectItem>
-                  <SelectItem value="compliant">Compliant</SelectItem>
-                </SelectContent>
-              </Select>
-            </Field>
+      {filterActivated || filterOpen ? (
+        <Suspense fallback={null}>
+          <LazyQueueFilterSheet
+            open={filterOpen}
+            onOpenChange={setFilterOpen}
+            statusFilter={statusFilter}
+            riskFilter={riskFilter}
+            onUpdateFilters={updateFilters}
+          />
+        </Suspense>
+      ) : null}
 
-            <Field id="queue-risk-filter" label="Risk">
-              <Select
-                value={riskFilter ?? "all"}
-                onValueChange={(val) =>
-                  updateFilters({
-                    status: statusFilter,
-                    risk: val === "all" ? undefined : (val as RiskLevel),
-                  })
-                }
-              >
-                <SelectTrigger id="queue-risk-filter">
-                  <SelectValue placeholder="All risk levels" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All risk levels</SelectItem>
-                  <SelectItem value="critical">Critical</SelectItem>
-                  <SelectItem value="high">High</SelectItem>
-                  <SelectItem value="medium">Medium</SelectItem>
-                  <SelectItem value="low">Low</SelectItem>
-                </SelectContent>
-              </Select>
-            </Field>
-
-            <div className="flex items-center gap-4 pt-4">
-              <Button
-                variant="outline"
-                onClick={() => {
-                  updateFilters({});
-                  setFilterOpen(false);
-                }}
-              >
-                Clear filters
-              </Button>
-              <Button variant="primary" onClick={() => setFilterOpen(false)}>
-                Done
-              </Button>
-            </div>
-          </div>
-        </SheetContent>
-      </Sheet>
-
-      <Dialog open={confirmBatchOpen} onOpenChange={setConfirmBatchOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>Approve {compliantItems.length} compliant claims</DialogTitle>
-            <DialogDescription>
-              Total amount:{" "}
-              <span className="font-mono tabular-nums text-ink">
-                {formatAmount(totalCompliantAmount, "INR")}
-              </span>
-              . All {compliantItems.length} claims passed deterministic validation, duplicate, and
-              policy checks.
-            </DialogDescription>
-          </DialogHeader>
-          {batchApproveMutation.isError ? (
-            <p role="alert" className="text-body text-ink">
-              {batchApproveMutation.error instanceof Error
-                ? batchApproveMutation.error.message
-                : "Batch approval failed."}
-            </p>
-          ) : null}
-          <DialogFooter>
-            <Button variant="text" onClick={() => setConfirmBatchOpen(false)}>
-              Cancel
-            </Button>
-            <Button
-              variant="primary"
-              loading={batchApproveMutation.isPending}
-              onClick={async () => {
+      {confirmActivated || confirmBatchOpen ? (
+        <Suspense fallback={null}>
+          <LazyFastLaneApproveDialog
+            open={confirmBatchOpen}
+            onOpenChange={setConfirmBatchOpen}
+            count={compliantItems.length}
+            totalAmount={totalCompliantAmount}
+            isPending={batchApproveMutation.isPending}
+            errorMessage={
+              batchApproveMutation.isError
+                ? batchApproveMutation.error instanceof Error
+                  ? batchApproveMutation.error.message
+                  : "Batch approval failed."
+                : undefined
+            }
+            onConfirm={async () => {
+              try {
                 await batchApproveMutation.mutateAsync({
                   claimIds: compliantItems.map((item) => item.id),
                 });
                 setConfirmBatchOpen(false);
                 setFastLaneExpanded(false);
-              }}
-            >
-              Approve all {compliantItems.length}
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+              } catch {
+                // Inline alert inside dialog displays batchApproveMutation.error
+              }
+            }}
+          />
+        </Suspense>
+      ) : null}
     </section>
   );
 }

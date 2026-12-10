@@ -1,12 +1,22 @@
 import type { QueryClient } from "@tanstack/react-query";
 import { createRootRouteWithContext, Link, Outlet } from "@tanstack/react-router";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { ErrorBoundary, type FallbackProps } from "react-error-boundary";
 import { AppShell } from "@/features/shell/AppShell";
-import { CommandPalette } from "@/features/shell/CommandPalette";
 import { PendingUndoBar } from "@/features/shell/PendingUndoBar";
-import { ShortcutsSheet } from "@/features/shell/ShortcutsSheet";
 import { getHomeRouteForRole, useAuthStore } from "@/lib/auth";
-import { Empty, ErrorState, TextLink, Toaster } from "@/ui";
+import { useUiStore } from "@/lib/ui-store";
+import { Empty } from "@/ui/Empty";
+import { ErrorState } from "@/ui/ErrorState";
+import { TextLink } from "@/ui/TextLink";
+
+const LazyCommandPalette = lazy(() =>
+  import("@/features/shell/CommandPalette").then((mod) => ({ default: mod.CommandPalette })),
+);
+const LazyShortcutsSheet = lazy(() =>
+  import("@/features/shell/ShortcutsSheet").then((mod) => ({ default: mod.ShortcutsSheet })),
+);
+const LazyToaster = lazy(() => import("@/ui/Sonner").then((mod) => ({ default: mod.Toaster })));
 
 export interface RouterContext {
   queryClient: QueryClient;
@@ -43,15 +53,38 @@ function NotFoundPage() {
 }
 
 function RootLayout() {
+  const commandPaletteOpen = useUiStore((state) => state.commandPaletteOpen);
+  const shortcutsOpen = useUiStore((state) => state.shortcutsOpen);
+  const [paletteActivated, setPaletteActivated] = useState(false);
+  const [shortcutsActivated, setShortcutsActivated] = useState(false);
+
+  useEffect(() => {
+    if (commandPaletteOpen) setPaletteActivated(true);
+  }, [commandPaletteOpen]);
+
+  useEffect(() => {
+    if (shortcutsOpen) setShortcutsActivated(true);
+  }, [shortcutsOpen]);
+
   return (
     <AppShell>
       <ErrorBoundary FallbackComponent={RouteErrorFallback}>
         <Outlet />
       </ErrorBoundary>
       <PendingUndoBar />
-      <CommandPalette />
-      <ShortcutsSheet />
-      <Toaster />
+      {paletteActivated || commandPaletteOpen ? (
+        <Suspense fallback={null}>
+          <LazyCommandPalette />
+        </Suspense>
+      ) : null}
+      {shortcutsActivated || shortcutsOpen ? (
+        <Suspense fallback={null}>
+          <LazyShortcutsSheet />
+        </Suspense>
+      ) : null}
+      <Suspense fallback={null}>
+        <LazyToaster />
+      </Suspense>
     </AppShell>
   );
 }

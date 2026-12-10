@@ -50,6 +50,9 @@ jobs:
       - name: Production build
         run: pnpm build
 
+      - name: Initial bundle budget check
+        run: pnpm check:bundle
+
       - name: Storybook build
         run: pnpm build-storybook
 

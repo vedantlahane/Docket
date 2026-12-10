@@ -1,29 +1,15 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
+import { TracePage } from "@/features/trace/TracePage";
 import { requireAuthenticated } from "@/lib/route-guards";
-import { Empty, PageTitle, TextLink } from "@/ui";
 
-function TraceShellPage() {
+function TraceRoutePage() {
   const { claimId } = Route.useParams();
-
-  return (
-    <section className="space-y-12">
-      <TextLink asChild arrow="left">
-        <Link to="/claims/$claimId" params={{ claimId }}>
-          Back to claim
-        </Link>
-      </TextLink>
-      <PageTitle title="Trace" subtitle={`Parallel LangGraph spans for ${claimId}`} isMock />
-      <Empty
-        message="Workflow trace connects in Milestone 4."
-        detail="Parallel agent timeline, tools, tokens, retries, and sanitized payloads arrive in M4."
-      />
-    </section>
-  );
+  return <TracePage claimId={claimId} />;
 }
 
 export const Route = createFileRoute("/claims/$claimId/trace")({
   beforeLoad: ({ location }) => {
     requireAuthenticated(location.pathname);
   },
-  component: TraceShellPage,
+  component: TraceRoutePage,
 });

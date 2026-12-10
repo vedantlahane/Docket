@@ -173,8 +173,9 @@ export function useResumeClaimMutation(claimId: string) {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["claim", claimId] }),
         queryClient.invalidateQueries({ queryKey: ["claims"] }),
-        queryClient.invalidateQueries({ queryKey: ["queue"] }),
+        queryClient.invalidateQueries({ queryKey: ["reviews", "queue"] }),
         queryClient.invalidateQueries({ queryKey: ["audit"] }),
+        queryClient.invalidateQueries({ queryKey: ["insights"] }),
       ]);
     },
   });

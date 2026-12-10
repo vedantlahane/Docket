@@ -71,8 +71,7 @@ export function DocumentPage({ claimId }: DocumentPageProps) {
 
   const claim = claimQuery.data;
   const findings = (findingsQuery.data ?? []).filter(
-    (finding): finding is Finding & { sourceFieldKey: string } =>
-      Boolean(finding.sourceFieldKey),
+    (finding): finding is Finding & { sourceFieldKey: string } => Boolean(finding.sourceFieldKey),
   );
   const fields = claim ? buildDisplayFields(claim) : [];
 
@@ -80,8 +79,7 @@ export function DocumentPage({ claimId }: DocumentPageProps) {
   const activeField = fields.find((f) => f.key === activeFieldKey) ?? null;
 
   const isPdfDocument =
-    !isFeatureMocked("document_retrieval") &&
-    primaryDoc?.contentType === "application/pdf";
+    !isFeatureMocked("document_retrieval") && primaryDoc?.contentType === "application/pdf";
 
   const downloadHref = primaryDoc?.previewUrl ?? docUrlQuery.data;
   const safeFilename = sanitizeFilename(primaryDoc?.filename);
@@ -167,21 +165,14 @@ export function DocumentPage({ claimId }: DocumentPageProps) {
                         >
                           -
                         </Button>
-                        <Button
-                          type="button"
-                          variant="text"
-                          onClick={() => resetTransform()}
-                        >
+                        <Button type="button" variant="text" onClick={() => resetTransform()}>
                           Reset
                         </Button>
                       </div>
                     </div>
 
                     <div className="overflow-hidden border border-line bg-paper-2">
-                      <TransformComponent
-                        wrapperClass="w-full"
-                        contentClass="w-full"
-                      >
+                      <TransformComponent wrapperClass="w-full" contentClass="w-full">
                         <div className="relative aspect-4/5 w-full">
                           {docUrlQuery.data ? (
                             isPdfDocument ? (
@@ -282,7 +273,7 @@ export function DocumentPage({ claimId }: DocumentPageProps) {
                           setFocusedFieldKey((prev) => (prev === field.key ? null : prev))
                         }
                         onClick={() => setFocusedFieldKey(field.key)}
-                        className="flex w-full cursor-pointer items-baseline justify-between gap-2 text-left focus-visible:outline-2 focus-visible:outline-ink focus-visible:outline-offset-2"
+                        className="flex min-h-11 w-full cursor-pointer items-baseline justify-between gap-2 text-left focus-visible:outline-2 focus-visible:outline-ink focus-visible:outline-offset-2"
                       >
                         <span className="text-body text-ink-2">{field.label}</span>
                         <span className="font-mono text-meta text-ink tabular-nums">
@@ -341,7 +332,7 @@ export function DocumentPage({ claimId }: DocumentPageProps) {
                             )
                           }
                           onClick={() => setFocusedFieldKey(finding.sourceFieldKey)}
-                          className="flex w-full cursor-pointer flex-col items-start gap-1 text-left focus-visible:outline-2 focus-visible:outline-ink focus-visible:outline-offset-2"
+                          className="flex min-h-11 w-full cursor-pointer flex-col items-start gap-1 text-left focus-visible:outline-2 focus-visible:outline-ink focus-visible:outline-offset-2"
                         >
                           <Dot
                             tone={

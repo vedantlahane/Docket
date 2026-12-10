@@ -1,21 +1,11 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { InsightsPage } from "@/features/insights/InsightsPage";
 import { RoleGate, requireAuthenticated } from "@/lib/route-guards";
-import { Empty, PageTitle } from "@/ui";
 
-function InsightsShellPage() {
+function InsightsRoutePage() {
   return (
     <RoleGate allowedRoles={["reviewer", "admin"]}>
-      <section className="space-y-12">
-        <PageTitle
-          title="How is it doing?"
-          subtitle="Audited volume, duplicate precision, and human agreement."
-          isMock
-        />
-        <Empty
-          message="Insights connects in Milestone 5."
-          detail="KPIs, D3 hairline chart, and evaluation runs arrive in M5."
-        />
-      </section>
+      <InsightsPage />
     </RoleGate>
   );
 }
@@ -24,5 +14,5 @@ export const Route = createFileRoute("/insights")({
   beforeLoad: ({ location }) => {
     requireAuthenticated(location.pathname);
   },
-  component: InsightsShellPage,
+  component: InsightsRoutePage,
 });

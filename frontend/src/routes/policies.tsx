@@ -1,27 +1,25 @@
 import { createFileRoute } from "@tanstack/react-router";
+import { z } from "zod";
+import { PoliciesPage } from "@/features/policies/PoliciesPage";
 import { RoleGate, requireAuthenticated } from "@/lib/route-guards";
-import { Empty, PageTitle } from "@/ui";
 
-function PoliciesShellPage() {
+const policiesSearchSchema = z.object({
+  asOfDate: z.string().optional(),
+});
+
+function PoliciesRoutePage() {
+  const search = Route.useSearch();
   return (
     <RoleGate allowedRoles={["admin"]}>
-      <section className="space-y-12">
-        <PageTitle
-          title="What does the system believe?"
-          subtitle="Versioned policy documents, FAISS ingestion, and verified rules."
-        />
-        <Empty
-          message="Policies workspace connects in Milestone 6."
-          detail="Policy upload, ingestion status polling, and rule verification arrive in M6."
-        />
-      </section>
+      <PoliciesPage asOfDate={search.asOfDate} />
     </RoleGate>
   );
 }
 
 export const Route = createFileRoute("/policies")({
+  validateSearch: (search) => policiesSearchSchema.parse(search),
   beforeLoad: ({ location }) => {
     requireAuthenticated(location.pathname);
   },
-  component: PoliciesShellPage,
+  component: PoliciesRoutePage,
 });

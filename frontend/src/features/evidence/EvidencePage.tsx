@@ -3,18 +3,9 @@ import { diffWords } from "diff";
 import { useEffect } from "react";
 import { DocketApiError } from "@/api/client";
 import { isFeatureMocked } from "@/api/features";
-import type {
-  ClaimDetail,
-  DuplicateMatch,
-  Finding,
-  PolicyCitation,
-} from "@/api/schemas";
+import type { ClaimDetail, DuplicateMatch, Finding, PolicyCitation } from "@/api/schemas";
 import { useClaimDetailQuery, useClaimFindingsQuery } from "@/features/claim/useClaim";
-import {
-  formatAmount,
-  formatConfidence,
-  formatShortDate,
-} from "@/lib/format";
+import { formatAmount, formatConfidence, formatShortDate } from "@/lib/format";
 import {
   Dot,
   type DotTone,
@@ -22,11 +13,11 @@ import {
   ErrorState,
   Hairline,
   PageTitle,
-  SafeMarkdown,
   Skeleton,
   TextLink,
   useDelayedLoading,
 } from "@/ui";
+import { SafeMarkdown } from "@/ui/SafeMarkdown";
 
 export interface EvidencePageProps {
   claimId: string;
@@ -238,8 +229,7 @@ export function EvidencePage({ claimId, anchor }: EvidencePageProps) {
 
   const firstError = claimQuery.error ?? findingsQuery.error;
   const errorCause = firstError instanceof Error ? firstError.message : undefined;
-  const errorRequestId =
-    firstError instanceof DocketApiError ? firstError.requestId : undefined;
+  const errorRequestId = firstError instanceof DocketApiError ? firstError.requestId : undefined;
 
   return (
     <section className="space-y-12">
@@ -299,8 +289,7 @@ export function EvidencePage({ claimId, anchor }: EvidencePageProps) {
                   label={totalMatches ? "Totals match" : "Total mismatch"}
                 />
                 <span className="font-mono text-meta text-ink-2 tabular-nums">
-                  Recalculated{" "}
-                  {formatAmount(computedTotal ?? 0, claim.currency)} vs. stated{" "}
+                  Recalculated {formatAmount(computedTotal ?? 0, claim.currency)} vs. stated{" "}
                   {formatAmount(statedTotal ?? claim.totalAmount, claim.currency)}
                 </span>
               </li>
@@ -359,27 +348,19 @@ export function EvidencePage({ claimId, anchor }: EvidencePageProps) {
                 {duplicateMatches.map((match) => {
                   const rows = buildDuplicateRows(claim, match);
                   return (
-                    <div
-                      key={match.matchedClaimId}
-                      className="space-y-4 border-t border-line pt-6"
-                    >
+                    <div key={match.matchedClaimId} className="space-y-4 border-t border-line pt-6">
                       <div className="flex flex-wrap items-baseline justify-between gap-4">
                         <div className="flex items-center gap-4">
                           <Dot
                             tone={match.matchType === "exact" ? "high" : "medium"}
-                            label={
-                              match.matchType === "exact" ? "Exact duplicate" : "Fuzzy match"
-                            }
+                            label={match.matchType === "exact" ? "Exact duplicate" : "Fuzzy match"}
                           />
                           <span className="font-mono text-meta text-ink-2 tabular-nums">
                             {formatConfidence(match.similarityScore)} similarity
                           </span>
                         </div>
                         <TextLink asChild arrow="right">
-                          <Link
-                            to="/claims/$claimId"
-                            params={{ claimId: match.matchedClaimId }}
-                          >
+                          <Link to="/claims/$claimId" params={{ claimId: match.matchedClaimId }}>
                             {match.matchedClaimNumber}
                           </Link>
                         </TextLink>
@@ -403,10 +384,7 @@ export function EvidencePage({ claimId, anchor }: EvidencePageProps) {
                           <tbody>
                             {rows.map((row) => (
                               <tr key={row.key} className="border-b border-line text-body text-ink">
-                                <th
-                                  scope="row"
-                                  className="py-2.5 pr-4 font-normal text-ink-2"
-                                >
+                                <th scope="row" className="py-2.5 pr-4 font-normal text-ink-2">
                                   {row.label}
                                 </th>
                                 <td className="py-2.5 pr-4 font-mono text-meta tabular-nums">

@@ -27,6 +27,7 @@ export function useSubmitDecisionMutation(claimId: string) {
       void queryClient.invalidateQueries({ queryKey: ["reviews", "decisions", claimId] });
       void queryClient.invalidateQueries({ queryKey: ["ops"] });
       void queryClient.invalidateQueries({ queryKey: ["audit"] });
+      void queryClient.invalidateQueries({ queryKey: ["insights"] });
     },
   });
 }

@@ -1,5 +1,5 @@
 import { usePendingUndoStore } from "@/lib/pending-undo";
-import { Button } from "@/ui";
+import { Button } from "@/ui/Button";
 
 export function PendingUndoBar() {
   const pending = usePendingUndoStore((state) => state.pending);

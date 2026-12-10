@@ -3,12 +3,13 @@ import babel from "@rolldown/plugin-babel";
 import tailwindcss from "@tailwindcss/vite";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import react, { reactCompilerPreset } from "@vitejs/plugin-react";
+import { visualizer } from "rollup-plugin-visualizer";
 import { defineConfig } from "vite";
 
 const isVitest = Boolean(process.env.VITEST);
 const isStorybook = process.argv.some((arg) => arg.includes("storybook"));
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
   plugins: [
     ...(isVitest || isStorybook
       ? []
@@ -23,6 +24,16 @@ export default defineConfig({
     react(),
     ...(isVitest || isStorybook ? [] : [babel({ presets: [reactCompilerPreset()] })]),
     tailwindcss(),
+    ...(mode === "analyze"
+      ? [
+          visualizer({
+            filename: "dist/stats.html",
+            gzipSize: true,
+            brotliSize: true,
+            open: false,
+          }),
+        ]
+      : []),
   ],
   resolve: {
     alias: {
@@ -33,14 +44,23 @@ export default defineConfig({
     rollupOptions: {
       output: {
         manualChunks(id) {
-          if (id.includes("node_modules/react") || id.includes("node_modules/react-dom")) {
+          const normalized = id.replaceAll("\\", "/");
+          if (
+            normalized.includes("/node_modules/react/") ||
+            normalized.includes("/node_modules/react-dom/") ||
+            normalized.includes("/node_modules/scheduler/") ||
+            normalized.includes("/node_modules/.pnpm/react@") ||
+            normalized.includes("/node_modules/.pnpm/react-dom@")
+          ) {
             return "vendor-react";
           }
-          if (id.includes("node_modules/@tanstack/")) {
+          if (
+            normalized.includes("/node_modules/@tanstack/react-router/") ||
+            normalized.includes("/node_modules/@tanstack/router-core/") ||
+            normalized.includes("/node_modules/@tanstack/react-query/") ||
+            normalized.includes("/node_modules/@tanstack/query-core/")
+          ) {
             return "vendor-tanstack";
-          }
-          if (id.includes("node_modules/motion")) {
-            return "vendor-motion";
           }
         },
       },
@@ -55,4 +75,4 @@ export default defineConfig({
       },
     },
   },
-});
+}));

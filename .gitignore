@@ -28,6 +28,8 @@ frontend/dist/
 frontend/storybook-static/
 frontend/playwright-report/
 frontend/test-results/
+frontend/e2e-artifacts/
+frontend/.lighthouseci/
 *.tsbuildinfo
 frontend/vite.config.js
 frontend/vite.config.d.ts

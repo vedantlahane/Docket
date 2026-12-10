@@ -161,8 +161,9 @@ export function useSubmitBatchMutation() {
     onSuccess: async () => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["claims"] }),
-        queryClient.invalidateQueries({ queryKey: ["queue"] }),
+        queryClient.invalidateQueries({ queryKey: ["reviews", "queue"] }),
         queryClient.invalidateQueries({ queryKey: ["notifications"] }),
+        queryClient.invalidateQueries({ queryKey: ["insights"] }),
       ]);
     },
   });
@@ -209,6 +210,7 @@ export function useClaimProcessingMonitor({
   onQualityGate,
   onComplete,
 }: UseClaimProcessingMonitorOptions) {
+  const queryClient = useQueryClient();
   const [state, setState] = useState<StreamProgressState>(INITIAL_STREAM_STATE);
   const [attemptKey, setAttemptKey] = useState(0);
   const processedInFallbackRef = useRef<string | null>(null);
@@ -240,11 +242,16 @@ export function useClaimProcessingMonitor({
 
         if (event.stage === "quality_gate" && !settled) {
           settled = true;
+          void queryClient.invalidateQueries({ queryKey: ["claims"] });
+          void queryClient.invalidateQueries({ queryKey: ["insights"] });
           onQualityGateRef.current(claimId);
           return;
         }
         if (event.stage === "done" && !settled) {
           settled = true;
+          void queryClient.invalidateQueries({ queryKey: ["claims"] });
+          void queryClient.invalidateQueries({ queryKey: ["reviews", "queue"] });
+          void queryClient.invalidateQueries({ queryKey: ["insights"] });
           onCompleteRef.current(claimId);
         }
       },
@@ -274,7 +281,7 @@ export function useClaimProcessingMonitor({
     return () => {
       unsubscribe();
     };
-  }, [claimId, enabled, attemptKey]);
+  }, [attemptKey, claimId, enabled, queryClient]);
 
   const pollingQuery = useQuery({
     queryKey: ["claim-processing-poll", claimId, attemptKey],
