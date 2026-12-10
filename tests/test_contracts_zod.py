@@ -1,0 +1,255 @@
+"""Contract tests validating real FastAPI responses against frontend Zod JSON schemas."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+from fastapi.testclient import TestClient
+from jsonschema import Draft202012Validator
+
+_CONTRACTS_PATH = Path(__file__).resolve().parent.parent / "contracts" / "frontend-schemas.json"
+
+
+def _load_contracts() -> dict[str, Any]:
+    return dict(json.loads(_CONTRACTS_PATH.read_text(encoding="utf-8")))
+
+
+def _validate_zod(schema: dict[str, Any], instance: Any) -> None:
+    Draft202012Validator(schema).validate(instance)
+
+
+def test_real_backend_responses_match_frontend_zod_contracts(
+    client: TestClient,
+    employee_headers: dict[str, str],
+    reviewer_headers: dict[str, str],
+    admin_headers: dict[str, str],
+) -> None:
+    contracts = _load_contracts()
+    schemas = contracts["schemas"]
+    gap_endpoints = contracts["gapEndpoints"]
+
+    # 1. Auth login + /auth/me (mapped cleanly as realAuthAdapter does)
+    login_resp = client.post(
+        "/api/v1/auth/login",
+        json={"email": "alice@example.com", "password": "StrongPass123!"},
+    )
+    assert login_resp.status_code == 200
+    raw_token = login_resp.json()
+    mapped_token = {
+        "accessToken": raw_token["access_token"],
+        "tokenType": raw_token["token_type"],
+        "expiresInSeconds": raw_token["expires_in_seconds"],
+        "user": {
+            "id": raw_token["user"]["id"],
+            "email": raw_token["user"]["email"],
+            "fullName": raw_token["user"]["full_name"],
+            "role": raw_token["user"]["role"],
+            "isActive": raw_token["user"]["is_active"],
+            "createdAt": raw_token["user"]["created_at"],
+        },
+    }
+    _validate_zod(schemas["TokenOutSchema"], mapped_token)
+    _validate_zod(schemas["UserOutSchema"], mapped_token["user"])
+
+    # 2. Submit claim + upload document + list claims -> ClaimDetailSchema & ClaimListSchema
+    claim_resp = client.post(
+        "/api/v1/claims",
+        headers={**employee_headers, "Idempotency-Key": "contract-claim-1"},
+        json={
+            "vendor_name": "Contract Cafe",
+            "invoice_number": "CC-100",
+            "invoice_date": "2026-12-01",
+            "currency": "USD",
+            "subtotal": "40.00",
+            "tax_amount": "5.00",
+            "total_amount": "45.00",
+            "category": "meals",
+            "description": "Team lunch",
+        },
+    )
+    assert claim_resp.status_code == 201
+    c = claim_resp.json()
+    mapped_claim = {
+        "id": c["id"],
+        "claimNumber": c["claim_number"],
+        "submitterId": c["submitter_id"],
+        "submitterName": c["submitter_id"][:8],
+        "status": c["status"],
+        "riskLevel": c["risk_level"],
+        "vendorName": c["vendor_name"],
+        "invoiceNumber": c["invoice_number"],
+        "invoiceDate": c["invoice_date"],
+        "currency": c["currency"],
+        "totalAmount": float(c["total_amount"]),
+        "category": c["category"],
+        "aiSummary": None,
+        "aiConfidence": None,
+        "recommendedAction": None,
+        "verdict": None,
+        "createdAt": c["created_at"],
+        "updatedAt": c["updated_at"],
+        "idempotencyKey": c["idempotency_key"],
+        "subtotal": float(c["subtotal"]),
+        "taxAmount": float(c["tax_amount"]),
+        "description": c["description"],
+        "department": None,
+        "fingerprint": c["fingerprint"],
+        "passedQualityGate": c["status"] != "needs_manual_correction",
+        "missingFields": [],
+        "ocrConfidence": None,
+        "clarificationQuestion": None,
+        "lineItems": [],
+        "documents": [],
+        "extractedFields": [],
+    }
+    _validate_zod(schemas["ClaimDetailSchema"], mapped_claim)
+
+    list_resp = client.get("/api/v1/claims", headers=employee_headers)
+    assert list_resp.status_code == 200
+    cl = list_resp.json()
+    mapped_list = {
+        "items": [
+            {
+                "id": it["id"],
+                "claimNumber": it["claim_number"],
+                "submitterId": it["submitter_id"],
+                "submitterName": it["submitter_id"][:8],
+                "status": it["status"],
+                "riskLevel": it["risk_level"],
+                "vendorName": it["vendor_name"],
+                "invoiceNumber": it["invoice_number"],
+                "invoiceDate": it["invoice_date"],
+                "currency": it["currency"],
+                "totalAmount": float(it["total_amount"]),
+                "category": it["category"],
+                "aiSummary": None,
+                "aiConfidence": None,
+                "recommendedAction": None,
+                "verdict": None,
+                "createdAt": it["created_at"],
+                "updatedAt": it["updated_at"],
+            }
+            for it in cl["items"]
+        ],
+        "total": cl["total"],
+        "limit": cl["limit"],
+        "offset": cl["offset"],
+        "nextCursor": cl.get("next_cursor"),
+    }
+    _validate_zod(schemas["ClaimListSchema"], mapped_list)
+
+    # 3. Direct BACKEND_GAPS.md camelCase endpoint: GET /api/v1/audit/verify
+    verify_resp = client.get("/api/v1/audit/verify", headers=reviewer_headers)
+    assert verify_resp.status_code == 200
+    verify_json = verify_resp.json()
+    _validate_zod(schemas["AuditChainVerifySchema"], verify_json)
+    _validate_zod(gap_endpoints["GET /api/v1/audit/verify"]["responseSchema"], verify_json)
+
+    # 4. Audit events -> AuditEventSchema
+    events_resp = client.get("/api/v1/audit/events?limit=10", headers=reviewer_headers)
+    assert events_resp.status_code == 200
+    for ev in events_resp.json():
+        mapped_ev = {
+            "id": ev["id"],
+            "claimId": ev["claim_id"],
+            "claimNumber": ev["claim_number"],
+            "actorId": ev["actor_id"],
+            "actorName": ev["actor_name"],
+            "actorType": ev["actor_type"],
+            "eventType": ev["event_type"],
+            "payload": ev["payload"],
+            "hash": ev["hash"],
+            "prevHash": ev["prev_hash"],
+            "createdAt": ev["created_at"],
+        }
+        _validate_zod(schemas["AuditEventSchema"], mapped_ev)
+
+    # 5. Policy & Rule -> PolicyDocSchema & RuleSchema
+    pol_resp = client.post(
+        "/api/v1/policies",
+        headers=admin_headers,
+        data={
+            "title": "Contract Policy",
+            "category": "meals",
+            "version": "1.0",
+            "effective_date": "2026-01-01",
+        },
+        files={"file": ("pol.txt", b"Meals limit 75 USD per day.", "text/plain")},
+    )
+    assert pol_resp.status_code == 201
+    pol = pol_resp.json()
+    _validate_zod(
+        schemas["PolicyDocSchema"],
+        {
+            "id": pol["id"],
+            "title": pol["title"],
+            "category": pol["category"],
+            "version": pol["version"],
+            "effectiveDate": pol["effective_date"],
+            "isActive": pol["is_active"],
+            "status": pol["status"],
+            "storageKey": pol["storage_key"],
+            "filename": pol["filename"],
+            "sha256Checksum": pol["sha256_checksum"],
+            "uploadedBy": pol["uploaded_by"],
+            "createdAt": pol["created_at"],
+        },
+    )
+
+    rule_resp = client.post(
+        "/api/v1/rules",
+        headers=admin_headers,
+        json={
+            "policy_id": pol["id"],
+            "rule_code": "CONTRACT_MEAL_01",
+            "name": "Contract Meal Limit",
+            "category": "meals",
+            "max_amount": "75.00",
+            "currency": "USD",
+            "requires_receipt_over": "15.00",
+            "approval_role_required": "reviewer",
+            "effective_date": "2026-01-01",
+        },
+    )
+    assert rule_resp.status_code == 201
+    r = rule_resp.json()
+    _validate_zod(
+        schemas["RuleSchema"],
+        {
+            "id": r["id"],
+            "policyId": r["policy_id"],
+            "ruleCode": r["rule_code"],
+            "name": r["name"],
+            "category": r["category"],
+            "maxAmount": float(r["max_amount"]) if r["max_amount"] is not None else None,
+            "currency": r["currency"],
+            "requiresReceiptOver": (
+                float(r["requires_receipt_over"]) if r["requires_receipt_over"] is not None else None
+            ),
+            "approvalRoleRequired": r["approval_role_required"],
+            "effectiveDate": r["effective_date"],
+            "isVerified": r["is_verified"],
+            "isActive": r["is_active"],
+            "conditionsJson": r["conditions_json"],
+            "createdAt": r["created_at"],
+        },
+    )
+
+
+def test_seed_demo_script_is_idempotent_and_intact(tmp_path: Path) -> None:
+    from backend.app.core.config import Settings
+    from scripts.seed_demo import seed_demo_data
+
+    cfg = Settings(
+        app_env="test",
+        database_url=f"sqlite:///{(tmp_path / 'seed.db').as_posix()}",
+        local_storage_dir=tmp_path / "s3",
+        faiss_index_path=tmp_path / "faiss" / "policies.index",
+    )
+    first = seed_demo_data(cfg)
+    assert first == {"fx_rates": 4, "users": 3, "policies": 1, "rules": 2, "claims": 2}
+
+    second = seed_demo_data(cfg)
+    assert second == {"fx_rates": 0, "users": 0, "policies": 0, "rules": 0, "claims": 0}

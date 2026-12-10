@@ -1,0 +1,7002 @@
+{
+  "schemas": {
+    "ActorTypeSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "string",
+      "enum": [
+        "user",
+        "worker",
+        "agent",
+        "system"
+      ]
+    },
+    "AdminCreateUserInSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "password": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "employee",
+            "reviewer",
+            "admin"
+          ]
+        }
+      },
+      "required": [
+        "email",
+        "fullName",
+        "password",
+        "role"
+      ],
+      "additionalProperties": false
+    },
+    "AgentStepStatusSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "string",
+      "enum": [
+        "pending",
+        "running",
+        "done",
+        "retrying",
+        "failed"
+      ]
+    },
+    "AgentTypeSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "string",
+      "enum": [
+        "validation",
+        "duplicate",
+        "policy_rag",
+        "synthesis"
+      ]
+    },
+    "ApiErrorPayloadSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "error": {
+          "type": "object",
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "message": {
+              "type": "string"
+            },
+            "details": {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {}
+            },
+            "request_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "code",
+            "message"
+          ],
+          "additionalProperties": false
+        },
+        "detail": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {}
+              }
+            }
+          ]
+        }
+      },
+      "additionalProperties": false
+    },
+    "AskWhyInSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "question": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        }
+      },
+      "required": [
+        "question"
+      ],
+      "additionalProperties": false
+    },
+    "AskWhyResponseSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "message": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "claimId": {
+              "type": "string"
+            },
+            "role": {
+              "type": "string",
+              "enum": [
+                "user",
+                "assistant"
+              ]
+            },
+            "content": {
+              "type": "string"
+            },
+            "citations": {
+              "default": [],
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "policyId": {
+                    "type": "string"
+                  },
+                  "document": {
+                    "type": "string"
+                  },
+                  "section": {
+                    "type": "string"
+                  },
+                  "page": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "version": {
+                    "type": "string"
+                  },
+                  "effectiveDate": {
+                    "type": "string"
+                  },
+                  "excerpt": {
+                    "type": "string"
+                  },
+                  "citedSpan": {
+                    "type": "string"
+                  },
+                  "chunkId": {
+                    "type": "string"
+                  },
+                  "inForceOnClaimDate": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "policyId",
+                  "document",
+                  "section",
+                  "page",
+                  "version",
+                  "effectiveDate",
+                  "excerpt"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "createdAt": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "claimId",
+            "role",
+            "content",
+            "citations",
+            "createdAt"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    "AuditChainVerifySchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "intact": {
+          "type": "boolean"
+        },
+        "checkedCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "brokenEventId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "brokenReason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "intact",
+        "checkedCount",
+        "brokenEventId",
+        "brokenReason"
+      ],
+      "additionalProperties": false
+    },
+    "AuditEventSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "claimId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "claimNumber": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "actorId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "actorName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "actorType": {
+          "type": "string",
+          "enum": [
+            "user",
+            "worker",
+            "agent",
+            "system"
+          ]
+        },
+        "eventType": {
+          "type": "string"
+        },
+        "payload": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {}
+        },
+        "hash": {
+          "type": "string"
+        },
+        "prevHash": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "claimId",
+        "actorId",
+        "actorType",
+        "eventType",
+        "payload",
+        "hash",
+        "prevHash",
+        "createdAt"
+      ],
+      "additionalProperties": false
+    },
+    "BatchApproveInSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "claimIds": {
+          "minItems": 1,
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 500
+        }
+      },
+      "required": [
+        "claimIds"
+      ],
+      "additionalProperties": false
+    },
+    "BatchApproveOutSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "approvedIds": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "totalAmount": {
+          "type": "number",
+          "minimum": 0
+        },
+        "currency": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 3
+        },
+        "decisions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "claimId": {
+                "type": "string"
+              },
+              "reviewerId": {
+                "type": "string"
+              },
+              "reviewerName": {
+                "type": "string"
+              },
+              "action": {
+                "type": "string",
+                "enum": [
+                  "approve",
+                  "reject",
+                  "request_clarification",
+                  "escalate",
+                  "manual_correction"
+                ]
+              },
+              "previousStatus": {
+                "type": "string",
+                "enum": [
+                  "submitted",
+                  "processing",
+                  "needs_manual_correction",
+                  "compliant",
+                  "needs_information",
+                  "non_compliant",
+                  "escalated",
+                  "approved",
+                  "rejected",
+                  "clarification_requested"
+                ]
+              },
+              "newStatus": {
+                "type": "string",
+                "enum": [
+                  "submitted",
+                  "processing",
+                  "needs_manual_correction",
+                  "compliant",
+                  "needs_information",
+                  "non_compliant",
+                  "escalated",
+                  "approved",
+                  "rejected",
+                  "clarification_requested"
+                ]
+              },
+              "notes": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "correctedFields": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "propertyNames": {
+                      "type": "string"
+                    },
+                    "additionalProperties": {}
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "createdAt": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "claimId",
+              "reviewerId",
+              "action",
+              "previousStatus",
+              "newStatus",
+              "notes",
+              "correctedFields",
+              "createdAt"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "approvedIds",
+        "totalAmount",
+        "currency",
+        "decisions"
+      ],
+      "additionalProperties": false
+    },
+    "BoundingBoxSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "page": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "x": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "y": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "width": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "height": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        }
+      },
+      "required": [
+        "page",
+        "x",
+        "y",
+        "width",
+        "height"
+      ],
+      "additionalProperties": false
+    },
+    "ChatMessageSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "claimId": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "user",
+            "assistant"
+          ]
+        },
+        "content": {
+          "type": "string"
+        },
+        "citations": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "policyId": {
+                "type": "string"
+              },
+              "document": {
+                "type": "string"
+              },
+              "section": {
+                "type": "string"
+              },
+              "page": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "version": {
+                "type": "string"
+              },
+              "effectiveDate": {
+                "type": "string"
+              },
+              "excerpt": {
+                "type": "string"
+              },
+              "citedSpan": {
+                "type": "string"
+              },
+              "chunkId": {
+                "type": "string"
+              },
+              "inForceOnClaimDate": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "policyId",
+              "document",
+              "section",
+              "page",
+              "version",
+              "effectiveDate",
+              "excerpt"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "createdAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "claimId",
+        "role",
+        "content",
+        "citations",
+        "createdAt"
+      ],
+      "additionalProperties": false
+    },
+    "ClaimCreateInSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "vendorName": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "invoiceNumber": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "invoiceDate": {
+          "type": "string"
+        },
+        "currency": {
+          "default": "INR",
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 3
+        },
+        "subtotal": {
+          "default": 0,
+          "type": "number",
+          "minimum": 0
+        },
+        "taxAmount": {
+          "default": 0,
+          "type": "number",
+          "minimum": 0
+        },
+        "totalAmount": {
+          "type": "number",
+          "minimum": 0
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "department": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "enqueueProcessing": {
+          "default": true,
+          "type": "boolean"
+        },
+        "idempotencyKey": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "currency",
+        "subtotal",
+        "taxAmount",
+        "totalAmount",
+        "category",
+        "enqueueProcessing"
+      ],
+      "additionalProperties": false
+    },
+    "ClaimDetailSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "claimNumber": {
+          "type": "string"
+        },
+        "submitterId": {
+          "type": "string"
+        },
+        "submitterName": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "submitted",
+            "processing",
+            "needs_manual_correction",
+            "compliant",
+            "needs_information",
+            "non_compliant",
+            "escalated",
+            "approved",
+            "rejected",
+            "clarification_requested"
+          ]
+        },
+        "riskLevel": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "low",
+                "medium",
+                "high",
+                "critical"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "vendorName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "invoiceNumber": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "invoiceDate": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "currency": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 3
+        },
+        "totalAmount": {
+          "type": "number",
+          "minimum": 0
+        },
+        "category": {
+          "type": "string"
+        },
+        "aiSummary": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "aiConfidence": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "recommendedAction": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "approve",
+                "reject",
+                "request_clarification",
+                "escalate"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "verdict": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        },
+        "idempotencyKey": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "subtotal": {
+          "type": "number",
+          "minimum": 0
+        },
+        "taxAmount": {
+          "type": "number",
+          "minimum": 0
+        },
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "department": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "fingerprint": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "passedQualityGate": {
+          "type": "boolean"
+        },
+        "missingFields": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "ocrConfidence": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "clarificationQuestion": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lineItems": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "description": {
+                "type": "string"
+              },
+              "quantity": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "unitPrice": {
+                "type": "number",
+                "minimum": 0
+              },
+              "amount": {
+                "type": "number",
+                "minimum": 0
+              },
+              "category": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "description",
+              "quantity",
+              "unitPrice",
+              "amount",
+              "category"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "documents": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "claimId": {
+                "type": "string"
+              },
+              "filename": {
+                "type": "string"
+              },
+              "contentType": {
+                "type": "string"
+              },
+              "sizeBytes": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "sha256Checksum": {
+                "type": "string"
+              },
+              "storageKey": {
+                "type": "string"
+              },
+              "documentType": {
+                "type": "string",
+                "enum": [
+                  "invoice",
+                  "reimbursement_form",
+                  "supporting"
+                ]
+              },
+              "createdAt": {
+                "type": "string"
+              },
+              "previewUrl": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "claimId",
+              "filename",
+              "contentType",
+              "sizeBytes",
+              "sha256Checksum",
+              "storageKey",
+              "documentType",
+              "createdAt"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "extractedFields": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "key": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "value": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "confidence": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "bbox": {
+                "anyOf": [
+                  {
+                    "type": "object",
+                    "properties": {
+                      "page": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      "x": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "y": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "width": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      },
+                      "height": {
+                        "type": "number",
+                        "minimum": 0,
+                        "maximum": 1
+                      }
+                    },
+                    "required": [
+                      "page",
+                      "x",
+                      "y",
+                      "width",
+                      "height"
+                    ],
+                    "additionalProperties": false
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "required": {
+                "default": true,
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "key",
+              "label",
+              "value",
+              "confidence",
+              "bbox",
+              "required"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "id",
+        "claimNumber",
+        "submitterId",
+        "submitterName",
+        "status",
+        "riskLevel",
+        "vendorName",
+        "invoiceNumber",
+        "invoiceDate",
+        "currency",
+        "totalAmount",
+        "category",
+        "aiSummary",
+        "aiConfidence",
+        "recommendedAction",
+        "verdict",
+        "createdAt",
+        "updatedAt",
+        "idempotencyKey",
+        "subtotal",
+        "taxAmount",
+        "description",
+        "department",
+        "fingerprint",
+        "passedQualityGate",
+        "missingFields",
+        "ocrConfidence",
+        "clarificationQuestion",
+        "lineItems",
+        "documents",
+        "extractedFields"
+      ],
+      "additionalProperties": false
+    },
+    "ClaimDocumentSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "claimId": {
+          "type": "string"
+        },
+        "filename": {
+          "type": "string"
+        },
+        "contentType": {
+          "type": "string"
+        },
+        "sizeBytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "sha256Checksum": {
+          "type": "string"
+        },
+        "storageKey": {
+          "type": "string"
+        },
+        "documentType": {
+          "type": "string",
+          "enum": [
+            "invoice",
+            "reimbursement_form",
+            "supporting"
+          ]
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "previewUrl": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "claimId",
+        "filename",
+        "contentType",
+        "sizeBytes",
+        "sha256Checksum",
+        "storageKey",
+        "documentType",
+        "createdAt"
+      ],
+      "additionalProperties": false
+    },
+    "ClaimLineItemSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "description": {
+          "type": "string"
+        },
+        "quantity": {
+          "type": "number",
+          "exclusiveMinimum": 0
+        },
+        "unitPrice": {
+          "type": "number",
+          "minimum": 0
+        },
+        "amount": {
+          "type": "number",
+          "minimum": 0
+        },
+        "category": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "description",
+        "quantity",
+        "unitPrice",
+        "amount",
+        "category"
+      ],
+      "additionalProperties": false
+    },
+    "ClaimListSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "claimNumber": {
+                "type": "string"
+              },
+              "submitterId": {
+                "type": "string"
+              },
+              "submitterName": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "submitted",
+                  "processing",
+                  "needs_manual_correction",
+                  "compliant",
+                  "needs_information",
+                  "non_compliant",
+                  "escalated",
+                  "approved",
+                  "rejected",
+                  "clarification_requested"
+                ]
+              },
+              "riskLevel": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "low",
+                      "medium",
+                      "high",
+                      "critical"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "vendorName": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "invoiceNumber": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "invoiceDate": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "currency": {
+                "type": "string",
+                "minLength": 3,
+                "maxLength": 3
+              },
+              "totalAmount": {
+                "type": "number",
+                "minimum": 0
+              },
+              "category": {
+                "type": "string"
+              },
+              "aiSummary": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "aiConfidence": {
+                "anyOf": [
+                  {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "recommendedAction": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "approve",
+                      "reject",
+                      "request_clarification",
+                      "escalate"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "verdict": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "createdAt": {
+                "type": "string"
+              },
+              "updatedAt": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "claimNumber",
+              "submitterId",
+              "submitterName",
+              "status",
+              "riskLevel",
+              "vendorName",
+              "invoiceNumber",
+              "invoiceDate",
+              "currency",
+              "totalAmount",
+              "category",
+              "aiSummary",
+              "aiConfidence",
+              "recommendedAction",
+              "verdict",
+              "createdAt",
+              "updatedAt"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "limit": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "nextCursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "total",
+        "limit",
+        "offset"
+      ],
+      "additionalProperties": false
+    },
+    "ClaimStatusSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "string",
+      "enum": [
+        "submitted",
+        "processing",
+        "needs_manual_correction",
+        "compliant",
+        "needs_information",
+        "non_compliant",
+        "escalated",
+        "approved",
+        "rejected",
+        "clarification_requested"
+      ]
+    },
+    "ClaimSummarySchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "claimNumber": {
+          "type": "string"
+        },
+        "submitterId": {
+          "type": "string"
+        },
+        "submitterName": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "submitted",
+            "processing",
+            "needs_manual_correction",
+            "compliant",
+            "needs_information",
+            "non_compliant",
+            "escalated",
+            "approved",
+            "rejected",
+            "clarification_requested"
+          ]
+        },
+        "riskLevel": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "low",
+                "medium",
+                "high",
+                "critical"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "vendorName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "invoiceNumber": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "invoiceDate": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "currency": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 3
+        },
+        "totalAmount": {
+          "type": "number",
+          "minimum": 0
+        },
+        "category": {
+          "type": "string"
+        },
+        "aiSummary": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "aiConfidence": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "recommendedAction": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "approve",
+                "reject",
+                "request_clarification",
+                "escalate"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "verdict": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "claimNumber",
+        "submitterId",
+        "submitterName",
+        "status",
+        "riskLevel",
+        "vendorName",
+        "invoiceNumber",
+        "invoiceDate",
+        "currency",
+        "totalAmount",
+        "category",
+        "aiSummary",
+        "aiConfidence",
+        "recommendedAction",
+        "verdict",
+        "createdAt",
+        "updatedAt"
+      ],
+      "additionalProperties": false
+    },
+    "ClaimTraceSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "claimId": {
+          "type": "string"
+        },
+        "threadId": {
+          "type": "string"
+        },
+        "totalDurationMs": {
+          "type": "number",
+          "minimum": 0
+        },
+        "totalTokens": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "totalCostInr": {
+          "type": "number",
+          "minimum": 0
+        },
+        "steps": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "agent": {
+                "type": "string"
+              },
+              "tool": {
+                "type": "string"
+              },
+              "startedAt": {
+                "type": "string"
+              },
+              "durationMs": {
+                "type": "number",
+                "minimum": 0
+              },
+              "tokensIn": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "tokensOut": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "retries": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "error": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "model": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "usedFallback": {
+                "type": "boolean"
+              },
+              "parallelGroup": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "inputPreview": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "outputPreview": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "agent",
+              "tool",
+              "startedAt",
+              "durationMs",
+              "tokensIn",
+              "tokensOut",
+              "retries",
+              "error",
+              "model",
+              "usedFallback"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "claimId",
+        "threadId",
+        "totalDurationMs",
+        "totalTokens",
+        "totalCostInr",
+        "steps"
+      ],
+      "additionalProperties": false
+    },
+    "ClarificationReplyInSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "message": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "documentIds": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "message",
+        "documentIds"
+      ],
+      "additionalProperties": false
+    },
+    "DocumentTypeSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "string",
+      "enum": [
+        "invoice",
+        "reimbursement_form",
+        "supporting"
+      ]
+    },
+    "DuplicateFieldDiffSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "field": {
+          "type": "string",
+          "enum": [
+            "vendorName",
+            "invoiceNumber",
+            "invoiceDate",
+            "totalAmount"
+          ]
+        },
+        "label": {
+          "type": "string"
+        },
+        "currentValue": {
+          "type": "string"
+        },
+        "matchedValue": {
+          "type": "string"
+        },
+        "differs": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "field",
+        "label",
+        "currentValue",
+        "matchedValue",
+        "differs"
+      ],
+      "additionalProperties": false
+    },
+    "DuplicateFindingSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "claimId": {
+          "type": "string"
+        },
+        "severity": {
+          "type": "string",
+          "enum": [
+            "info",
+            "warning",
+            "violation",
+            "critical"
+          ]
+        },
+        "ruleCode": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "explanation": {
+          "type": "string"
+        },
+        "sourceFieldKey": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "agentType": {
+          "type": "string",
+          "const": "duplicate"
+        },
+        "citations": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "policyId": {
+                "type": "string"
+              },
+              "document": {
+                "type": "string"
+              },
+              "section": {
+                "type": "string"
+              },
+              "page": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "version": {
+                "type": "string"
+              },
+              "effectiveDate": {
+                "type": "string"
+              },
+              "excerpt": {
+                "type": "string"
+              },
+              "citedSpan": {
+                "type": "string"
+              },
+              "chunkId": {
+                "type": "string"
+              },
+              "inForceOnClaimDate": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "policyId",
+              "document",
+              "section",
+              "page",
+              "version",
+              "effectiveDate",
+              "excerpt"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "matches": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "matchedClaimId": {
+                "type": "string"
+              },
+              "matchedClaimNumber": {
+                "type": "string"
+              },
+              "matchType": {
+                "type": "string",
+                "enum": [
+                  "exact",
+                  "fuzzy"
+                ]
+              },
+              "similarityScore": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "vendorName": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "invoiceNumber": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "invoiceDate": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "totalAmount": {
+                "type": "number",
+                "minimum": 0
+              },
+              "currency": {
+                "type": "string",
+                "minLength": 3,
+                "maxLength": 3
+              },
+              "differences": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "field": {
+                      "type": "string",
+                      "enum": [
+                        "vendorName",
+                        "invoiceNumber",
+                        "invoiceDate",
+                        "totalAmount"
+                      ]
+                    },
+                    "label": {
+                      "type": "string"
+                    },
+                    "currentValue": {
+                      "type": "string"
+                    },
+                    "matchedValue": {
+                      "type": "string"
+                    },
+                    "differs": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "field",
+                    "label",
+                    "currentValue",
+                    "matchedValue",
+                    "differs"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "matchedClaimId",
+              "matchedClaimNumber",
+              "matchType",
+              "similarityScore",
+              "vendorName",
+              "invoiceNumber",
+              "invoiceDate",
+              "totalAmount",
+              "currency",
+              "differences"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "id",
+        "claimId",
+        "severity",
+        "ruleCode",
+        "title",
+        "explanation",
+        "createdAt",
+        "agentType",
+        "citations",
+        "matches"
+      ],
+      "additionalProperties": false
+    },
+    "DuplicateMatchSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "matchedClaimId": {
+          "type": "string"
+        },
+        "matchedClaimNumber": {
+          "type": "string"
+        },
+        "matchType": {
+          "type": "string",
+          "enum": [
+            "exact",
+            "fuzzy"
+          ]
+        },
+        "similarityScore": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "vendorName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "invoiceNumber": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "invoiceDate": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "totalAmount": {
+          "type": "number",
+          "minimum": 0
+        },
+        "currency": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 3
+        },
+        "differences": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "field": {
+                "type": "string",
+                "enum": [
+                  "vendorName",
+                  "invoiceNumber",
+                  "invoiceDate",
+                  "totalAmount"
+                ]
+              },
+              "label": {
+                "type": "string"
+              },
+              "currentValue": {
+                "type": "string"
+              },
+              "matchedValue": {
+                "type": "string"
+              },
+              "differs": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "field",
+              "label",
+              "currentValue",
+              "matchedValue",
+              "differs"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "matchedClaimId",
+        "matchedClaimNumber",
+        "matchType",
+        "similarityScore",
+        "vendorName",
+        "invoiceNumber",
+        "invoiceDate",
+        "totalAmount",
+        "currency",
+        "differences"
+      ],
+      "additionalProperties": false
+    },
+    "EvalResultSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "datasetName": {
+          "type": "string"
+        },
+        "runDate": {
+          "type": "string"
+        },
+        "duplicatePrecision": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "duplicateRecall": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "routingAccuracy": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "medianLatencySec": {
+          "type": "number",
+          "minimum": 0
+        },
+        "costPerClaimInr": {
+          "type": "number",
+          "minimum": 0
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "idle",
+            "running",
+            "completed",
+            "failed"
+          ]
+        },
+        "progressPercent": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 100
+        }
+      },
+      "required": [
+        "id",
+        "datasetName",
+        "runDate",
+        "duplicatePrecision",
+        "duplicateRecall",
+        "routingAccuracy",
+        "medianLatencySec",
+        "costPerClaimInr",
+        "status",
+        "progressPercent"
+      ],
+      "additionalProperties": false
+    },
+    "ExtractedFieldSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        },
+        "value": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "bbox": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "page": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "x": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "y": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "width": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "height": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                }
+              },
+              "required": [
+                "page",
+                "x",
+                "y",
+                "width",
+                "height"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "required": {
+          "default": true,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "key",
+        "label",
+        "value",
+        "confidence",
+        "bbox",
+        "required"
+      ],
+      "additionalProperties": false
+    },
+    "FailureSimulationConfigSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "agent": {
+          "type": "string",
+          "enum": [
+            "validation",
+            "duplicate",
+            "policy_rag",
+            "synthesis"
+          ]
+        },
+        "mode": {
+          "type": "string",
+          "enum": [
+            "transient",
+            "http_500",
+            "timeout"
+          ]
+        }
+      },
+      "required": [
+        "enabled",
+        "agent",
+        "mode"
+      ],
+      "additionalProperties": false
+    },
+    "FindingSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "claimId": {
+              "type": "string"
+            },
+            "severity": {
+              "type": "string",
+              "enum": [
+                "info",
+                "warning",
+                "violation",
+                "critical"
+              ]
+            },
+            "ruleCode": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "title": {
+              "type": "string"
+            },
+            "explanation": {
+              "type": "string"
+            },
+            "sourceFieldKey": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "createdAt": {
+              "type": "string"
+            },
+            "agentType": {
+              "type": "string",
+              "const": "validation"
+            },
+            "citations": {
+              "default": [],
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "policyId": {
+                    "type": "string"
+                  },
+                  "document": {
+                    "type": "string"
+                  },
+                  "section": {
+                    "type": "string"
+                  },
+                  "page": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "version": {
+                    "type": "string"
+                  },
+                  "effectiveDate": {
+                    "type": "string"
+                  },
+                  "excerpt": {
+                    "type": "string"
+                  },
+                  "citedSpan": {
+                    "type": "string"
+                  },
+                  "chunkId": {
+                    "type": "string"
+                  },
+                  "inForceOnClaimDate": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "policyId",
+                  "document",
+                  "section",
+                  "page",
+                  "version",
+                  "effectiveDate",
+                  "excerpt"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "checks": {
+              "type": "object",
+              "properties": {
+                "recalculatedTotal": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "statedTotal": {
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "currencyValid": {
+                  "default": true,
+                  "type": "boolean"
+                },
+                "dateValid": {
+                  "default": true,
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "currencyValid",
+                "dateValid"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "id",
+            "claimId",
+            "severity",
+            "ruleCode",
+            "title",
+            "explanation",
+            "createdAt",
+            "agentType",
+            "citations",
+            "checks"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "claimId": {
+              "type": "string"
+            },
+            "severity": {
+              "type": "string",
+              "enum": [
+                "info",
+                "warning",
+                "violation",
+                "critical"
+              ]
+            },
+            "ruleCode": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "title": {
+              "type": "string"
+            },
+            "explanation": {
+              "type": "string"
+            },
+            "sourceFieldKey": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "createdAt": {
+              "type": "string"
+            },
+            "agentType": {
+              "type": "string",
+              "const": "duplicate"
+            },
+            "citations": {
+              "default": [],
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "policyId": {
+                    "type": "string"
+                  },
+                  "document": {
+                    "type": "string"
+                  },
+                  "section": {
+                    "type": "string"
+                  },
+                  "page": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "version": {
+                    "type": "string"
+                  },
+                  "effectiveDate": {
+                    "type": "string"
+                  },
+                  "excerpt": {
+                    "type": "string"
+                  },
+                  "citedSpan": {
+                    "type": "string"
+                  },
+                  "chunkId": {
+                    "type": "string"
+                  },
+                  "inForceOnClaimDate": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "policyId",
+                  "document",
+                  "section",
+                  "page",
+                  "version",
+                  "effectiveDate",
+                  "excerpt"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "matches": {
+              "default": [],
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "matchedClaimId": {
+                    "type": "string"
+                  },
+                  "matchedClaimNumber": {
+                    "type": "string"
+                  },
+                  "matchType": {
+                    "type": "string",
+                    "enum": [
+                      "exact",
+                      "fuzzy"
+                    ]
+                  },
+                  "similarityScore": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "vendorName": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "invoiceNumber": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "invoiceDate": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "totalAmount": {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  "currency": {
+                    "type": "string",
+                    "minLength": 3,
+                    "maxLength": 3
+                  },
+                  "differences": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "field": {
+                          "type": "string",
+                          "enum": [
+                            "vendorName",
+                            "invoiceNumber",
+                            "invoiceDate",
+                            "totalAmount"
+                          ]
+                        },
+                        "label": {
+                          "type": "string"
+                        },
+                        "currentValue": {
+                          "type": "string"
+                        },
+                        "matchedValue": {
+                          "type": "string"
+                        },
+                        "differs": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "field",
+                        "label",
+                        "currentValue",
+                        "matchedValue",
+                        "differs"
+                      ],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "matchedClaimId",
+                  "matchedClaimNumber",
+                  "matchType",
+                  "similarityScore",
+                  "vendorName",
+                  "invoiceNumber",
+                  "invoiceDate",
+                  "totalAmount",
+                  "currency",
+                  "differences"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "id",
+            "claimId",
+            "severity",
+            "ruleCode",
+            "title",
+            "explanation",
+            "createdAt",
+            "agentType",
+            "citations",
+            "matches"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "claimId": {
+              "type": "string"
+            },
+            "severity": {
+              "type": "string",
+              "enum": [
+                "info",
+                "warning",
+                "violation",
+                "critical"
+              ]
+            },
+            "ruleCode": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "title": {
+              "type": "string"
+            },
+            "explanation": {
+              "type": "string"
+            },
+            "sourceFieldKey": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "createdAt": {
+              "type": "string"
+            },
+            "agentType": {
+              "type": "string",
+              "const": "policy_rag"
+            },
+            "citations": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "policyId": {
+                    "type": "string"
+                  },
+                  "document": {
+                    "type": "string"
+                  },
+                  "section": {
+                    "type": "string"
+                  },
+                  "page": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "version": {
+                    "type": "string"
+                  },
+                  "effectiveDate": {
+                    "type": "string"
+                  },
+                  "excerpt": {
+                    "type": "string"
+                  },
+                  "citedSpan": {
+                    "type": "string"
+                  },
+                  "chunkId": {
+                    "type": "string"
+                  },
+                  "inForceOnClaimDate": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "policyId",
+                  "document",
+                  "section",
+                  "page",
+                  "version",
+                  "effectiveDate",
+                  "excerpt"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "ruleName": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "claimId",
+            "severity",
+            "ruleCode",
+            "title",
+            "explanation",
+            "createdAt",
+            "agentType",
+            "citations"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "claimId": {
+              "type": "string"
+            },
+            "severity": {
+              "type": "string",
+              "enum": [
+                "info",
+                "warning",
+                "violation",
+                "critical"
+              ]
+            },
+            "ruleCode": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "title": {
+              "type": "string"
+            },
+            "explanation": {
+              "type": "string"
+            },
+            "sourceFieldKey": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "createdAt": {
+              "type": "string"
+            },
+            "agentType": {
+              "type": "string",
+              "const": "synthesis"
+            },
+            "citations": {
+              "default": [],
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "policyId": {
+                    "type": "string"
+                  },
+                  "document": {
+                    "type": "string"
+                  },
+                  "section": {
+                    "type": "string"
+                  },
+                  "page": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 9007199254740991
+                  },
+                  "version": {
+                    "type": "string"
+                  },
+                  "effectiveDate": {
+                    "type": "string"
+                  },
+                  "excerpt": {
+                    "type": "string"
+                  },
+                  "citedSpan": {
+                    "type": "string"
+                  },
+                  "chunkId": {
+                    "type": "string"
+                  },
+                  "inForceOnClaimDate": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "policyId",
+                  "document",
+                  "section",
+                  "page",
+                  "version",
+                  "effectiveDate",
+                  "excerpt"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "hasRuleConflict": {
+              "default": false,
+              "type": "boolean"
+            },
+            "recommendedStatus": {
+              "type": "string",
+              "enum": [
+                "submitted",
+                "processing",
+                "needs_manual_correction",
+                "compliant",
+                "needs_information",
+                "non_compliant",
+                "escalated",
+                "approved",
+                "rejected",
+                "clarification_requested"
+              ]
+            },
+            "riskLevel": {
+              "type": "string",
+              "enum": [
+                "low",
+                "medium",
+                "high",
+                "critical"
+              ]
+            }
+          },
+          "required": [
+            "id",
+            "claimId",
+            "severity",
+            "ruleCode",
+            "title",
+            "explanation",
+            "createdAt",
+            "agentType",
+            "citations",
+            "hasRuleConflict"
+          ],
+          "additionalProperties": false
+        }
+      ]
+    },
+    "FindingSeveritySchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "string",
+      "enum": [
+        "info",
+        "warning",
+        "violation",
+        "critical"
+      ]
+    },
+    "FlaggedSeriesPointSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "date": {
+          "type": "string"
+        },
+        "flaggedRate": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "totalClaims": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "date",
+        "flaggedRate",
+        "totalClaims"
+      ],
+      "additionalProperties": false
+    },
+    "InsightsSnapshotSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "metrics": {
+          "type": "object",
+          "properties": {
+            "claimsAudited": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "flaggedRate": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "duplicatesCaught": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 9007199254740991
+            },
+            "humanAgreementRate": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "medianLatencySec": {
+              "type": "number",
+              "minimum": 0
+            },
+            "costPerClaimInr": {
+              "type": "number",
+              "minimum": 0
+            },
+            "flaggedSeries": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "date": {
+                    "type": "string"
+                  },
+                  "flaggedRate": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 1
+                  },
+                  "totalClaims": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  }
+                },
+                "required": [
+                  "date",
+                  "flaggedRate",
+                  "totalClaims"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "claimsAudited",
+            "flaggedRate",
+            "duplicatesCaught",
+            "humanAgreementRate",
+            "medianLatencySec",
+            "costPerClaimInr",
+            "flaggedSeries"
+          ],
+          "additionalProperties": false
+        },
+        "latestEval": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "datasetName": {
+              "type": "string"
+            },
+            "runDate": {
+              "type": "string"
+            },
+            "duplicatePrecision": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "duplicateRecall": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "routingAccuracy": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "medianLatencySec": {
+              "type": "number",
+              "minimum": 0
+            },
+            "costPerClaimInr": {
+              "type": "number",
+              "minimum": 0
+            },
+            "status": {
+              "type": "string",
+              "enum": [
+                "idle",
+                "running",
+                "completed",
+                "failed"
+              ]
+            },
+            "progressPercent": {
+              "type": "number",
+              "minimum": 0,
+              "maximum": 100
+            }
+          },
+          "required": [
+            "id",
+            "datasetName",
+            "runDate",
+            "duplicatePrecision",
+            "duplicateRecall",
+            "routingAccuracy",
+            "medianLatencySec",
+            "costPerClaimInr",
+            "status",
+            "progressPercent"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "metrics",
+        "latestEval"
+      ],
+      "additionalProperties": false
+    },
+    "JobSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "jobType": {
+          "type": "string",
+          "enum": [
+            "claim_processing",
+            "policy_ingestion"
+          ]
+        },
+        "targetId": {
+          "type": "string"
+        },
+        "targetLabel": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "queued",
+            "running",
+            "completed",
+            "retrying",
+            "failed"
+          ]
+        },
+        "attempts": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "maxRetries": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "agent": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "latencyMs": {
+          "type": "number",
+          "minimum": 0
+        },
+        "tokens": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "costInr": {
+          "type": "number",
+          "minimum": 0
+        },
+        "usedFallback": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "jobType",
+        "targetId",
+        "targetLabel",
+        "status",
+        "attempts",
+        "maxRetries",
+        "error",
+        "agent",
+        "latencyMs",
+        "tokens",
+        "costInr",
+        "usedFallback",
+        "createdAt",
+        "updatedAt"
+      ],
+      "additionalProperties": false
+    },
+    "LoginInSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+        },
+        "password": {
+          "type": "string",
+          "minLength": 1
+        }
+      },
+      "required": [
+        "email",
+        "password"
+      ],
+      "additionalProperties": false
+    },
+    "ManualCorrectionInSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "vendorName": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "invoiceNumber": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "invoiceDate": {
+          "type": "string"
+        },
+        "currency": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 3
+        },
+        "subtotal": {
+          "type": "number",
+          "minimum": 0
+        },
+        "taxAmount": {
+          "type": "number",
+          "minimum": 0
+        },
+        "totalAmount": {
+          "type": "number",
+          "minimum": 0
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "requeueProcessing": {
+          "default": true,
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "requeueProcessing"
+      ],
+      "additionalProperties": false
+    },
+    "MetricSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "claimsAudited": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "flaggedRate": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "duplicatesCaught": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "humanAgreementRate": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "medianLatencySec": {
+          "type": "number",
+          "minimum": 0
+        },
+        "costPerClaimInr": {
+          "type": "number",
+          "minimum": 0
+        },
+        "flaggedSeries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "date": {
+                "type": "string"
+              },
+              "flaggedRate": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "totalClaims": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "date",
+              "flaggedRate",
+              "totalClaims"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "claimsAudited",
+        "flaggedRate",
+        "duplicatesCaught",
+        "humanAgreementRate",
+        "medianLatencySec",
+        "costPerClaimInr",
+        "flaggedSeries"
+      ],
+      "additionalProperties": false
+    },
+    "NotificationSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "recipientId": {
+          "type": "string"
+        },
+        "claimId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "claimNumber": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "eventType": {
+          "type": "string"
+        },
+        "message": {
+          "type": "string"
+        },
+        "question": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "isRead": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "recipientId",
+        "claimId",
+        "eventType",
+        "message",
+        "isRead",
+        "createdAt"
+      ],
+      "additionalProperties": false
+    },
+    "PolicyCitationSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "policyId": {
+          "type": "string"
+        },
+        "document": {
+          "type": "string"
+        },
+        "section": {
+          "type": "string"
+        },
+        "page": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "version": {
+          "type": "string"
+        },
+        "effectiveDate": {
+          "type": "string"
+        },
+        "excerpt": {
+          "type": "string"
+        },
+        "citedSpan": {
+          "type": "string"
+        },
+        "chunkId": {
+          "type": "string"
+        },
+        "inForceOnClaimDate": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "policyId",
+        "document",
+        "section",
+        "page",
+        "version",
+        "effectiveDate",
+        "excerpt"
+      ],
+      "additionalProperties": false
+    },
+    "PolicyDocSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "category": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "effectiveDate": {
+          "type": "string"
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "uploaded",
+            "ingesting",
+            "indexed",
+            "failed"
+          ]
+        },
+        "storageKey": {
+          "type": "string"
+        },
+        "filename": {
+          "type": "string"
+        },
+        "sha256Checksum": {
+          "type": "string"
+        },
+        "uploadedBy": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "category",
+        "version",
+        "effectiveDate",
+        "isActive",
+        "status",
+        "storageKey",
+        "filename",
+        "sha256Checksum",
+        "uploadedBy",
+        "createdAt"
+      ],
+      "additionalProperties": false
+    },
+    "PolicyIngestionResultSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "policyId": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "uploaded",
+            "ingesting",
+            "indexed",
+            "failed"
+          ]
+        },
+        "pagesExtracted": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "chunksIndexed": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "extractedRules": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "policyId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "ruleCode": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              },
+              "category": {
+                "type": "string"
+              },
+              "maxAmount": {
+                "anyOf": [
+                  {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "currency": {
+                "type": "string",
+                "minLength": 3,
+                "maxLength": 3
+              },
+              "requiresReceiptOver": {
+                "anyOf": [
+                  {
+                    "type": "number",
+                    "minimum": 0
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "approvalRoleRequired": {
+                "type": "string",
+                "enum": [
+                  "employee",
+                  "reviewer",
+                  "admin"
+                ]
+              },
+              "effectiveDate": {
+                "type": "string"
+              },
+              "isVerified": {
+                "type": "boolean"
+              },
+              "isActive": {
+                "type": "boolean"
+              },
+              "conditionsJson": {
+                "type": "object",
+                "propertyNames": {
+                  "type": "string"
+                },
+                "additionalProperties": {}
+              },
+              "createdAt": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "policyId",
+              "ruleCode",
+              "name",
+              "category",
+              "maxAmount",
+              "currency",
+              "requiresReceiptOver",
+              "approvalRoleRequired",
+              "effectiveDate",
+              "isVerified",
+              "isActive",
+              "conditionsJson",
+              "createdAt"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "policyId",
+        "title",
+        "version",
+        "status",
+        "pagesExtracted",
+        "chunksIndexed",
+        "extractedRules"
+      ],
+      "additionalProperties": false
+    },
+    "PolicyRagFindingSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "claimId": {
+          "type": "string"
+        },
+        "severity": {
+          "type": "string",
+          "enum": [
+            "info",
+            "warning",
+            "violation",
+            "critical"
+          ]
+        },
+        "ruleCode": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "explanation": {
+          "type": "string"
+        },
+        "sourceFieldKey": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "agentType": {
+          "type": "string",
+          "const": "policy_rag"
+        },
+        "citations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "policyId": {
+                "type": "string"
+              },
+              "document": {
+                "type": "string"
+              },
+              "section": {
+                "type": "string"
+              },
+              "page": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "version": {
+                "type": "string"
+              },
+              "effectiveDate": {
+                "type": "string"
+              },
+              "excerpt": {
+                "type": "string"
+              },
+              "citedSpan": {
+                "type": "string"
+              },
+              "chunkId": {
+                "type": "string"
+              },
+              "inForceOnClaimDate": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "policyId",
+              "document",
+              "section",
+              "page",
+              "version",
+              "effectiveDate",
+              "excerpt"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "ruleName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "claimId",
+        "severity",
+        "ruleCode",
+        "title",
+        "explanation",
+        "createdAt",
+        "agentType",
+        "citations"
+      ],
+      "additionalProperties": false
+    },
+    "PolicySearchHitSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "chunkId": {
+          "type": "string"
+        },
+        "policyId": {
+          "type": "string"
+        },
+        "policyTitle": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "category": {
+          "type": "string"
+        },
+        "effectiveDate": {
+          "type": "string"
+        },
+        "section": {
+          "type": "string"
+        },
+        "pageNumber": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "score": {
+          "type": "number"
+        },
+        "content": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "chunkId",
+        "policyId",
+        "policyTitle",
+        "version",
+        "category",
+        "effectiveDate",
+        "section",
+        "pageNumber",
+        "score",
+        "content"
+      ],
+      "additionalProperties": false
+    },
+    "PolicySearchInSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 1000
+        },
+        "topK": {
+          "default": 5,
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 50
+        },
+        "category": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "effectiveOn": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "query",
+        "topK"
+      ],
+      "additionalProperties": false
+    },
+    "PolicySearchOutSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "query": {
+          "type": "string"
+        },
+        "hits": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "chunkId": {
+                "type": "string"
+              },
+              "policyId": {
+                "type": "string"
+              },
+              "policyTitle": {
+                "type": "string"
+              },
+              "version": {
+                "type": "string"
+              },
+              "category": {
+                "type": "string"
+              },
+              "effectiveDate": {
+                "type": "string"
+              },
+              "section": {
+                "type": "string"
+              },
+              "pageNumber": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "score": {
+                "type": "number"
+              },
+              "content": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "chunkId",
+              "policyId",
+              "policyTitle",
+              "version",
+              "category",
+              "effectiveDate",
+              "section",
+              "pageNumber",
+              "score",
+              "content"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "query",
+        "hits"
+      ],
+      "additionalProperties": false
+    },
+    "PolicyStatusSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "string",
+      "enum": [
+        "uploaded",
+        "ingesting",
+        "indexed",
+        "failed"
+      ]
+    },
+    "ProcessingStatusEventSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "claimId": {
+          "type": "string"
+        },
+        "stage": {
+          "type": "string",
+          "enum": [
+            "reading",
+            "checking",
+            "deciding",
+            "quality_gate",
+            "done",
+            "error"
+          ]
+        },
+        "agents": {
+          "type": "object",
+          "properties": {
+            "validation": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "running",
+                "done",
+                "retrying",
+                "failed"
+              ]
+            },
+            "duplicate": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "running",
+                "done",
+                "retrying",
+                "failed"
+              ]
+            },
+            "policy_rag": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "running",
+                "done",
+                "retrying",
+                "failed"
+              ]
+            }
+          },
+          "required": [
+            "validation",
+            "duplicate",
+            "policy_rag"
+          ],
+          "additionalProperties": false
+        },
+        "retryCount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "maxRetries": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "message": {
+          "type": "string"
+        },
+        "claimStatus": {
+          "type": "string",
+          "enum": [
+            "submitted",
+            "processing",
+            "needs_manual_correction",
+            "compliant",
+            "needs_information",
+            "non_compliant",
+            "escalated",
+            "approved",
+            "rejected",
+            "clarification_requested"
+          ]
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "claimId",
+        "stage",
+        "agents",
+        "retryCount",
+        "maxRetries",
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    "RegisterInSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "password": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 128
+        }
+      },
+      "required": [
+        "email",
+        "fullName",
+        "password"
+      ],
+      "additionalProperties": false
+    },
+    "ReviewActionSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "string",
+      "enum": [
+        "approve",
+        "reject",
+        "request_clarification",
+        "escalate",
+        "manual_correction"
+      ]
+    },
+    "ReviewDecisionInSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "approve",
+            "reject",
+            "request_clarification",
+            "escalate"
+          ]
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 2000
+        }
+      },
+      "required": [
+        "action"
+      ],
+      "additionalProperties": false
+    },
+    "ReviewDecisionOutSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "claimId": {
+          "type": "string"
+        },
+        "reviewerId": {
+          "type": "string"
+        },
+        "reviewerName": {
+          "type": "string"
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "approve",
+            "reject",
+            "request_clarification",
+            "escalate",
+            "manual_correction"
+          ]
+        },
+        "previousStatus": {
+          "type": "string",
+          "enum": [
+            "submitted",
+            "processing",
+            "needs_manual_correction",
+            "compliant",
+            "needs_information",
+            "non_compliant",
+            "escalated",
+            "approved",
+            "rejected",
+            "clarification_requested"
+          ]
+        },
+        "newStatus": {
+          "type": "string",
+          "enum": [
+            "submitted",
+            "processing",
+            "needs_manual_correction",
+            "compliant",
+            "needs_information",
+            "non_compliant",
+            "escalated",
+            "approved",
+            "rejected",
+            "clarification_requested"
+          ]
+        },
+        "notes": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "correctedFields": {
+          "anyOf": [
+            {
+              "type": "object",
+              "propertyNames": {
+                "type": "string"
+              },
+              "additionalProperties": {}
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "createdAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "claimId",
+        "reviewerId",
+        "action",
+        "previousStatus",
+        "newStatus",
+        "notes",
+        "correctedFields",
+        "createdAt"
+      ],
+      "additionalProperties": false
+    },
+    "ReviewQueueItemSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "claimNumber": {
+          "type": "string"
+        },
+        "submitterId": {
+          "type": "string"
+        },
+        "submitterName": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "submitted",
+            "processing",
+            "needs_manual_correction",
+            "compliant",
+            "needs_information",
+            "non_compliant",
+            "escalated",
+            "approved",
+            "rejected",
+            "clarification_requested"
+          ]
+        },
+        "riskLevel": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "low",
+                "medium",
+                "high",
+                "critical"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "vendorName": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "totalAmount": {
+          "type": "number",
+          "minimum": 0
+        },
+        "currency": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 3
+        },
+        "category": {
+          "type": "string"
+        },
+        "verdict": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "claimNumber",
+        "submitterId",
+        "submitterName",
+        "status",
+        "riskLevel",
+        "vendorName",
+        "totalAmount",
+        "currency",
+        "category",
+        "verdict",
+        "createdAt",
+        "updatedAt"
+      ],
+      "additionalProperties": false
+    },
+    "ReviewQueueListSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "items": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "claimNumber": {
+                "type": "string"
+              },
+              "submitterId": {
+                "type": "string"
+              },
+              "submitterName": {
+                "type": "string"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "submitted",
+                  "processing",
+                  "needs_manual_correction",
+                  "compliant",
+                  "needs_information",
+                  "non_compliant",
+                  "escalated",
+                  "approved",
+                  "rejected",
+                  "clarification_requested"
+                ]
+              },
+              "riskLevel": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "enum": [
+                      "low",
+                      "medium",
+                      "high",
+                      "critical"
+                    ]
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "vendorName": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "totalAmount": {
+                "type": "number",
+                "minimum": 0
+              },
+              "currency": {
+                "type": "string",
+                "minLength": 3,
+                "maxLength": 3
+              },
+              "category": {
+                "type": "string"
+              },
+              "verdict": {
+                "type": "string"
+              },
+              "createdAt": {
+                "type": "string"
+              },
+              "updatedAt": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "claimNumber",
+              "submitterId",
+              "submitterName",
+              "status",
+              "riskLevel",
+              "vendorName",
+              "totalAmount",
+              "currency",
+              "category",
+              "verdict",
+              "createdAt",
+              "updatedAt"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "total": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "limit": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "offset": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "nextCursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "items",
+        "total",
+        "limit",
+        "offset"
+      ],
+      "additionalProperties": false
+    },
+    "RiskLevelSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "string",
+      "enum": [
+        "low",
+        "medium",
+        "high",
+        "critical"
+      ]
+    },
+    "RuleCreateInSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "policyId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ruleCode": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 200
+        },
+        "category": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "maxAmount": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "currency": {
+          "default": "INR",
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 3
+        },
+        "requiresReceiptOver": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "approvalRoleRequired": {
+          "default": "reviewer",
+          "type": "string",
+          "enum": [
+            "employee",
+            "reviewer",
+            "admin"
+          ]
+        },
+        "effectiveDate": {
+          "type": "string"
+        },
+        "isActive": {
+          "default": true,
+          "type": "boolean"
+        },
+        "conditionsJson": {
+          "default": {},
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {}
+        }
+      },
+      "required": [
+        "ruleCode",
+        "name",
+        "category",
+        "currency",
+        "approvalRoleRequired",
+        "effectiveDate",
+        "isActive",
+        "conditionsJson"
+      ],
+      "additionalProperties": false
+    },
+    "RuleSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "policyId": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ruleCode": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "category": {
+          "type": "string"
+        },
+        "maxAmount": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "currency": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 3
+        },
+        "requiresReceiptOver": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "approvalRoleRequired": {
+          "type": "string",
+          "enum": [
+            "employee",
+            "reviewer",
+            "admin"
+          ]
+        },
+        "effectiveDate": {
+          "type": "string"
+        },
+        "isVerified": {
+          "type": "boolean"
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "conditionsJson": {
+          "type": "object",
+          "propertyNames": {
+            "type": "string"
+          },
+          "additionalProperties": {}
+        },
+        "createdAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "policyId",
+        "ruleCode",
+        "name",
+        "category",
+        "maxAmount",
+        "currency",
+        "requiresReceiptOver",
+        "approvalRoleRequired",
+        "effectiveDate",
+        "isVerified",
+        "isActive",
+        "conditionsJson",
+        "createdAt"
+      ],
+      "additionalProperties": false
+    },
+    "RuleUpdateInSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 200
+        },
+        "maxAmount": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "currency": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 3
+        },
+        "requiresReceiptOver": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "approvalRoleRequired": {
+          "type": "string",
+          "enum": [
+            "employee",
+            "reviewer",
+            "admin"
+          ]
+        },
+        "effectiveDate": {
+          "type": "string"
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "isVerified": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
+    "SynthesisFindingSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "claimId": {
+          "type": "string"
+        },
+        "severity": {
+          "type": "string",
+          "enum": [
+            "info",
+            "warning",
+            "violation",
+            "critical"
+          ]
+        },
+        "ruleCode": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "explanation": {
+          "type": "string"
+        },
+        "sourceFieldKey": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "agentType": {
+          "type": "string",
+          "const": "synthesis"
+        },
+        "citations": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "policyId": {
+                "type": "string"
+              },
+              "document": {
+                "type": "string"
+              },
+              "section": {
+                "type": "string"
+              },
+              "page": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "version": {
+                "type": "string"
+              },
+              "effectiveDate": {
+                "type": "string"
+              },
+              "excerpt": {
+                "type": "string"
+              },
+              "citedSpan": {
+                "type": "string"
+              },
+              "chunkId": {
+                "type": "string"
+              },
+              "inForceOnClaimDate": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "policyId",
+              "document",
+              "section",
+              "page",
+              "version",
+              "effectiveDate",
+              "excerpt"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "hasRuleConflict": {
+          "default": false,
+          "type": "boolean"
+        },
+        "recommendedStatus": {
+          "type": "string",
+          "enum": [
+            "submitted",
+            "processing",
+            "needs_manual_correction",
+            "compliant",
+            "needs_information",
+            "non_compliant",
+            "escalated",
+            "approved",
+            "rejected",
+            "clarification_requested"
+          ]
+        },
+        "riskLevel": {
+          "type": "string",
+          "enum": [
+            "low",
+            "medium",
+            "high",
+            "critical"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "claimId",
+        "severity",
+        "ruleCode",
+        "title",
+        "explanation",
+        "createdAt",
+        "agentType",
+        "citations",
+        "hasRuleConflict"
+      ],
+      "additionalProperties": false
+    },
+    "TokenOutSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "accessToken": {
+          "type": "string"
+        },
+        "tokenType": {
+          "default": "bearer",
+          "type": "string"
+        },
+        "expiresInSeconds": {
+          "type": "integer",
+          "exclusiveMinimum": 0,
+          "maximum": 9007199254740991
+        },
+        "user": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "email": {
+              "type": "string",
+              "format": "email",
+              "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+            },
+            "fullName": {
+              "type": "string"
+            },
+            "role": {
+              "type": "string",
+              "enum": [
+                "employee",
+                "reviewer",
+                "admin"
+              ]
+            },
+            "isActive": {
+              "type": "boolean"
+            },
+            "createdAt": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "email",
+            "fullName",
+            "role",
+            "isActive",
+            "createdAt"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "accessToken",
+        "tokenType",
+        "expiresInSeconds",
+        "user"
+      ],
+      "additionalProperties": false
+    },
+    "TraceStepSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "agent": {
+          "type": "string"
+        },
+        "tool": {
+          "type": "string"
+        },
+        "startedAt": {
+          "type": "string"
+        },
+        "durationMs": {
+          "type": "number",
+          "minimum": 0
+        },
+        "tokensIn": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "tokensOut": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "retries": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "usedFallback": {
+          "type": "boolean"
+        },
+        "parallelGroup": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "inputPreview": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "outputPreview": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "agent",
+        "tool",
+        "startedAt",
+        "durationMs",
+        "tokensIn",
+        "tokensOut",
+        "retries",
+        "error",
+        "model",
+        "usedFallback"
+      ],
+      "additionalProperties": false
+    },
+    "UserOutSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "pattern": "^(?:[A-Za-z0-9_'+\\-]+\\.)*[A-Za-z0-9_'+\\-]*[A-Za-z0-9_+-]@(?:[A-Za-z0-9][A-Za-z0-9\\-]*\\.)+[A-Za-z]{2,}$"
+        },
+        "fullName": {
+          "type": "string"
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "employee",
+            "reviewer",
+            "admin"
+          ]
+        },
+        "isActive": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "email",
+        "fullName",
+        "role",
+        "isActive",
+        "createdAt"
+      ],
+      "additionalProperties": false
+    },
+    "UserRoleSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "string",
+      "enum": [
+        "employee",
+        "reviewer",
+        "admin"
+      ]
+    },
+    "ValidationFindingSchema": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string"
+        },
+        "claimId": {
+          "type": "string"
+        },
+        "severity": {
+          "type": "string",
+          "enum": [
+            "info",
+            "warning",
+            "violation",
+            "critical"
+          ]
+        },
+        "ruleCode": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "title": {
+          "type": "string"
+        },
+        "explanation": {
+          "type": "string"
+        },
+        "sourceFieldKey": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "agentType": {
+          "type": "string",
+          "const": "validation"
+        },
+        "citations": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "policyId": {
+                "type": "string"
+              },
+              "document": {
+                "type": "string"
+              },
+              "section": {
+                "type": "string"
+              },
+              "page": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              },
+              "version": {
+                "type": "string"
+              },
+              "effectiveDate": {
+                "type": "string"
+              },
+              "excerpt": {
+                "type": "string"
+              },
+              "citedSpan": {
+                "type": "string"
+              },
+              "chunkId": {
+                "type": "string"
+              },
+              "inForceOnClaimDate": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "policyId",
+              "document",
+              "section",
+              "page",
+              "version",
+              "effectiveDate",
+              "excerpt"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "checks": {
+          "type": "object",
+          "properties": {
+            "recalculatedTotal": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "statedTotal": {
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "currencyValid": {
+              "default": true,
+              "type": "boolean"
+            },
+            "dateValid": {
+              "default": true,
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "currencyValid",
+            "dateValid"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "id",
+        "claimId",
+        "severity",
+        "ruleCode",
+        "title",
+        "explanation",
+        "createdAt",
+        "agentType",
+        "citations",
+        "checks"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "gapEndpoints": {
+    "GET /api/v1/claims/{claim_id}/stream": {
+      "feature": "sse_stream",
+      "requestSchema": null,
+      "responseSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "claimId": {
+            "type": "string"
+          },
+          "stage": {
+            "type": "string",
+            "enum": [
+              "reading",
+              "checking",
+              "deciding",
+              "quality_gate",
+              "done",
+              "error"
+            ]
+          },
+          "agents": {
+            "type": "object",
+            "properties": {
+              "validation": {
+                "type": "string",
+                "enum": [
+                  "pending",
+                  "running",
+                  "done",
+                  "retrying",
+                  "failed"
+                ]
+              },
+              "duplicate": {
+                "type": "string",
+                "enum": [
+                  "pending",
+                  "running",
+                  "done",
+                  "retrying",
+                  "failed"
+                ]
+              },
+              "policy_rag": {
+                "type": "string",
+                "enum": [
+                  "pending",
+                  "running",
+                  "done",
+                  "retrying",
+                  "failed"
+                ]
+              }
+            },
+            "required": [
+              "validation",
+              "duplicate",
+              "policy_rag"
+            ],
+            "additionalProperties": false
+          },
+          "retryCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "maxRetries": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "message": {
+            "type": "string"
+          },
+          "claimStatus": {
+            "type": "string",
+            "enum": [
+              "submitted",
+              "processing",
+              "needs_manual_correction",
+              "compliant",
+              "needs_information",
+              "non_compliant",
+              "escalated",
+              "approved",
+              "rejected",
+              "clarification_requested"
+            ]
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "claimId",
+          "stage",
+          "agents",
+          "retryCount",
+          "maxRetries",
+          "message"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "POST /api/v1/claims/{claim_id}/resume": {
+      "feature": "manual_correction_resume",
+      "requestSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "vendorName": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "invoiceNumber": {
+            "type": "string",
+            "maxLength": 100
+          },
+          "invoiceDate": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 3
+          },
+          "subtotal": {
+            "type": "number",
+            "minimum": 0
+          },
+          "taxAmount": {
+            "type": "number",
+            "minimum": 0
+          },
+          "totalAmount": {
+            "type": "number",
+            "minimum": 0
+          },
+          "category": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 2000
+          },
+          "requeueProcessing": {
+            "default": true,
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "requeueProcessing"
+        ],
+        "additionalProperties": false
+      },
+      "responseSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "claimNumber": {
+            "type": "string"
+          },
+          "submitterId": {
+            "type": "string"
+          },
+          "submitterName": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "submitted",
+              "processing",
+              "needs_manual_correction",
+              "compliant",
+              "needs_information",
+              "non_compliant",
+              "escalated",
+              "approved",
+              "rejected",
+              "clarification_requested"
+            ]
+          },
+          "riskLevel": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "low",
+                  "medium",
+                  "high",
+                  "critical"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "vendorName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "invoiceNumber": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "invoiceDate": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "currency": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 3
+          },
+          "totalAmount": {
+            "type": "number",
+            "minimum": 0
+          },
+          "category": {
+            "type": "string"
+          },
+          "aiSummary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "aiConfidence": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recommendedAction": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "approve",
+                  "reject",
+                  "request_clarification",
+                  "escalate"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "verdict": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          },
+          "idempotencyKey": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "subtotal": {
+            "type": "number",
+            "minimum": 0
+          },
+          "taxAmount": {
+            "type": "number",
+            "minimum": 0
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "department": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fingerprint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "passedQualityGate": {
+            "type": "boolean"
+          },
+          "missingFields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "ocrConfidence": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "clarificationQuestion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lineItems": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "quantity": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "unitPrice": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "amount": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "category": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "description",
+                "quantity",
+                "unitPrice",
+                "amount",
+                "category"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "documents": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "claimId": {
+                  "type": "string"
+                },
+                "filename": {
+                  "type": "string"
+                },
+                "contentType": {
+                  "type": "string"
+                },
+                "sizeBytes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "sha256Checksum": {
+                  "type": "string"
+                },
+                "storageKey": {
+                  "type": "string"
+                },
+                "documentType": {
+                  "type": "string",
+                  "enum": [
+                    "invoice",
+                    "reimbursement_form",
+                    "supporting"
+                  ]
+                },
+                "createdAt": {
+                  "type": "string"
+                },
+                "previewUrl": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "claimId",
+                "filename",
+                "contentType",
+                "sizeBytes",
+                "sha256Checksum",
+                "storageKey",
+                "documentType",
+                "createdAt"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "extractedFields": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "confidence": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "bbox": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "page": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 9007199254740991
+                        },
+                        "x": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "y": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "width": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "height": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        }
+                      },
+                      "required": [
+                        "page",
+                        "x",
+                        "y",
+                        "width",
+                        "height"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "required": {
+                  "default": true,
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "key",
+                "label",
+                "value",
+                "confidence",
+                "bbox",
+                "required"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "id",
+          "claimNumber",
+          "submitterId",
+          "submitterName",
+          "status",
+          "riskLevel",
+          "vendorName",
+          "invoiceNumber",
+          "invoiceDate",
+          "currency",
+          "totalAmount",
+          "category",
+          "aiSummary",
+          "aiConfidence",
+          "recommendedAction",
+          "verdict",
+          "createdAt",
+          "updatedAt",
+          "idempotencyKey",
+          "subtotal",
+          "taxAmount",
+          "description",
+          "department",
+          "fingerprint",
+          "passedQualityGate",
+          "missingFields",
+          "ocrConfidence",
+          "clarificationQuestion",
+          "lineItems",
+          "documents",
+          "extractedFields"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "POST /api/v1/claims/{claim_id}/clarification-reply": {
+      "feature": "clarification_roundtrip",
+      "requestSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "message": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "documentIds": {
+            "default": [],
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "message",
+          "documentIds"
+        ],
+        "additionalProperties": false
+      },
+      "responseSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "claimNumber": {
+            "type": "string"
+          },
+          "submitterId": {
+            "type": "string"
+          },
+          "submitterName": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "submitted",
+              "processing",
+              "needs_manual_correction",
+              "compliant",
+              "needs_information",
+              "non_compliant",
+              "escalated",
+              "approved",
+              "rejected",
+              "clarification_requested"
+            ]
+          },
+          "riskLevel": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "low",
+                  "medium",
+                  "high",
+                  "critical"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "vendorName": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "invoiceNumber": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "invoiceDate": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "currency": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 3
+          },
+          "totalAmount": {
+            "type": "number",
+            "minimum": 0
+          },
+          "category": {
+            "type": "string"
+          },
+          "aiSummary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "aiConfidence": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "recommendedAction": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "approve",
+                  "reject",
+                  "request_clarification",
+                  "escalate"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "verdict": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          },
+          "idempotencyKey": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "subtotal": {
+            "type": "number",
+            "minimum": 0
+          },
+          "taxAmount": {
+            "type": "number",
+            "minimum": 0
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "department": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "fingerprint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "passedQualityGate": {
+            "type": "boolean"
+          },
+          "missingFields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "ocrConfidence": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "clarificationQuestion": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lineItems": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "description": {
+                  "type": "string"
+                },
+                "quantity": {
+                  "type": "number",
+                  "exclusiveMinimum": 0
+                },
+                "unitPrice": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "amount": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "category": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "description",
+                "quantity",
+                "unitPrice",
+                "amount",
+                "category"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "documents": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "claimId": {
+                  "type": "string"
+                },
+                "filename": {
+                  "type": "string"
+                },
+                "contentType": {
+                  "type": "string"
+                },
+                "sizeBytes": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "sha256Checksum": {
+                  "type": "string"
+                },
+                "storageKey": {
+                  "type": "string"
+                },
+                "documentType": {
+                  "type": "string",
+                  "enum": [
+                    "invoice",
+                    "reimbursement_form",
+                    "supporting"
+                  ]
+                },
+                "createdAt": {
+                  "type": "string"
+                },
+                "previewUrl": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "claimId",
+                "filename",
+                "contentType",
+                "sizeBytes",
+                "sha256Checksum",
+                "storageKey",
+                "documentType",
+                "createdAt"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "extractedFields": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "confidence": {
+                  "type": "number",
+                  "minimum": 0,
+                  "maximum": 1
+                },
+                "bbox": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "page": {
+                          "type": "integer",
+                          "minimum": 1,
+                          "maximum": 9007199254740991
+                        },
+                        "x": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "y": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "width": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        },
+                        "height": {
+                          "type": "number",
+                          "minimum": 0,
+                          "maximum": 1
+                        }
+                      },
+                      "required": [
+                        "page",
+                        "x",
+                        "y",
+                        "width",
+                        "height"
+                      ],
+                      "additionalProperties": false
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "required": {
+                  "default": true,
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "key",
+                "label",
+                "value",
+                "confidence",
+                "bbox",
+                "required"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "id",
+          "claimNumber",
+          "submitterId",
+          "submitterName",
+          "status",
+          "riskLevel",
+          "vendorName",
+          "invoiceNumber",
+          "invoiceDate",
+          "currency",
+          "totalAmount",
+          "category",
+          "aiSummary",
+          "aiConfidence",
+          "recommendedAction",
+          "verdict",
+          "createdAt",
+          "updatedAt",
+          "idempotencyKey",
+          "subtotal",
+          "taxAmount",
+          "description",
+          "department",
+          "fingerprint",
+          "passedQualityGate",
+          "missingFields",
+          "ocrConfidence",
+          "clarificationQuestion",
+          "lineItems",
+          "documents",
+          "extractedFields"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "GET /api/v1/claims/{claim_id}/chat": {
+      "feature": "policy_chat",
+      "requestSchema": null,
+      "responseSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "messages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "claimId": {
+                  "type": "string"
+                },
+                "role": {
+                  "type": "string",
+                  "enum": [
+                    "user",
+                    "assistant"
+                  ]
+                },
+                "content": {
+                  "type": "string"
+                },
+                "citations": {
+                  "default": [],
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "policyId": {
+                        "type": "string"
+                      },
+                      "document": {
+                        "type": "string"
+                      },
+                      "section": {
+                        "type": "string"
+                      },
+                      "page": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 9007199254740991
+                      },
+                      "version": {
+                        "type": "string"
+                      },
+                      "effectiveDate": {
+                        "type": "string"
+                      },
+                      "excerpt": {
+                        "type": "string"
+                      },
+                      "citedSpan": {
+                        "type": "string"
+                      },
+                      "chunkId": {
+                        "type": "string"
+                      },
+                      "inForceOnClaimDate": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "policyId",
+                      "document",
+                      "section",
+                      "page",
+                      "version",
+                      "effectiveDate",
+                      "excerpt"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "createdAt": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "claimId",
+                "role",
+                "content",
+                "citations",
+                "createdAt"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "messages"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "POST /api/v1/claims/{claim_id}/chat": {
+      "feature": "policy_chat",
+      "requestSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "question": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          }
+        },
+        "required": [
+          "question"
+        ],
+        "additionalProperties": false
+      },
+      "responseSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "message": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "claimId": {
+                "type": "string"
+              },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "user",
+                  "assistant"
+                ]
+              },
+              "content": {
+                "type": "string"
+              },
+              "citations": {
+                "default": [],
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "policyId": {
+                      "type": "string"
+                    },
+                    "document": {
+                      "type": "string"
+                    },
+                    "section": {
+                      "type": "string"
+                    },
+                    "page": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    },
+                    "version": {
+                      "type": "string"
+                    },
+                    "effectiveDate": {
+                      "type": "string"
+                    },
+                    "excerpt": {
+                      "type": "string"
+                    },
+                    "citedSpan": {
+                      "type": "string"
+                    },
+                    "chunkId": {
+                      "type": "string"
+                    },
+                    "inForceOnClaimDate": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "policyId",
+                    "document",
+                    "section",
+                    "page",
+                    "version",
+                    "effectiveDate",
+                    "excerpt"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "createdAt": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "claimId",
+              "role",
+              "content",
+              "citations",
+              "createdAt"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "message"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "GET /api/v1/claims/{claim_id}/trace": {
+      "feature": "workflow_trace",
+      "requestSchema": null,
+      "responseSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "claimId": {
+            "type": "string"
+          },
+          "threadId": {
+            "type": "string"
+          },
+          "totalDurationMs": {
+            "type": "number",
+            "minimum": 0
+          },
+          "totalTokens": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "totalCostInr": {
+            "type": "number",
+            "minimum": 0
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "agent": {
+                  "type": "string"
+                },
+                "tool": {
+                  "type": "string"
+                },
+                "startedAt": {
+                  "type": "string"
+                },
+                "durationMs": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "tokensIn": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "tokensOut": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "retries": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "error": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "model": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "usedFallback": {
+                  "type": "boolean"
+                },
+                "parallelGroup": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "inputPreview": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "outputPreview": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "id",
+                "agent",
+                "tool",
+                "startedAt",
+                "durationMs",
+                "tokensIn",
+                "tokensOut",
+                "retries",
+                "error",
+                "model",
+                "usedFallback"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "claimId",
+          "threadId",
+          "totalDurationMs",
+          "totalTokens",
+          "totalCostInr",
+          "steps"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "GET /api/v1/ops/jobs": {
+      "feature": "failed_jobs_retry",
+      "requestSchema": null,
+      "responseSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "jobType": {
+                  "type": "string",
+                  "enum": [
+                    "claim_processing",
+                    "policy_ingestion"
+                  ]
+                },
+                "targetId": {
+                  "type": "string"
+                },
+                "targetLabel": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "queued",
+                    "running",
+                    "completed",
+                    "retrying",
+                    "failed"
+                  ]
+                },
+                "attempts": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "maxRetries": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "error": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "agent": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "latencyMs": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "tokens": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "maximum": 9007199254740991
+                },
+                "costInr": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "usedFallback": {
+                  "type": "boolean"
+                },
+                "createdAt": {
+                  "type": "string"
+                },
+                "updatedAt": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "jobType",
+                "targetId",
+                "targetLabel",
+                "status",
+                "attempts",
+                "maxRetries",
+                "error",
+                "agent",
+                "latencyMs",
+                "tokens",
+                "costInr",
+                "usedFallback",
+                "createdAt",
+                "updatedAt"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "POST /api/v1/ops/jobs/{job_id}/retry": {
+      "feature": "failed_jobs_retry",
+      "requestSchema": null,
+      "responseSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "jobType": {
+            "type": "string",
+            "enum": [
+              "claim_processing",
+              "policy_ingestion"
+            ]
+          },
+          "targetId": {
+            "type": "string"
+          },
+          "targetLabel": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "completed",
+              "retrying",
+              "failed"
+            ]
+          },
+          "attempts": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "maxRetries": {
+            "type": "integer",
+            "exclusiveMinimum": 0,
+            "maximum": 9007199254740991
+          },
+          "error": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "agent": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "latencyMs": {
+            "type": "number",
+            "minimum": 0
+          },
+          "tokens": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "costInr": {
+            "type": "number",
+            "minimum": 0
+          },
+          "usedFallback": {
+            "type": "boolean"
+          },
+          "createdAt": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "jobType",
+          "targetId",
+          "targetLabel",
+          "status",
+          "attempts",
+          "maxRetries",
+          "error",
+          "agent",
+          "latencyMs",
+          "tokens",
+          "costInr",
+          "usedFallback",
+          "createdAt",
+          "updatedAt"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "PUT /api/v1/ops/failure-simulation": {
+      "feature": "failure_simulation",
+      "requestSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "agent": {
+            "type": "string",
+            "enum": [
+              "validation",
+              "duplicate",
+              "policy_rag",
+              "synthesis"
+            ]
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "transient",
+              "http_500",
+              "timeout"
+            ]
+          }
+        },
+        "required": [
+          "enabled",
+          "agent",
+          "mode"
+        ],
+        "additionalProperties": false
+      },
+      "responseSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "agent": {
+            "type": "string",
+            "enum": [
+              "validation",
+              "duplicate",
+              "policy_rag",
+              "synthesis"
+            ]
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "transient",
+              "http_500",
+              "timeout"
+            ]
+          }
+        },
+        "required": [
+          "enabled",
+          "agent",
+          "mode"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "GET /api/v1/insights": {
+      "feature": "insights_metrics",
+      "requestSchema": null,
+      "responseSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "metrics": {
+            "type": "object",
+            "properties": {
+              "claimsAudited": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "flaggedRate": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "duplicatesCaught": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 9007199254740991
+              },
+              "humanAgreementRate": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "medianLatencySec": {
+                "type": "number",
+                "minimum": 0
+              },
+              "costPerClaimInr": {
+                "type": "number",
+                "minimum": 0
+              },
+              "flaggedSeries": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "date": {
+                      "type": "string"
+                    },
+                    "flaggedRate": {
+                      "type": "number",
+                      "minimum": 0,
+                      "maximum": 1
+                    },
+                    "totalClaims": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "required": [
+                    "date",
+                    "flaggedRate",
+                    "totalClaims"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "claimsAudited",
+              "flaggedRate",
+              "duplicatesCaught",
+              "humanAgreementRate",
+              "medianLatencySec",
+              "costPerClaimInr",
+              "flaggedSeries"
+            ],
+            "additionalProperties": false
+          },
+          "latestEval": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "datasetName": {
+                "type": "string"
+              },
+              "runDate": {
+                "type": "string"
+              },
+              "duplicatePrecision": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "duplicateRecall": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "routingAccuracy": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "medianLatencySec": {
+                "type": "number",
+                "minimum": 0
+              },
+              "costPerClaimInr": {
+                "type": "number",
+                "minimum": 0
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "idle",
+                  "running",
+                  "completed",
+                  "failed"
+                ]
+              },
+              "progressPercent": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 100
+              }
+            },
+            "required": [
+              "id",
+              "datasetName",
+              "runDate",
+              "duplicatePrecision",
+              "duplicateRecall",
+              "routingAccuracy",
+              "medianLatencySec",
+              "costPerClaimInr",
+              "status",
+              "progressPercent"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "required": [
+          "metrics",
+          "latestEval"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "POST /api/v1/insights/evaluations/run": {
+      "feature": "eval_runner",
+      "requestSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "datasetName": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      },
+      "responseSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "datasetName": {
+            "type": "string"
+          },
+          "runDate": {
+            "type": "string"
+          },
+          "duplicatePrecision": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "duplicateRecall": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "routingAccuracy": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "medianLatencySec": {
+            "type": "number",
+            "minimum": 0
+          },
+          "costPerClaimInr": {
+            "type": "number",
+            "minimum": 0
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "idle",
+              "running",
+              "completed",
+              "failed"
+            ]
+          },
+          "progressPercent": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          }
+        },
+        "required": [
+          "id",
+          "datasetName",
+          "runDate",
+          "duplicatePrecision",
+          "duplicateRecall",
+          "routingAccuracy",
+          "medianLatencySec",
+          "costPerClaimInr",
+          "status",
+          "progressPercent"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "GET /api/v1/audit/verify": {
+      "feature": "audit_chain_verify",
+      "requestSchema": null,
+      "responseSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "intact": {
+            "type": "boolean"
+          },
+          "checkedCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "brokenEventId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "brokenReason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "intact",
+          "checkedCount",
+          "brokenEventId",
+          "brokenReason"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "POST /api/v1/reviews/batch-approve": {
+      "feature": "fast_lane_batch",
+      "requestSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "claimIds": {
+            "minItems": 1,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "notes": {
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "claimIds"
+        ],
+        "additionalProperties": false
+      },
+      "responseSchema": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "approvedIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "totalAmount": {
+            "type": "number",
+            "minimum": 0
+          },
+          "currency": {
+            "type": "string",
+            "minLength": 3,
+            "maxLength": 3
+          },
+          "decisions": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "claimId": {
+                  "type": "string"
+                },
+                "reviewerId": {
+                  "type": "string"
+                },
+                "reviewerName": {
+                  "type": "string"
+                },
+                "action": {
+                  "type": "string",
+                  "enum": [
+                    "approve",
+                    "reject",
+                    "request_clarification",
+                    "escalate",
+                    "manual_correction"
+                  ]
+                },
+                "previousStatus": {
+                  "type": "string",
+                  "enum": [
+                    "submitted",
+                    "processing",
+                    "needs_manual_correction",
+                    "compliant",
+                    "needs_information",
+                    "non_compliant",
+                    "escalated",
+                    "approved",
+                    "rejected",
+                    "clarification_requested"
+                  ]
+                },
+                "newStatus": {
+                  "type": "string",
+                  "enum": [
+                    "submitted",
+                    "processing",
+                    "needs_manual_correction",
+                    "compliant",
+                    "needs_information",
+                    "non_compliant",
+                    "escalated",
+                    "approved",
+                    "rejected",
+                    "clarification_requested"
+                  ]
+                },
+                "notes": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "correctedFields": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "propertyNames": {
+                        "type": "string"
+                      },
+                      "additionalProperties": {}
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "createdAt": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "claimId",
+                "reviewerId",
+                "action",
+                "previousStatus",
+                "newStatus",
+                "notes",
+                "correctedFields",
+                "createdAt"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "approvedIds",
+          "totalAmount",
+          "currency",
+          "decisions"
+        ],
+        "additionalProperties": false
+      }
+    }
+  }
+}
