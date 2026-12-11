@@ -12,6 +12,7 @@ dependencies = [
     "fastapi>=0.115.0",
     "httpx>=0.28.0",
     "langgraph>=0.3.0",
+    "langgraph-checkpoint-postgres>=3.3.0",
     "numpy>=2.0.0",
     "prometheus-client>=0.26.0",
     "psycopg[binary]>=3.2.0",
@@ -23,6 +24,7 @@ dependencies = [
     "redis>=5.2.0",
     "slowapi>=0.1.10",
     "sqlalchemy>=2.0.36",
+    "sse-starlette>=3.7.1",
     "structlog>=26.1.0",
     "uvicorn[standard]>=0.32.0",
 ]
