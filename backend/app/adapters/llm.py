@@ -16,6 +16,11 @@ from backend.app.schemas.policy import PolicySearchHitOut
 
 _PROHIBITED_TERMS = {
     "alcohol": ("PROHIBITED_ALCOHOL", "Potential non-reimbursable alcohol expense detected."),
+    "wine": ("PROHIBITED_ALCOHOL", "Potential non-reimbursable alcohol (wine) expense detected."),
+    "spirits": ("PROHIBITED_ALCOHOL", "Potential non-reimbursable alcohol (spirits) expense detected."),
+    "liquor": ("PROHIBITED_ALCOHOL", "Potential non-reimbursable alcohol (liquor) expense detected."),
+    "beer": ("PROHIBITED_ALCOHOL", "Potential non-reimbursable alcohol (beer) expense detected."),
+    "bar tab": ("PROHIBITED_ALCOHOL", "Potential non-reimbursable bar tab expense detected."),
     "personal": ("PROHIBITED_PERSONAL", "Potential personal non-business expense detected."),
     "first class": ("PROHIBITED_CABIN_CLASS", "First-class travel requires explicit executive approval."),
     "business class": ("CABIN_CLASS_CHECK", "Business-class travel may exceed standard cabin policy."),
@@ -178,30 +183,40 @@ class DeterministicFallbackLLMProvider:
                     )
                 )
 
-        # Check textual numeric limits in retrieved FAISS policy chunks when no verified rule exists
-        if not active_rules:
-            for hit in retrieved_chunks:
-                match = _CHUNK_CAP_RE.search(hit.content)
-                if not match:
-                    continue
-                try:
-                    chunk_cap = Decimal(match.group(1))
-                except (InvalidOperation, ValueError):
-                    continue
-                if total_amount > chunk_cap:
-                    findings.append(
-                        PolicyAnalysisFinding(
-                            severity=FindingSeverity.VIOLATION,
-                            rule_code="POLICY_TEXT_CAP_EXCEEDED",
-                            title="Claim exceeds policy document threshold",
-                            explanation=(
-                                f"Claim total {total_amount:.2f} exceeds policy limit "
-                                f"{chunk_cap:.2f} cited in {hit.policy_title} ({hit.section})."
-                            ),
-                            citations=[_chunk_to_citation(hit)],
-                        )
+        # Check textual numeric limits in matching-category retrieved FAISS policy chunks
+        claim_category = str(claim_context.get("category") or "").strip().lower()
+        claim_currency = str(claim_context.get("currency") or "USD").strip().upper()
+        for hit in retrieved_chunks:
+            if claim_category and hit.category.strip().lower() != claim_category:
+                continue
+            match = _CHUNK_CAP_RE.search(hit.content)
+            if not match:
+                continue
+            try:
+                chunk_cap = Decimal(match.group(1))
+            except (InvalidOperation, ValueError):
+                continue
+            from backend.app.agents.fx import convert_currency
+
+            comparable_cap = chunk_cap
+            if claim_currency != "USD":
+                conv = convert_currency(chunk_cap, "USD", claim_currency)
+                if conv is not None:
+                    comparable_cap = conv.target_amount
+            if total_amount > comparable_cap:
+                findings.append(
+                    PolicyAnalysisFinding(
+                        severity=FindingSeverity.VIOLATION,
+                        rule_code="POLICY_TEXT_CAP_EXCEEDED",
+                        title="Claim exceeds policy document threshold",
+                        explanation=(
+                            f"Claim total {total_amount:.2f} {claim_currency} exceeds policy limit "
+                            f"{comparable_cap:.2f} {claim_currency} cited in {hit.policy_title} ({hit.section})."
+                        ),
+                        citations=[_chunk_to_citation(hit)],
                     )
-                    break
+                )
+                break
 
         if not retrieved_chunks and not active_rules:
             findings.append(

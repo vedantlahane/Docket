@@ -10,6 +10,59 @@ from typing import Any, Protocol, cast
 import numpy as np
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
+_HASH_STOPWORDS = frozenset(
+    {
+        "the",
+        "and",
+        "for",
+        "are",
+        "with",
+        "that",
+        "this",
+        "from",
+        "under",
+        "any",
+        "per",
+        "must",
+        "all",
+        "via",
+        "category",
+        "vendor",
+        "bill",
+        "claim",
+        "expense",
+    }
+)
+_CONCEPT_MAP: dict[str, str] = {
+    "lodging": "sem:lodging",
+    "hotel": "sem:lodging",
+    "inn": "sem:lodging",
+    "stay": "sem:lodging",
+    "residency": "sem:lodging",
+    "accommodation": "sem:lodging",
+    "night": "sem:lodging",
+    "meals": "sem:meals",
+    "meal": "sem:meals",
+    "dinner": "sem:meals",
+    "lunch": "sem:meals",
+    "breakfast": "sem:meals",
+    "bistro": "sem:meals",
+    "cafe": "sem:meals",
+    "restaurant": "sem:meals",
+    "steakhouse": "sem:meals",
+    "grill": "sem:meals",
+    "airfare": "sem:travel",
+    "flight": "sem:travel",
+    "airline": "sem:travel",
+    "travel": "sem:travel",
+    "ticket": "sem:travel",
+    "taxi": "sem:transport",
+    "cab": "sem:transport",
+    "uber": "sem:transport",
+    "transport": "sem:transport",
+    "airport": "sem:transport",
+    "rail": "sem:transport",
+}
 _FASTEMBED_LOCK = threading.Lock()
 _FASTEMBED_MODELS: dict[str, Any] = {}
 
@@ -52,17 +105,22 @@ class LocalHashEmbeddingProvider:
 
     def _embed_one(self, text: str) -> np.ndarray:
         vec = np.zeros(self.dimension, dtype=np.float32)
-        tokens = _TOKEN_RE.findall(text.lower())
+        tokens = [t for t in _TOKEN_RE.findall(text.lower()) if t not in _HASH_STOPWORDS and len(t) >= 2]
         if not tokens:
             return vec
 
         for i, tok in enumerate(tokens):
-            self._hash_feature(f"w:{tok}", 1.5, vec)
+            self._hash_feature(f"w:{tok}", 2.0, vec)
+            if len(tok) >= 4:
+                self._hash_feature(f"st:{tok[:4]}", 1.8, vec)
+            concept = _CONCEPT_MAP.get(tok)
+            if concept is not None:
+                self._hash_feature(concept, 1.5, vec)
             if i + 1 < len(tokens):
-                self._hash_feature(f"bg:{tok}_{tokens[i + 1]}", 1.2, vec)
+                self._hash_feature(f"bg:{tok}_{tokens[i + 1]}", 1.0, vec)
             if len(tok) >= 3:
                 for pos in range(len(tok) - 2):
-                    self._hash_feature(f"c3:{tok[pos : pos + 3]}", 0.4, vec)
+                    self._hash_feature(f"c3:{tok[pos : pos + 3]}", 0.15, vec)
 
         norm = float(np.linalg.norm(vec))
         if norm > 0.0:

@@ -23,12 +23,14 @@ _FIELD_PATTERNS: dict[str, re.Pattern[str]] = {
         r"(?im)^\s*(?:invoice\s*date|date)\s*[:\-]\s*(\d{4}-\d{2}-\d{2}|\d{2}/\d{2}/\d{4})"
     ),
     "currency": re.compile(r"(?im)^\s*currency\s*[:\-]\s*([A-Za-z]{3})\b"),
-    "subtotal": re.compile(r"(?im)^\s*subtotal\s*[:\-]\s*[$€£]?\s*([0-9]+(?:\.[0-9]{1,2})?)"),
+    "subtotal": re.compile(
+        r"(?im)^\s*subtotal\s*[:\-]\s*(?:INR|USD|EUR|GBP|Rs\.?)?\s*[₹$€£]?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)"
+    ),
     "tax_amount": re.compile(
-        r"(?im)^\s*(?:tax|vat|gst)(?:\s*amount)?\s*[:\-]\s*[$€£]?\s*([0-9]+(?:\.[0-9]{1,2})?)"
+        r"(?im)^\s*(?:tax|vat|gst)(?:\s*amount)?\s*[:\-]\s*(?:INR|USD|EUR|GBP|Rs\.?)?\s*[₹$€£]?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)"
     ),
     "total_amount": re.compile(
-        r"(?im)^\s*(?:grand\s*total|total(?:\s*amount)?)\s*[:\-]\s*[$€£]?\s*([0-9]+(?:\.[0-9]{1,2})?)"
+        r"(?im)^\s*(?:grand\s*total|total(?:\s*amount)?)\s*[:\-]\s*(?:INR|USD|EUR|GBP|Rs\.?)?\s*[₹$€£]?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)"
     ),
     "category": re.compile(r"(?im)^\s*category\s*[:\-]\s*([A-Za-z0-9_ \-]+)$"),
 }
@@ -46,7 +48,7 @@ def _parse_date(raw: str) -> date | None:
 
 def _parse_decimal(raw: str) -> Decimal | None:
     try:
-        return Decimal(raw.strip())
+        return Decimal(raw.strip().replace(",", ""))
     except (InvalidOperation, ValueError):
         return None
 

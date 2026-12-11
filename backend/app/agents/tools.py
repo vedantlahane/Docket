@@ -24,7 +24,7 @@ from backend.app.agents.fx import STATIC_FX_VERSION, convert_currency
 from backend.app.core.exceptions import TransientProcessingError
 from backend.app.core.logging import get_logger, redact_value
 from backend.app.db.base import utcnow
-from backend.app.db.models import Claim, ClaimDocument
+from backend.app.db.models import Claim, ClaimDocument, Policy, PolicyRule
 from backend.app.schemas.common import ClaimStatus, UserRole
 from backend.app.schemas.policy import PolicySearchHitOut, PolicySearchIn
 from backend.app.services.claim_service import compute_claim_fingerprint
@@ -266,6 +266,34 @@ def lookup_rules(db: Session, payload: LookupRulesIn) -> LookupRulesOut:
             as_of_date=payload.as_of_date,
             verified_only=payload.verified_only,
         )
+        if not raw_rules:
+            # If an active rule took effect AFTER `as_of_date` (superseding a historical policy version),
+            # fall back to the historical non-deleted rules that were effective on `as_of_date`.
+            all_active_for_cat = RuleService.lookup_active_rules(
+                db,
+                category=payload.category,
+                as_of_date=None,
+                verified_only=payload.verified_only,
+                include_inactive=False,
+            )
+            has_newer_active = any(r.effective_date > payload.as_of_date for r in all_active_for_cat)
+            if has_newer_active:
+                hist_candidates = RuleService.lookup_active_rules(
+                    db,
+                    category=payload.category,
+                    as_of_date=payload.as_of_date,
+                    verified_only=payload.verified_only,
+                    include_inactive=True,
+                )
+                latest_by_code: dict[str, PolicyRule] = {}
+                for cand in hist_candidates:
+                    if cand.policy_id is not None:
+                        pol = db.get(Policy, cand.policy_id)
+                        if pol is not None and pol.deleted_at is not None:
+                            continue
+                    if cand.rule_code not in latest_by_code:
+                        latest_by_code[cand.rule_code] = cand
+                raw_rules = list(latest_by_code.values())
         claim_ccy = payload.claim_currency.strip().upper()
         resolved: list[ResolvedRuleOut] = []
         for rule in raw_rules:

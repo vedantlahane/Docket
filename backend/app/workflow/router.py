@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from backend.app.agents.fx import convert_currency
 from backend.app.schemas.common import ClaimStatus, FindingSeverity, RiskLevel
 from backend.app.workflow.models import RecommendedAction, RouteDecision, RoutingContext
 
@@ -40,7 +41,9 @@ def _has_agent_failure(ctx: RoutingContext) -> bool:
 
 
 def _requires_approval_matrix_escalation(ctx: RoutingContext) -> bool:
-    if ctx.total_amount >= ctx.escalation_amount_threshold:
+    fx_conv = convert_currency(ctx.total_amount, ctx.currency, "USD")
+    comparable_usd = fx_conv.target_amount if fx_conv is not None else ctx.total_amount
+    if comparable_usd >= ctx.escalation_amount_threshold:
         return True
     for f in ctx.findings:
         structured = f.get("structured_output") or {}
