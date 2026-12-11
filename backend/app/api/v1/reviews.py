@@ -4,8 +4,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, Header, Query
 from sqlalchemy.orm import Session
 
 from backend.app.adapters.queue import QueueBackend
@@ -20,6 +19,8 @@ from backend.app.core.config import Settings
 from backend.app.db.models import ReviewDecision, User
 from backend.app.schemas.common import ClaimStatus, UserRole
 from backend.app.schemas.review import (
+    BatchApproveIn,
+    BatchApproveOut,
     ManualCorrectionIn,
     ReviewDecisionIn,
     ReviewDecisionOut,
@@ -62,15 +63,33 @@ def list_review_queue(
 def submit_review_decision(
     claim_id: UUID,
     payload: ReviewDecisionIn,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     db: Session = Depends(get_db),
     reviewer: User = Depends(require_roles(UserRole.REVIEWER, UserRole.ADMIN)),
-) -> ReviewDecision:
-    """Record a reviewer decision (Approve / Reject / Request Clarification / Escalate)."""
+) -> ReviewDecisionOut:
+    """Record an idempotent reviewer decision (Approve / Reject / Request Clarification / Escalate)."""
     return ReviewService.submit_decision(
         db,
         claim_id=claim_id,
         reviewer=reviewer,
         payload=payload,
+        idempotency_key=idempotency_key,
+    )
+
+
+@router.post("/batch-approve", response_model=BatchApproveOut)
+def batch_approve_claims(
+    payload: BatchApproveIn,
+    idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
+    db: Session = Depends(get_db),
+    reviewer: User = Depends(require_roles(UserRole.REVIEWER, UserRole.ADMIN)),
+) -> BatchApproveOut:
+    """Atomically approve multiple compliant claims in a single reviewer fast-lane action."""
+    return ReviewService.batch_approve(
+        db,
+        reviewer=reviewer,
+        payload=payload,
+        idempotency_key=idempotency_key,
     )
 
 
@@ -99,12 +118,7 @@ def list_claim_decisions(
     claim_id: UUID,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
-) -> list[ReviewDecision]:
+) -> list[ReviewDecisionOut]:
     """Return historical review decisions and manual corrections for a claim."""
     ClaimService.get_claim_for_actor(db, claim_id=claim_id, actor=current_user)
-    stmt = (
-        select(ReviewDecision)
-        .where(ReviewDecision.claim_id == claim_id)
-        .order_by(ReviewDecision.created_at.asc())
-    )
-    return list(db.scalars(stmt).all())
+    return ReviewService.list_claim_decisions(db, claim_id=claim_id)

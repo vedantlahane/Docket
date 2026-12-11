@@ -35,7 +35,7 @@ from backend.app.db.models import AgentFinding, Claim, User, WorkflowEvent
 from backend.app.schemas.audit import AgentFindingOut
 from backend.app.schemas.claim import ClaimCreateIn, ClaimDetailOut, ClaimListOut, ClaimSummaryOut
 from backend.app.schemas.common import ClaimStatus, UserRole
-from backend.app.schemas.review import ManualCorrectionIn
+from backend.app.schemas.review import ClarificationReplyIn, ManualCorrectionIn
 from backend.app.schemas.workflow import ClaimProcessingResultOut
 from backend.app.services.claim_service import ClaimService
 from backend.app.services.review_service import ReviewService
@@ -293,3 +293,19 @@ def resume_claim_after_correction(
     db.expire_all()
     refreshed = ClaimService.get_claim_for_actor(db, claim_id=claim_id, actor=current_user)
     return build_claim_detail_camel(refreshed)
+
+
+@router.post("/{claim_id}/clarification-reply", response_model=ClaimDetailCamelOut)
+def submit_clarification_reply(
+    claim_id: UUID,
+    payload: ClarificationReplyIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> ClaimDetailCamelOut:
+    """Persist employee clarification response & document refs and return claim to review queue."""
+    return ReviewService.submit_clarification_reply(
+        db,
+        claim_id=claim_id,
+        actor=current_user,
+        payload=payload,
+    )
