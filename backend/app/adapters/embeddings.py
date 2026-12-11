@@ -4,17 +4,27 @@ from __future__ import annotations
 
 import hashlib
 import re
-from typing import Protocol
+import threading
+from typing import Any, Protocol, cast
 
 import numpy as np
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
+_FASTEMBED_LOCK = threading.Lock()
+_FASTEMBED_MODELS: dict[str, Any] = {}
+
+
+def clear_fastembed_cache() -> None:
+    """Clear process-local fastembed model cache (used primarily by tests)."""
+    with _FASTEMBED_LOCK:
+        _FASTEMBED_MODELS.clear()
 
 
 class EmbeddingProvider(Protocol):
     """Contract for converting text chunks and queries into L2-normalized vectors."""
 
     dimension: int
+    model_name: str
 
     def embed_texts(self, texts: list[str]) -> np.ndarray:
         """Return float32 matrix of shape (len(texts), dimension), L2-normalized."""
@@ -27,10 +37,11 @@ class LocalHashEmbeddingProvider:
     requiring external API keys or heavy model downloads.
     """
 
-    def __init__(self, dimension: int = 384) -> None:
+    def __init__(self, dimension: int = 384, model_name: str = "local-hash-384") -> None:
         if dimension <= 0:
             raise ValueError("Embedding dimension must be positive.")
         self.dimension = dimension
+        self.model_name = model_name
 
     def _hash_feature(self, feature: str, weight: float, vec: np.ndarray) -> None:
         digest = hashlib.blake2b(feature.encode("utf-8"), digest_size=8).digest()
@@ -63,3 +74,49 @@ class LocalHashEmbeddingProvider:
             return np.zeros((0, self.dimension), dtype=np.float32)
         matrix = np.vstack([self._embed_one(text) for text in texts]).astype(np.float32)
         return matrix
+
+
+class FastEmbedEmbeddingProvider:
+    """CPU-only ONNX embedding provider via fastembed, cached once per process."""
+
+    def __init__(
+        self,
+        model_name: str = "BAAI/bge-small-en-v1.5",
+        dimension: int = 384,
+        cache_dir: str | None = None,
+    ) -> None:
+        if dimension <= 0:
+            raise ValueError("Embedding dimension must be positive.")
+        self.model_name = model_name
+        self.dimension = dimension
+        self.cache_dir = cache_dir
+
+    def _get_model(self) -> Any:
+        cache_key = f"{self.model_name}::{self.cache_dir or ''}"
+        with _FASTEMBED_LOCK:
+            model = _FASTEMBED_MODELS.get(cache_key)
+            if model is None:
+                from fastembed import TextEmbedding
+
+                kwargs: dict[str, Any] = {
+                    "model_name": self.model_name,
+                    "providers": ["CPUExecutionProvider"],
+                }
+                if self.cache_dir:
+                    kwargs["cache_dir"] = self.cache_dir
+                model = TextEmbedding(**kwargs)
+                _FASTEMBED_MODELS[cache_key] = model
+            return model
+
+    def embed_texts(self, texts: list[str]) -> np.ndarray:
+        if not texts:
+            return np.zeros((0, self.dimension), dtype=np.float32)
+        model = self._get_model()
+        raw_vecs = list(model.embed(texts, batch_size=64))
+        matrix = np.vstack([np.asarray(vec, dtype=np.float32) for vec in raw_vecs]).astype(np.float32)
+        norms = np.linalg.norm(matrix, axis=1, keepdims=True)
+        norms[norms == 0.0] = 1.0
+        normalized = (matrix / norms).astype(np.float32)
+        if normalized.ndim == 2 and normalized.shape[1] > 0:
+            self.dimension = int(normalized.shape[1])
+        return cast(np.ndarray, normalized)

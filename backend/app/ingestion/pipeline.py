@@ -46,6 +46,8 @@ class PolicyIngestionPipeline:
                 raise NotFoundError(f"Policy '{policy_id}' not found.")
 
             policy.status = PolicyStatus.INGESTING
+            policy.ingestion_stage = "extracting"
+            policy.ingestion_error = None
             db.commit()
             storage_key = policy.storage_key
             filename = policy.filename
@@ -120,6 +122,11 @@ class PolicyIngestionPipeline:
                     db.add(rule)
                     created_rules.append(rule)
 
+                indexed_policy = db.get(Policy, policy_id)
+                if indexed_policy is not None:
+                    indexed_policy.ingestion_stage = "ready"
+                    indexed_policy.ingestion_error = None
+
                 AuditService.record_event(
                     db,
                     event_type="policy.ingested",
@@ -146,10 +153,12 @@ class PolicyIngestionPipeline:
                     chunks_indexed=len(indexed_chunks),
                     extracted_rules=[PolicyRuleOut.model_validate(r) for r in created_rules],
                 )
-        except Exception:
+        except Exception as exc:
             with self.session_factory() as db:
                 failed_policy = db.get(Policy, policy_id)
                 if failed_policy is not None:
                     failed_policy.status = PolicyStatus.FAILED
+                    failed_policy.ingestion_stage = "failed"
+                    failed_policy.ingestion_error = str(exc)[:1000]
                     db.commit()
             raise

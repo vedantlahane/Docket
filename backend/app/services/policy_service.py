@@ -15,7 +15,7 @@ from backend.app.adapters.storage import ObjectStorageBackend, validate_and_prep
 from backend.app.adapters.vector_store import FaissPolicyVectorStore, chunk_uuid_to_faiss_id
 from backend.app.core.config import Settings
 from backend.app.core.exceptions import ConflictError, NotFoundError
-from backend.app.db.models import Policy, PolicyChunk, User
+from backend.app.db.models import Policy, PolicyChunk, PolicyVersion, User
 from backend.app.schemas.common import ActorType, PolicyStatus
 from backend.app.schemas.policy import (
     PolicyChunkIn,
@@ -162,9 +162,14 @@ class PolicyService:
         texts_to_embed: list[str] = []
         faiss_ids: list[int] = []
 
+        import hashlib
+
+        embed_model_name = str(getattr(embedder, "model_name", "unknown"))
         for idx, chunk_in in enumerate(chunks_in):
             chunk_id = uuid.uuid4()
             faiss_id = chunk_uuid_to_faiss_id(chunk_id)
+            clean_content = chunk_in.content.strip()
+            chunk_hash = hashlib.sha256(clean_content.encode("utf-8")).hexdigest()
             chunk = PolicyChunk(
                 id=chunk_id,
                 policy_id=policy.id,
@@ -175,7 +180,9 @@ class PolicyService:
                 section=chunk_in.section.strip(),
                 page_number=chunk_in.page_number,
                 chunk_index=idx,
-                content=chunk_in.content.strip(),
+                content=clean_content,
+                content_hash=chunk_hash,
+                embedding_model=embed_model_name,
                 metadata_json=chunk_in.metadata_json,
             )
             db.add(chunk)
@@ -185,6 +192,29 @@ class PolicyService:
 
         embeddings = embedder.embed_texts(texts_to_embed)
         vector_store.add_vectors(faiss_ids, embeddings)
+
+        pv = db.scalar(
+            select(PolicyVersion).where(
+                PolicyVersion.policy_id == policy.id,
+                PolicyVersion.version == policy.version,
+            )
+        )
+        if pv is None:
+            db.add(
+                PolicyVersion(
+                    policy_id=policy.id,
+                    version=policy.version,
+                    effective_from=policy.effective_date,
+                    effective_to=None,
+                    storage_key=policy.storage_key,
+                    sha256_checksum=policy.sha256_checksum,
+                    embedding_model=embed_model_name,
+                    is_active=policy.is_active,
+                )
+            )
+        else:
+            pv.embedding_model = embed_model_name
+            pv.is_active = policy.is_active
 
         policy.status = PolicyStatus.INDEXED
         AuditService.record_event(
@@ -204,39 +234,130 @@ class PolicyService:
         return new_chunks
 
     @staticmethod
+    def ensure_vector_index_synced(
+        db: Session,
+        *,
+        embedder: EmbeddingProvider,
+        vector_store: FaissPolicyVectorStore,
+    ) -> int:
+        """Rebuild FAISS vectors from persisted PolicyChunk rows if index is missing or empty."""
+        from sqlalchemy import func
+
+        if vector_store.count() > 0:
+            return 0
+        total_chunks = int(
+            db.scalar(
+                select(func.count(PolicyChunk.id))
+                .join(Policy, PolicyChunk.policy_id == Policy.id)
+                .where(Policy.deleted_at.is_(None))
+            )
+            or 0
+        )
+        if total_chunks == 0:
+            return 0
+
+        chunks = list(
+            db.scalars(
+                select(PolicyChunk)
+                .join(Policy, PolicyChunk.policy_id == Policy.id)
+                .where(Policy.deleted_at.is_(None))
+                .order_by(PolicyChunk.created_at.asc(), PolicyChunk.chunk_index.asc())
+            ).all()
+        )
+        if not chunks:
+            return 0
+
+        batch_size = 64
+        rebuilt = 0
+        for start in range(0, len(chunks), batch_size):
+            batch = chunks[start : start + batch_size]
+            texts = [f"{chunk.section}\n{chunk.content}" for chunk in batch]
+            faiss_ids = [chunk.faiss_index_id for chunk in batch]
+            vectors = embedder.embed_texts(texts)
+            vector_store.add_vectors(faiss_ids, vectors)
+            rebuilt += len(batch)
+        return rebuilt
+
+    @staticmethod
     def search_policies(
         db: Session,
         *,
         payload: PolicySearchIn,
         embedder: EmbeddingProvider,
         vector_store: FaissPolicyVectorStore,
+        overfetch_multiplier: int = 4,
     ) -> list[PolicySearchHitOut]:
-        """Run FAISS similarity search constrained by SQL metadata filters."""
+        """Run 4x over-fetched FAISS similarity search with version/date post-filtering."""
+        PolicyService.ensure_vector_index_synced(db, embedder=embedder, vector_store=vector_store)
         if vector_store.count() == 0:
             return []
 
-        stmt = select(PolicyChunk, Policy).join(Policy, PolicyChunk.policy_id == Policy.id)
+        stmt = (
+            select(PolicyChunk, Policy)
+            .join(Policy, PolicyChunk.policy_id == Policy.id)
+            .where(Policy.deleted_at.is_(None))
+        )
         if payload.version is not None:
             stmt = stmt.where(PolicyChunk.version == payload.version.strip())
+        elif payload.effective_on is not None:
+            # Keep retired/superseded versions queryable when evaluating historical claim dates.
+            stmt = stmt.where(PolicyChunk.effective_date <= payload.effective_on)
         else:
             stmt = stmt.where(Policy.is_active.is_(True))
 
         if payload.category is not None:
             stmt = stmt.where(PolicyChunk.category == payload.category.strip().lower())
-        if payload.effective_on is not None:
-            stmt = stmt.where(PolicyChunk.effective_date <= payload.effective_on)
 
-        rows = db.execute(stmt).all()
-        if not rows:
+        pair_rows: list[tuple[PolicyChunk, Policy]] = [
+            (chunk, policy) for chunk, policy in db.execute(stmt).all()
+        ]
+        if not pair_rows:
             return []
 
-        row_by_faiss_id = {chunk.faiss_index_id: (chunk, policy) for chunk, policy in rows}
+        # When resolving policies in force on `effective_on` without an explicit version pin,
+        # keep only the latest version per policy title whose effective_date <= effective_on.
+        if payload.version is None and payload.effective_on is not None:
+            best_policy_by_title: dict[str, Policy] = {}
+            for _chunk, policy in pair_rows:
+                existing = best_policy_by_title.get(policy.title)
+                if existing is None or (
+                    policy.effective_date,
+                    policy.is_active,
+                    policy.created_at,
+                ) > (
+                    existing.effective_date,
+                    existing.is_active,
+                    existing.created_at,
+                ):
+                    best_policy_by_title[policy.title] = policy
+            allowed_policy_ids = {p.id for p in best_policy_by_title.values()}
+            pair_rows = [(chunk, policy) for chunk, policy in pair_rows if policy.id in allowed_policy_ids]
+            if not pair_rows:
+                return []
+
+        row_by_faiss_id = {chunk.faiss_index_id: (chunk, policy) for chunk, policy in pair_rows}
         query_vec = embedder.embed_texts([payload.query])
-        faiss_hits = vector_store.search(
-            query_vec,
-            top_k=payload.top_k,
-            allowed_ids=list(row_by_faiss_id.keys()),
+
+        fetch_k = min(
+            max(payload.top_k * max(1, overfetch_multiplier), payload.top_k),
+            vector_store.count(),
         )
+        overfetched = vector_store.search(query_vec, top_k=fetch_k, allowed_ids=None)
+        faiss_hits = [h for h in overfetched if h.faiss_index_id in row_by_faiss_id][: payload.top_k]
+
+        if len(faiss_hits) < min(payload.top_k, len(row_by_faiss_id)):
+            seen_ids = {h.faiss_index_id for h in faiss_hits}
+            extra = vector_store.search(
+                query_vec,
+                top_k=payload.top_k,
+                allowed_ids=list(row_by_faiss_id.keys()),
+            )
+            for h in extra:
+                if h.faiss_index_id not in seen_ids:
+                    faiss_hits.append(h)
+                    seen_ids.add(h.faiss_index_id)
+                    if len(faiss_hits) >= payload.top_k:
+                        break
 
         matched: list[PolicySearchHitOut] = []
         for hit in faiss_hits:
@@ -267,6 +388,14 @@ class PolicyService:
         if policy is None:
             raise NotFoundError(f"Policy '{policy_id}' not found.")
         policy.is_active = False
+        pv = db.scalar(
+            select(PolicyVersion).where(
+                PolicyVersion.policy_id == policy.id,
+                PolicyVersion.version == policy.version,
+            )
+        )
+        if pv is not None:
+            pv.is_active = False
         AuditService.record_event(
             db,
             event_type="policy.deactivated",
