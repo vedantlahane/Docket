@@ -1,0 +1,113 @@
+{
+  "dashboardName": "Docket-AIOps-Production",
+  "dashboardBody": {
+    "widgets": [
+      {
+        "type": "metric",
+        "x": 0,
+        "y": 0,
+        "width": 12,
+        "height": 6,
+        "properties": {
+          "title": "API Error Rate (HTTP 5xx) & Request Latency (p95)",
+          "region": "us-east-1",
+          "metrics": [
+            ["Docket/Prod", "HTTP5xxCount", {"stat": "Sum"}],
+            ["Docket/Prod", "APILatencyMs", {"stat": "p95"}]
+          ],
+          "period": 60
+        }
+      },
+      {
+        "type": "metric",
+        "x": 12,
+        "y": 0,
+        "width": 12,
+        "height": 6,
+        "properties": {
+          "title": "Queue Depth, DLQ Failed Jobs & Daily Token Spend (INR)",
+          "region": "us-east-1",
+          "metrics": [
+            ["Docket/Prod", "QueueDepth", {"stat": "Maximum"}],
+            ["Docket/Prod", "FailedJobsCount", {"stat": "Maximum"}],
+            ["Docket/Prod", "LLMTokenCostINR", {"stat": "Sum"}]
+          ],
+          "period": 60
+        }
+      },
+      {
+        "type": "metric",
+        "x": 0,
+        "y": 6,
+        "width": 24,
+        "height": 6,
+        "properties": {
+          "title": "EC2 Host Resources (t3.large 8 GB RAM / 30 GB gp3 EBS)",
+          "region": "us-east-1",
+          "metrics": [
+            ["CWAgent", "mem_used_percent", {"stat": "Average"}],
+            ["CWAgent", "disk_used_percent", {"stat": "Average"}],
+            ["AWS/EC2", "CPUUtilization", {"stat": "Average"}]
+          ],
+          "period": 60
+        }
+      }
+    ]
+  },
+  "alarms": [
+    {
+      "AlarmName": "Docket-High-5xx-Rate",
+      "MetricName": "HTTP5xxCount",
+      "Namespace": "Docket/Prod",
+      "Statistic": "Sum",
+      "Period": 60,
+      "EvaluationPeriods": 2,
+      "Threshold": 5,
+      "ComparisonOperator": "GreaterThanThreshold",
+      "AlarmDescription": "Alert when API emits >5 HTTP 5xx responses per minute."
+    },
+    {
+      "AlarmName": "Docket-DLQ-NonZero",
+      "MetricName": "FailedJobsCount",
+      "Namespace": "Docket/Prod",
+      "Statistic": "Maximum",
+      "Period": 60,
+      "EvaluationPeriods": 1,
+      "Threshold": 0,
+      "ComparisonOperator": "GreaterThanThreshold",
+      "AlarmDescription": "Alert immediately when any background job lands in Dead-Letter Queue."
+    },
+    {
+      "AlarmName": "Docket-Disk-High-80Pct",
+      "MetricName": "disk_used_percent",
+      "Namespace": "CWAgent",
+      "Statistic": "Average",
+      "Period": 300,
+      "EvaluationPeriods": 2,
+      "Threshold": 80,
+      "ComparisonOperator": "GreaterThanThreshold",
+      "AlarmDescription": "Alert when root EBS volume exceeds 80% utilization."
+    },
+    {
+      "AlarmName": "Docket-Memory-High-85Pct",
+      "MetricName": "mem_used_percent",
+      "Namespace": "CWAgent",
+      "Statistic": "Average",
+      "Period": 60,
+      "EvaluationPeriods": 3,
+      "Threshold": 85,
+      "ComparisonOperator": "GreaterThanThreshold",
+      "AlarmDescription": "Alert when t3.large host RAM exceeds 85% utilization."
+    }
+  ],
+  "awsBudget": {
+    "BudgetName": "Docket-Monthly-Capstone-Guardrail",
+    "BudgetLimit": {"Amount": "25.0", "Unit": "USD"},
+    "TimeUnit": "MONTHLY",
+    "BudgetType": "COST",
+    "Notifications": [
+      {"ComparisonOperator": "GREATER_THAN", "Threshold": 50, "NotificationType": "ACTUAL"},
+      {"ComparisonOperator": "GREATER_THAN", "Threshold": 85, "NotificationType": "FORECASTED"}
+    ]
+  }
+}

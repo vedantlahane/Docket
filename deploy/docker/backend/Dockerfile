@@ -15,7 +15,7 @@ RUN uv sync --frozen --no-dev --no-install-project
 FROM python:3.11-slim-bookworm AS runtime
 
 RUN apt-get update \
-    && apt-get install -y --no-install-recommends libgomp1 \
+    && apt-get install -y --no-install-recommends libgomp1 tesseract-ocr poppler-utils \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd --gid 1000 docket \
     && useradd --uid 1000 --gid docket --shell /bin/sh --create-home docket
