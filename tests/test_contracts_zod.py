@@ -288,6 +288,75 @@ def test_real_backend_responses_match_frontend_zod_contracts(
     _validate_zod(schemas["ClaimDetailSchema"], resume_json)
     _validate_zod(gap_endpoints["POST /api/v1/claims/{claim_id}/resume"]["responseSchema"], resume_json)
 
+    # 7. B4 HITL contracts: NotificationSchema, ReviewDecisionOutSchema, clarification-reply, and batch-approve
+    clar_dec = client.post(
+        f"/api/v1/reviews/claims/{inc_id}/decision",
+        headers=reviewer_headers,
+        json={"action": "request_clarification", "notes": "Confirm attendee list"},
+    )
+    assert clar_dec.status_code == 200
+    dec_json = clar_dec.json()
+    _validate_zod(
+        schemas["ReviewDecisionOutSchema"],
+        {
+            "id": dec_json["id"],
+            "claimId": dec_json["claim_id"],
+            "reviewerId": dec_json["reviewer_id"],
+            "reviewerName": dec_json["reviewer_name"],
+            "action": dec_json["action"],
+            "previousStatus": dec_json["previous_status"],
+            "newStatus": dec_json["new_status"],
+            "notes": dec_json["notes"],
+            "correctedFields": dec_json["corrected_fields"],
+            "createdAt": dec_json["created_at"],
+        },
+    )
+
+    notif_items = client.get("/api/v1/notifications", headers=employee_headers).json()
+    assert notif_items
+    for note in notif_items:
+        _validate_zod(
+            schemas["NotificationSchema"],
+            {
+                "id": note["id"],
+                "recipientId": note["recipient_id"],
+                "claimId": note["claim_id"],
+                "claimNumber": note["claim_number"],
+                "eventType": note["event_type"],
+                "message": note["message"],
+                "question": note["question"],
+                "isRead": note["is_read"],
+                "createdAt": note["created_at"],
+            },
+        )
+
+    clar_reply_req = {"message": "Attendees: 2 engineering leads.", "documentIds": []}
+    _validate_zod(
+        gap_endpoints["POST /api/v1/claims/{claim_id}/clarification-reply"]["requestSchema"],
+        clar_reply_req,
+    )
+    clar_reply_resp = client.post(
+        f"/api/v1/claims/{inc_id}/clarification-reply",
+        headers=employee_headers,
+        json=clar_reply_req,
+    )
+    assert clar_reply_resp.status_code == 200
+    _validate_zod(schemas["ClaimDetailSchema"], clar_reply_resp.json())
+    _validate_zod(
+        gap_endpoints["POST /api/v1/claims/{claim_id}/clarification-reply"]["responseSchema"],
+        clar_reply_resp.json(),
+    )
+
+    batch_req = {"claimIds": [c["id"]], "notes": "Fast lane compliant contract check"}
+    _validate_zod(gap_endpoints["POST /api/v1/reviews/batch-approve"]["requestSchema"], batch_req)
+    batch_resp = client.post("/api/v1/reviews/batch-approve", headers=reviewer_headers, json=batch_req)
+    assert batch_resp.status_code == 200
+    _validate_zod(schemas["BatchApproveOutSchema"], batch_resp.json())
+    _validate_zod(
+        gap_endpoints["POST /api/v1/reviews/batch-approve"]["responseSchema"],
+        batch_resp.json(),
+    )
+
 
 def test_seed_demo_script_is_idempotent_and_intact(tmp_path: Path) -> None:
     from backend.app.core.config import Settings
