@@ -376,6 +376,33 @@ def test_real_backend_responses_match_frontend_zod_contracts(
         chat_hist_resp.json(),
     )
 
+    # 9. B6 Ops & Insights contracts
+    sim_req = {"enabled": False, "agent": "policy_rag", "mode": "transient"}
+    _validate_zod(gap_endpoints["PUT /api/v1/ops/failure-simulation"]["requestSchema"], sim_req)
+    sim_resp = client.put("/api/v1/ops/failure-simulation", headers=admin_headers, json=sim_req)
+    assert sim_resp.status_code == 200
+    _validate_zod(schemas["FailureSimulationConfigSchema"], sim_resp.json())
+    _validate_zod(gap_endpoints["PUT /api/v1/ops/failure-simulation"]["responseSchema"], sim_resp.json())
+
+    assert client.post("/api/v1/worker/drain", headers=admin_headers).status_code == 200
+    jobs_resp = client.get("/api/v1/ops/jobs", headers=admin_headers)
+    assert jobs_resp.status_code == 200
+    _validate_zod(gap_endpoints["GET /api/v1/ops/jobs"]["responseSchema"], jobs_resp.json())
+    for item in jobs_resp.json()["items"]:
+        _validate_zod(schemas["JobSchema"], item)
+
+    eval_req = {"datasetName": "docket_synthetic_v1_ci"}
+    _validate_zod(gap_endpoints["POST /api/v1/insights/evaluations/run"]["requestSchema"], eval_req)
+    eval_resp = client.post("/api/v1/insights/evaluations/run", headers=admin_headers, json=eval_req)
+    assert eval_resp.status_code == 200
+    _validate_zod(schemas["EvalResultSchema"], eval_resp.json())
+    _validate_zod(gap_endpoints["POST /api/v1/insights/evaluations/run"]["responseSchema"], eval_resp.json())
+
+    ins_resp = client.get("/api/v1/insights", headers=reviewer_headers)
+    assert ins_resp.status_code == 200
+    _validate_zod(schemas["InsightsSnapshotSchema"], ins_resp.json())
+    _validate_zod(gap_endpoints["GET /api/v1/insights"]["responseSchema"], ins_resp.json())
+
 
 def test_seed_demo_script_is_idempotent_and_intact(tmp_path: Path) -> None:
     from backend.app.core.config import Settings

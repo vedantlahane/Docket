@@ -239,6 +239,42 @@ def test_role_by_route_permission_matrix(
             {},
             {"anon": 401, "emp1": 403, "emp2": 403, "reviewer": 200, "admin": 200},
         ),
+        (
+            "GET",
+            "/api/v1/insights",
+            {},
+            {"anon": 401, "emp1": 403, "emp2": 403, "reviewer": 200, "admin": 200},
+        ),
+        (
+            "POST",
+            "/api/v1/insights/evaluations/run",
+            {"json": {"datasetName": "rbac_check"}},
+            {"anon": 401, "emp1": 403, "emp2": 403, "reviewer": 403},
+        ),
+        (
+            "GET",
+            "/api/v1/ops/jobs",
+            {},
+            {"anon": 401, "emp1": 403, "emp2": 403, "reviewer": 403, "admin": 200},
+        ),
+        (
+            "POST",
+            f"/api/v1/ops/jobs/{claim_id}/retry",
+            {},
+            {"anon": 401, "emp1": 403, "emp2": 403, "reviewer": 403, "admin": 404},
+        ),
+        (
+            "GET",
+            "/api/v1/ops/failure-simulation",
+            {},
+            {"anon": 401, "emp1": 403, "emp2": 403, "reviewer": 403, "admin": 200},
+        ),
+        (
+            "PUT",
+            "/api/v1/ops/failure-simulation",
+            {"json": {"enabled": False, "agent": "policy_rag", "mode": "transient"}},
+            {"anon": 401, "emp1": 403, "emp2": 403, "reviewer": 403, "admin": 200},
+        ),
     ]
 
     for method, path, kwargs, expectations in matrix:
