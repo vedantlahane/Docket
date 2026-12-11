@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -91,6 +92,11 @@ class Settings(BaseSettings):
     # Observability & Readiness
     log_redact_sensitive: bool = True
     readyz_llm_cache_ttl_seconds: int = Field(default=60, ge=1, le=3600)
+
+    # Workflow & Retries
+    escalation_amount_threshold: Decimal = Field(default=Decimal("5000.00"), ge=Decimal("0"))
+    stuck_claim_timeout_seconds: int = Field(default=300, ge=30)
+    worker_step_retries: int = Field(default=2, ge=0, le=5)
 
     @field_validator("app_env", mode="before")
     @classmethod

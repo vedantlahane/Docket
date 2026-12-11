@@ -160,6 +160,7 @@ class Claim(Base):
     recommended_action: Mapped[str | None] = mapped_column(String(64), nullable=True)
     verdict: Mapped[str | None] = mapped_column(String(200), nullable=True)
     clarification_question: Mapped[str | None] = mapped_column(Text, nullable=True)
+    checkpoint_thread_id: Mapped[str | None] = mapped_column(String(128), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utcnow, index=True)
     updated_at: Mapped[datetime] = mapped_column(
         UTCDateTime(), nullable=False, default=utcnow, onupdate=utcnow
