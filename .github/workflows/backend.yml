@@ -72,11 +72,11 @@ jobs:
 
       - name: Ruff lint & format check
         run: |
-          uv run ruff check backend tests alembic scripts
-          uv run ruff format --check backend tests alembic scripts
+          uv run ruff check backend tests alembic scripts eval
+          uv run ruff format --check backend tests alembic scripts eval
 
       - name: Mypy type check
-        run: uv run mypy backend
+        run: uv run mypy backend eval
 
       - name: Alembic migration round-trip on PostgreSQL
         run: |
@@ -87,6 +87,9 @@ jobs:
 
       - name: Pytest suite (SQLite unit + PostgreSQL integration/migration) with coverage
         run: uv run pytest -v --cov=backend/app --cov-report=term-missing --cov-fail-under=80
+
+      - name: Evaluation CI regression gate (--ci-small)
+        run: uv run python -m eval.run --ci-small
 
   security-scan:
     runs-on: ubuntu-latest
@@ -101,7 +104,7 @@ jobs:
         run: uv sync --frozen
 
       - name: Bandit static security check
-        run: uv run bandit -r backend scripts -ll
+        run: uv run bandit -r backend scripts eval -ll
 
       - name: Dependency vulnerability audit
         run: uv run pip-audit

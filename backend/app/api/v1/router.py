@@ -10,6 +10,7 @@ from backend.app.api.v1 import (
     claims,
     documents,
     health,
+    insights,
     notifications,
     ops,
     policies,
@@ -28,5 +29,6 @@ api_v1_router.include_router(policies.router)
 api_v1_router.include_router(rules.router)
 api_v1_router.include_router(notifications.router)
 api_v1_router.include_router(audit.router)
+api_v1_router.include_router(insights.router)
 api_v1_router.include_router(ops.router)
 api_v1_router.include_router(worker.router)

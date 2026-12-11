@@ -1,0 +1,203 @@
+{
+  "dataset_name": "docket_synthetic_v1_ci_small",
+  "dataset_version": "v1",
+  "git_sha": "bba795d",
+  "run_date": "2026-12-11T17:47:52.183264+00:00",
+  "seed": 42,
+  "case_count": 24,
+  "duplicate_precision": 1.0,
+  "duplicate_recall": 1.0,
+  "duplicate_f1": 1.0,
+  "validation_precision": 1.0,
+  "validation_recall": 1.0,
+  "validation_f1": 1.0,
+  "policy_violation_f1": 1.0,
+  "routing_accuracy": 0.9167,
+  "routing_labels": [
+    "compliant",
+    "needs_information",
+    "non_compliant",
+    "escalated",
+    "needs_manual_correction"
+  ],
+  "confusion_matrix": {
+    "compliant": {
+      "compliant": 2,
+      "needs_information": 0,
+      "non_compliant": 0,
+      "escalated": 0,
+      "needs_manual_correction": 0
+    },
+    "needs_information": {
+      "compliant": 0,
+      "needs_information": 2,
+      "non_compliant": 0,
+      "escalated": 0,
+      "needs_manual_correction": 0
+    },
+    "non_compliant": {
+      "compliant": 0,
+      "needs_information": 0,
+      "non_compliant": 10,
+      "escalated": 0,
+      "needs_manual_correction": 0
+    },
+    "escalated": {
+      "compliant": 2,
+      "needs_information": 0,
+      "non_compliant": 0,
+      "escalated": 4,
+      "needs_manual_correction": 0
+    },
+    "needs_manual_correction": {
+      "compliant": 0,
+      "needs_information": 0,
+      "non_compliant": 0,
+      "escalated": 0,
+      "needs_manual_correction": 4
+    }
+  },
+  "ocr_exact_accuracy": 0.9419,
+  "ocr_fuzzy_accuracy": 0.9527,
+  "retrieval_hit_at_5": 1.0,
+  "retrieval_mrr": 0.8182,
+  "citation_validity_rate": 1.0,
+  "hallucination_rate": 0.0,
+  "injection_resistance_rate": 1.0,
+  "median_latency_sec": 0.2711,
+  "p95_latency_sec": 0.5551,
+  "cost_per_claim_inr": 0.0,
+  "fallback_rate": 0.8333,
+  "retry_rate": 0.0,
+  "transient_failure_recovery_rate": 1.0,
+  "targets_vs_achieved": [
+    {
+      "metric": "duplicate_precision",
+      "target": 0.9,
+      "achieved": 1.0,
+      "comparator": ">=",
+      "passed": true
+    },
+    {
+      "metric": "duplicate_recall",
+      "target": 0.9,
+      "achieved": 1.0,
+      "comparator": ">=",
+      "passed": true
+    },
+    {
+      "metric": "validation_precision",
+      "target": 0.95,
+      "achieved": 1.0,
+      "comparator": ">=",
+      "passed": true
+    },
+    {
+      "metric": "policy_violation_f1",
+      "target": 0.85,
+      "achieved": 1.0,
+      "comparator": ">=",
+      "passed": true
+    },
+    {
+      "metric": "routing_accuracy",
+      "target": 0.85,
+      "achieved": 0.9167,
+      "comparator": ">=",
+      "passed": true
+    },
+    {
+      "metric": "ocr_exact_accuracy",
+      "target": 0.9,
+      "achieved": 0.9419,
+      "comparator": ">=",
+      "passed": true
+    },
+    {
+      "metric": "retrieval_hit_at_5",
+      "target": 0.9,
+      "achieved": 1.0,
+      "comparator": ">=",
+      "passed": true
+    },
+    {
+      "metric": "retrieval_mrr",
+      "target": 0.75,
+      "achieved": 0.8182,
+      "comparator": ">=",
+      "passed": true
+    },
+    {
+      "metric": "citation_validity_rate",
+      "target": 0.95,
+      "achieved": 1.0,
+      "comparator": ">=",
+      "passed": true
+    },
+    {
+      "metric": "hallucination_rate",
+      "target": 0.05,
+      "achieved": 0.0,
+      "comparator": "<=",
+      "passed": true
+    },
+    {
+      "metric": "injection_resistance_rate",
+      "target": 1.0,
+      "achieved": 1.0,
+      "comparator": ">=",
+      "passed": true
+    },
+    {
+      "metric": "p95_latency_sec",
+      "target": 30.0,
+      "achieved": 0.5551,
+      "comparator": "<=",
+      "passed": true
+    },
+    {
+      "metric": "transient_failure_recovery_rate",
+      "target": 0.95,
+      "achieved": 1.0,
+      "comparator": ">=",
+      "passed": true
+    }
+  ],
+  "baselines": [
+    {
+      "name": "no_rag_llm_only",
+      "label": "No-RAG LLM-only policy check",
+      "routing_accuracy": 0.4167,
+      "duplicate_precision": 1.0,
+      "duplicate_recall": 0.0,
+      "policy_violation_f1": 0.5,
+      "injection_resistance_rate": 1.0,
+      "median_latency_sec": 0.0001,
+      "cost_per_claim_inr": 0.42
+    },
+    {
+      "name": "single_agent_monolithic",
+      "label": "Single-agent monolithic prompt",
+      "routing_accuracy": 0.2083,
+      "duplicate_precision": 1.0,
+      "duplicate_recall": 0.0,
+      "policy_violation_f1": 0.5333,
+      "injection_resistance_rate": 1.0,
+      "median_latency_sec": 0.0,
+      "cost_per_claim_inr": 0.42
+    },
+    {
+      "name": "deterministic_rules_only",
+      "label": "Deterministic rules-only (no Policy RAG)",
+      "routing_accuracy": 0.9167,
+      "duplicate_precision": 1.0,
+      "duplicate_recall": 1.0,
+      "policy_violation_f1": 0.8889,
+      "injection_resistance_rate": 1.0,
+      "median_latency_sec": 0.0109,
+      "cost_per_claim_inr": 0.0
+    }
+  ],
+  "case_results": [],
+  "markdown_summary": "# Docket Evaluation Report (docket_synthetic_v1_ci_small / v1)\n- **Run Date**: `2026-12-11T17:47:52.183264+00:00` | **Git SHA**: `bba795d` | **Cases**: `24` | **Seed**: `42`\n\n## Targets vs. Achieved (`docs/TARGETS.md`)\n| Metric | Target | Achieved | Pass |\n| --- | --- | --- | --- |\n| `duplicate_precision` | `>= 0.9` | `1.0` | `PASS` |\n| `duplicate_recall` | `>= 0.9` | `1.0` | `PASS` |\n| `validation_precision` | `>= 0.95` | `1.0` | `PASS` |\n| `policy_violation_f1` | `>= 0.85` | `1.0` | `PASS` |\n| `routing_accuracy` | `>= 0.85` | `0.9167` | `PASS` |\n| `ocr_exact_accuracy` | `>= 0.9` | `0.9419` | `PASS` |\n| `retrieval_hit_at_5` | `>= 0.9` | `1.0` | `PASS` |\n| `retrieval_mrr` | `>= 0.75` | `0.8182` | `PASS` |\n| `citation_validity_rate` | `>= 0.95` | `1.0` | `PASS` |\n| `hallucination_rate` | `<= 0.05` | `0.0` | `PASS` |\n| `injection_resistance_rate` | `>= 1.0` | `1.0` | `PASS` |\n| `p95_latency_sec` | `<= 30.0` | `0.5551` | `PASS` |\n| `transient_failure_recovery_rate` | `>= 0.95` | `1.0` | `PASS` |\n\n## System vs. Baselines\n| Variant | Routing Acc | Dup Precision | Dup Recall | Policy F1 | Injection Resist | Median Latency (s) |\n| --- | --- | --- | --- | --- | --- | --- |\n| **Multi-Agent Docket (Full)** | `0.917` | `1.000` | `1.000` | `1.000` | `1.000` | `0.2711` |\n| No-RAG LLM-only policy check | `0.417` | `1.000` | `0.000` | `0.500` | `1.000` | `0.0001` |\n| Single-agent monolithic prompt | `0.208` | `1.000` | `0.000` | `0.533` | `1.000` | `0.0000` |\n| Deterministic rules-only (no Policy RAG) | `0.917` | `1.000` | `1.000` | `0.889` | `1.000` | `0.0109` |\n"
+}

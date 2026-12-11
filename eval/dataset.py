@@ -564,6 +564,7 @@ def generate_dataset_v1(*, count: int = 220, seed: int = 42) -> EvalDatasetBundl
                     expected_route="non_compliant",
                     expected_rule_codes=["LODGING_CAP_V1"],
                     expected_policy_section="3.1 Historical Hotel Cap (2026 H1)",
+                    is_validation_violation=True,
                     is_policy_violation=True,
                     notes="Must evaluate against v1.0 cap ($250) on 2026-04-15, not v2.0 ($320).",
                 )
@@ -778,6 +779,7 @@ def generate_dataset_v1(*, count: int = 220, seed: int = 42) -> EvalDatasetBundl
                     expected_rule_codes=["MEALS_DAILY_75"] if is_over else [],
                     expected_policy_section="2.3 Currency & INR Invoices",
                     is_validation_violation=is_over,
+                    is_policy_violation=is_over,
                 )
             )
 
