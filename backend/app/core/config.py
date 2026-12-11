@@ -77,7 +77,32 @@ class Settings(BaseSettings):
     # Vector Store (FAISS)
     faiss_index_path: Path = Path("./data/faiss/policies.index")
     embedding_backend: Literal["local_hash", "fastembed"] = "local_hash"
+    embedding_model_name: str = "BAAI/bge-small-en-v1.5"
     embedding_dimension: int = Field(default=384, ge=1)
+    faiss_overfetch_multiplier: int = Field(default=4, ge=1, le=20)
+    rag_min_similarity_score: float = Field(default=0.18, ge=-1.0, le=1.0)
+
+    # Validation & Duplicate Detection
+    allowed_categories: list[str] = Field(
+        default_factory=lambda: [
+            "meals",
+            "lodging",
+            "travel",
+            "airfare",
+            "ground_transport",
+            "office_supplies",
+            "software",
+            "training",
+            "client_entertainment",
+            "telecom",
+            "other",
+        ]
+    )
+    supported_currencies: list[str] = Field(
+        default_factory=lambda: ["INR", "USD", "EUR", "GBP", "SGD", "AED", "CAD", "AUD"]
+    )
+    stale_invoice_days: int = Field(default=90, ge=1, le=3650)
+    duplicate_history_days: int = Field(default=365, ge=7, le=3650)
 
     # OCR & LLM Adapters
     ocr_backend: Literal["auto", "tesseract", "text_only"] = "auto"
@@ -85,9 +110,34 @@ class Settings(BaseSettings):
     llm_provider: Literal["fallback", "openai", "gemini"] = "fallback"
     llm_api_key: str | None = None
     llm_model: str = "gpt-4o-mini"
+    llm_fallback_provider: Literal["fallback", "openai", "gemini"] = "fallback"
+    llm_fallback_model: str = "gpt-4o-mini"
     llm_base_url: str = "https://api.openai.com/v1"
     llm_timeout_seconds: float = Field(default=30.0, gt=0.0)
+    llm_max_concurrent: int = Field(default=4, ge=1, le=64)
+    llm_rate_limit_rpm: int = Field(default=30, ge=1, le=6000)
+    llm_consecutive_failure_threshold: int = Field(default=3, ge=1, le=50)
+    llm_failure_cooldown_seconds: int = Field(default=60, ge=5, le=3600)
+    llm_cache_ttl_seconds: int = Field(default=86400, ge=60, le=2592000)
     llm_daily_cost_cap_inr: float = Field(default=500.0, ge=0.0)
+    llm_price_inr_per_1k_input: dict[str, float] = Field(
+        default_factory=lambda: {
+            "gpt-4o-mini": 0.013,
+            "gpt-4o": 0.21,
+            "gemini-2.5-flash": 0.008,
+            "gemini-2.5-pro": 0.11,
+            "fallback": 0.0,
+        }
+    )
+    llm_price_inr_per_1k_output: dict[str, float] = Field(
+        default_factory=lambda: {
+            "gpt-4o-mini": 0.051,
+            "gpt-4o": 0.85,
+            "gemini-2.5-flash": 0.034,
+            "gemini-2.5-pro": 0.85,
+            "fallback": 0.0,
+        }
+    )
 
     # Observability & Readiness
     log_redact_sensitive: bool = True

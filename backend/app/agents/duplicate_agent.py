@@ -1,171 +1,179 @@
-"""B. Duplicate Detection Agent (Section 7)."""
+"""Deterministic Duplicate Detection Agent backed by search_fingerprints tool."""
 
 from __future__ import annotations
 
-import difflib
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import select
+from dateutil import parser as date_parser
 from sqlalchemy.orm import Session
 
-from backend.app.db.models import Claim
-from backend.app.schemas.common import AgentType, ClaimStatus, FindingSeverity
-from backend.app.services.claim_service import compute_claim_fingerprint
+from backend.app.agents.tools import SearchFingerprintsIn, search_fingerprints
+from backend.app.core.config import Settings, get_settings
+from backend.app.schemas.common import AgentType, FindingSeverity
 
 
-def _to_decimal(val: Any) -> Decimal:
-    try:
-        return Decimal(str(val or "0.00"))
-    except (InvalidOperation, ValueError):
-        return Decimal("0.00")
-
-
-def _parse_iso_date(val: Any) -> date | None:
-    if isinstance(val, date) and not isinstance(val, datetime):
-        return val
-    if isinstance(val, str) and val.strip():
-        try:
-            return date.fromisoformat(val.strip()[:10])
-        except ValueError:
+def _parse_date(raw: Any) -> date | None:
+    if raw is None or raw == "":
+        return None
+    if isinstance(raw, datetime):
+        return raw.date()
+    if isinstance(raw, date):
+        return raw
+    if isinstance(raw, str):
+        text = raw.strip()
+        if not text:
             return None
+        try:
+            return date.fromisoformat(text)
+        except ValueError:
+            try:
+                return date_parser.parse(text).date()
+            except (ValueError, TypeError):
+                return None
     return None
 
 
-def _similarity(a: str, b: str) -> float:
-    if not a or not b:
-        return 0.0
-    return difflib.SequenceMatcher(None, a.strip().lower(), b.strip().lower()).ratio()
+def _to_decimal(raw: Any, default: Decimal = Decimal("0.00")) -> Decimal:
+    if raw is None or raw == "":
+        return default
+    try:
+        return Decimal(str(raw))
+    except (InvalidOperation, ValueError):
+        return default
 
 
 def run_duplicate_agent(
     db: Session,
     *,
     claim_ctx: dict[str, Any],
+    settings: Settings | None = None,
 ) -> list[dict[str, Any]]:
-    """Detect exact and fuzzy duplicate claims across historical non-rejected claims (D1 -> D4)."""
+    """Detect exact, SHA-256 document-hash, cross-employee, and rapidfuzz duplicates."""
+    cfg = settings or get_settings()
     claim_id = UUID(str(claim_ctx["claim_id"]))
-    vendor_name = (claim_ctx.get("vendor_name") or "").strip()
-    invoice_number = (claim_ctx.get("invoice_number") or "").strip()
-    invoice_date = _parse_iso_date(claim_ctx.get("invoice_date"))
-    total_amount = _to_decimal(claim_ctx.get("total_amount"))
+    raw_submitter = claim_ctx.get("submitter_id")
+    submitter_id = UUID(str(raw_submitter)) if raw_submitter else None
 
-    # D1: Generate fingerprint
-    fingerprint = compute_claim_fingerprint(
-        vendor_name=vendor_name or None,
-        total_amount=total_amount,
-        invoice_date=invoice_date,
-        invoice_number=invoice_number or None,
-    )
-
-    candidates = list(
-        db.scalars(
-            select(Claim).where(
-                Claim.id != claim_id,
-                Claim.status != ClaimStatus.REJECTED,
-            )
-        ).all()
+    search_res = search_fingerprints(
+        db,
+        SearchFingerprintsIn(
+            claim_id=claim_id,
+            submitter_id=submitter_id,
+            vendor_name=claim_ctx.get("vendor_name"),
+            invoice_number=claim_ctx.get("invoice_number"),
+            invoice_date=_parse_date(claim_ctx.get("invoice_date")),
+            total_amount=_to_decimal(claim_ctx.get("total_amount")),
+            currency=str(claim_ctx.get("currency") or "USD").strip().upper(),
+            document_checksums=[str(c) for c in (claim_ctx.get("document_checksums") or []) if c],
+            history_days=cfg.duplicate_history_days,
+        ),
     )
 
     findings: list[dict[str, Any]] = []
-    exact_matched_ids: set[UUID] = set()
+    for match in search_res.matches:
+        diffs_json = [d.model_dump(mode="json") for d in match.differences]
+        structured = {
+            "matched_claim_id": str(match.matched_claim_id),
+            "matched_claim_number": match.matched_claim_number,
+            "matched_submitter_id": str(match.matched_submitter_id),
+            "cross_employee": match.cross_employee,
+            "match_type": match.match_type,
+            "similarity_score": match.similarity_score,
+            "vendor_similarity": match.vendor_similarity,
+            "invoice_similarity": match.invoice_similarity,
+            "matched_total_amount": str(match.total_amount),
+            "matched_currency": match.currency,
+            "differences": diffs_json,
+        }
 
-    # D2: Exact Match Search (fingerprint or normalized vendor + invoice number)
-    norm_vendor = vendor_name.lower()
-    norm_inv = invoice_number.lower()
-    for other in candidates:
-        other_vendor = (other.vendor_name or "").strip().lower()
-        other_inv = (other.invoice_number or "").strip().lower()
-        is_fp_match = fingerprint is not None and other.fingerprint == fingerprint
-        is_inv_match = bool(
-            norm_vendor and norm_inv and other_vendor == norm_vendor and other_inv == norm_inv
-        )
-        if is_fp_match or is_inv_match:
-            exact_matched_ids.add(other.id)
+        if match.match_type == "document_hash":
+            prefix = (
+                "Cross-employee identical document upload"
+                if match.cross_employee
+                else "Identical document upload"
+            )
+            findings.append(
+                {
+                    "agent_type": AgentType.DUPLICATE.value,
+                    "severity": FindingSeverity.CRITICAL.value,
+                    "rule_code": "DOCUMENT_HASH_DUPLICATE",
+                    "source_field_key": "vendor_name",
+                    "title": f"{prefix}: {match.matched_claim_number}",
+                    "explanation": (
+                        f"Uploaded document SHA-256 matches claim {match.matched_claim_number} "
+                        f"({match.vendor_name or 'Unknown vendor'}, {match.total_amount:.2f} {match.currency})"
+                        + (" submitted by a different employee." if match.cross_employee else ".")
+                    ),
+                    "citations": [],
+                    "structured_output": structured,
+                }
+            )
+        elif match.match_type == "exact":
+            prefix = "Cross-employee exact duplicate" if match.cross_employee else "Exact duplicate claim"
             findings.append(
                 {
                     "agent_type": AgentType.DUPLICATE.value,
                     "severity": FindingSeverity.CRITICAL.value,
                     "rule_code": "EXACT_DUPLICATE_CLAIM",
-                    "title": f"Exact duplicate of {other.claim_number}",
+                    "source_field_key": "invoice_number",
+                    "title": f"{prefix}: {match.matched_claim_number}",
                     "explanation": (
-                        f"Matches existing claim {other.claim_number} "
-                        f"(vendor='{other.vendor_name}', invoice='{other.invoice_number}', "
-                        f"total={other.total_amount:.2f})."
+                        f"Claim matches {match.matched_claim_number} on normalized fingerprint or "
+                        f"vendor+invoice_number ({match.vendor_name or 'Unknown'} / "
+                        f"{match.invoice_number or 'N/A'})"
+                        + (" across different employees." if match.cross_employee else ".")
                     ),
                     "citations": [],
-                    "structured_output": {
-                        "matched_claim_id": str(other.id),
-                        "matched_claim_number": other.claim_number,
-                        "match_type": "exact",
-                        "similarity_score": 1.0,
-                    },
+                    "structured_output": structured,
                 }
             )
-
-    # D3: Fuzzy Similarity Search (Vendor + Amount + Date + Invoice Number)
-    for other in candidates:
-        if other.id in exact_matched_ids:
-            continue
-        other_amount = Decimal(str(other.total_amount))
-        if total_amount <= Decimal("0.00") and other_amount <= Decimal("0.00"):
-            continue
-        amount_diff = abs(total_amount - other_amount)
-        max_amt = max(total_amount, other_amount, Decimal("1.00"))
-        if (amount_diff / max_amt) > Decimal("0.02"):
-            continue
-
-        if (
-            invoice_date is not None
-            and other.invoice_date is not None
-            and abs((invoice_date - other.invoice_date).days) > 3
-        ):
-            continue
-
-        vendor_sim = _similarity(vendor_name, other.vendor_name or "")
-        inv_sim = (
-            _similarity(invoice_number, other.invoice_number or "")
-            if invoice_number and other.invoice_number
-            else 0.0
-        )
-        if vendor_sim >= 0.85 or (vendor_sim >= 0.65 and inv_sim >= 0.80):
-            score = round(max(vendor_sim, (vendor_sim + inv_sim) / 2.0), 4)
+        else:
+            severity = (
+                FindingSeverity.VIOLATION.value if match.cross_employee else FindingSeverity.WARNING.value
+            )
+            rule_code = (
+                "CROSS_EMPLOYEE_FUZZY_DUPLICATE" if match.cross_employee else "FUZZY_DUPLICATE_CANDIDATE"
+            )
+            label = (
+                "Cross-employee potential duplicate" if match.cross_employee else "Potential fuzzy duplicate"
+            )
             findings.append(
                 {
                     "agent_type": AgentType.DUPLICATE.value,
-                    "severity": FindingSeverity.WARNING.value,
-                    "rule_code": "FUZZY_DUPLICATE_CANDIDATE",
-                    "title": f"Possible duplicate of {other.claim_number}",
+                    "severity": severity,
+                    "rule_code": rule_code,
+                    "source_field_key": "vendor_name",
+                    "title": f"{label} of {match.matched_claim_number}",
                     "explanation": (
-                        f"Similar vendor/amount/date to {other.claim_number} "
-                        f"(vendor='{other.vendor_name}', total={other.total_amount:.2f}, "
-                        f"similarity={score:.2f})."
+                        f"Vendor similarity {match.vendor_similarity:.2f} and invoice similarity "
+                        f"{match.invoice_similarity:.2f} with {match.matched_claim_number} "
+                        f"({match.vendor_name or 'Unknown'}, {match.total_amount:.2f} {match.currency})."
                     ),
                     "citations": [],
-                    "structured_output": {
-                        "matched_claim_id": str(other.id),
-                        "matched_claim_number": other.claim_number,
-                        "match_type": "fuzzy",
-                        "similarity_score": score,
-                        "vendor_similarity": round(vendor_sim, 4),
-                        "invoice_similarity": round(inv_sim, 4),
-                    },
+                    "structured_output": structured,
                 }
             )
 
-    # D4: Duplicate Candidate Findings summary if clean
     if not findings:
         findings.append(
             {
                 "agent_type": AgentType.DUPLICATE.value,
                 "severity": FindingSeverity.INFO.value,
-                "rule_code": "NO_DUPLICATES_FOUND",
+                "rule_code": "NO_DUPLICATE_FOUND",
+                "source_field_key": None,
                 "title": "No duplicate claims detected",
-                "explanation": "No exact fingerprint or fuzzy duplicate candidates matched.",
+                "explanation": (
+                    f"Scanned {search_res.candidates_scanned} historical claims over the past "
+                    f"{cfg.duplicate_history_days} days; no exact, document-hash, or fuzzy matches found."
+                ),
                 "citations": [],
-                "structured_output": {"candidates_scanned": len(candidates)},
+                "structured_output": {
+                    "candidates_scanned": search_res.candidates_scanned,
+                    "history_days": cfg.duplicate_history_days,
+                },
             }
         )
 
