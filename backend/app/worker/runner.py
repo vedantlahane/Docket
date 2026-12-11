@@ -5,8 +5,11 @@ from __future__ import annotations
 import logging
 import signal
 import threading
+import time
+import uuid
 from collections.abc import Callable
 from datetime import timedelta
+from decimal import Decimal
 from typing import Any, TypeVar
 from uuid import UUID
 
@@ -21,7 +24,7 @@ from backend.app.core.exceptions import (
     TransientProcessingError,
 )
 from backend.app.db.base import utcnow
-from backend.app.db.models import Claim
+from backend.app.db.models import AgentRun, Claim, FailedJob, JobRecord, Policy
 from backend.app.ingestion.pipeline import PolicyIngestionPipeline
 from backend.app.schemas.common import ActorType, ClaimStatus
 from backend.app.schemas.policy import PolicyIngestionResultOut, PolicyWorkerDrainResultOut
@@ -69,6 +72,94 @@ class ClaimWorker:
             )
             db.commit()
 
+    def _ensure_job_record(
+        self,
+        *,
+        envelope: dict[str, Any],
+        payload: dict[str, Any],
+        job_type: str,
+        target_id: UUID,
+    ) -> UUID:
+        raw_rec = payload.get("job_record_id") or envelope.get("job_id")
+        try:
+            job_uuid = UUID(str(raw_rec))
+        except (TypeError, ValueError):
+            job_uuid = uuid.uuid4()
+
+        with self.session_factory() as db:
+            row = db.get(JobRecord, job_uuid)
+            if row is None:
+                label = str(target_id)
+                if job_type == "claim_processing":
+                    cl = db.get(Claim, target_id)
+                    if cl is not None:
+                        label = f"{cl.claim_number} ({cl.vendor_name or 'Pending'})"
+                elif job_type == "policy_ingestion":
+                    pol = db.get(Policy, target_id)
+                    if pol is not None:
+                        label = f"{pol.title} {pol.version}"
+                row = JobRecord(
+                    id=job_uuid,
+                    job_type=job_type,
+                    target_id=str(target_id),
+                    target_label=label[:120],
+                    status="running",
+                    attempts=1,
+                    max_retries=max(1, self.settings.max_job_retries),
+                )
+                db.add(row)
+            else:
+                row.status = "running"
+                row.attempts = max(int(row.attempts) + 1, 1)
+                row.error = None
+            db.commit()
+        return job_uuid
+
+    def _finish_job_record(
+        self,
+        *,
+        job_uuid: UUID,
+        status: str,
+        latency_ms: float,
+        job_type: str,
+        target_id: UUID,
+        error: str | None = None,
+        create_dlq_row: bool = False,
+        attempts: int = 1,
+    ) -> None:
+        with self.session_factory() as db:
+            row = db.get(JobRecord, job_uuid)
+            if row is None:
+                return
+            row.status = status
+            row.latency_ms = max(0.0, round(float(latency_ms), 2))
+            row.error = error
+            if job_type == "claim_processing":
+                runs = list(db.scalars(select(AgentRun).where(AgentRun.claim_id == target_id)).all())
+                if runs:
+                    row.tokens = sum(int(r.tokens_in) + int(r.tokens_out) for r in runs)
+                    row.cost_inr = sum(
+                        (r.cost_inr for r in runs),
+                        Decimal("0.0000"),
+                    ).quantize(Decimal("0.0001"))
+                    row.used_fallback = any(bool(r.used_fallback) for r in runs)
+                    errored_agents = [r.agent for r in runs if r.error]
+                    row.agent = errored_agents[-1] if errored_agents else runs[-1].agent
+            elif job_type == "policy_ingestion":
+                row.agent = "policy_ingestion"
+            if create_dlq_row:
+                db.add(
+                    FailedJob(
+                        job_id=row.id,
+                        job_type=job_type,
+                        target_id=str(target_id),
+                        payload_ref=f"{job_type}:{target_id}",
+                        error_summary=(error or "Job exhausted retries.")[:1000],
+                        attempts=max(1, attempts),
+                    )
+                )
+            db.commit()
+
     def _process_queue_job(
         self,
         *,
@@ -102,17 +193,51 @@ class ClaimWorker:
             )
             return "dlq", None
 
+        job_type = "claim_processing" if attach_claim_id else "policy_ingestion"
+        job_uuid = self._ensure_job_record(
+            envelope=envelope,
+            payload=payload,
+            job_type=job_type,
+            target_id=target_id,
+        )
+        t0 = time.perf_counter()
         audit_claim_id = target_id if attach_claim_id else None
         try:
-            return "processed", run_fn(target_id)
+            res = run_fn(target_id)
+            self._finish_job_record(
+                job_uuid=job_uuid,
+                status="completed",
+                latency_ms=(time.perf_counter() - t0) * 1000,
+                job_type=job_type,
+                target_id=target_id,
+            )
+            return "processed", res
         except (InvalidStateTransitionError, NotFoundError) as exc:
             logger.info("Skipping %s job %s: %s", event_prefix, target_id, exc.message)
+            self._finish_job_record(
+                job_uuid=job_uuid,
+                status="completed",
+                latency_ms=(time.perf_counter() - t0) * 1000,
+                job_type=job_type,
+                target_id=target_id,
+                error=exc.message,
+            )
             return "skipped", None
         except TransientProcessingError as exc:
+            elapsed = (time.perf_counter() - t0) * 1000
             next_attempt = attempts + 1
             if next_attempt < self.settings.max_job_retries:
                 payload["_retry_attempt"] = next_attempt
+                payload["job_record_id"] = str(job_uuid)
                 retry_job_id = self.queue.enqueue(queue_name, payload)
+                self._finish_job_record(
+                    job_uuid=job_uuid,
+                    status="retrying",
+                    latency_ms=elapsed,
+                    job_type=job_type,
+                    target_id=target_id,
+                    error=exc.message,
+                )
                 self._record_worker_event(
                     claim_id=audit_claim_id,
                     event_type=f"{event_prefix}.processing_retry_scheduled",
@@ -121,25 +246,57 @@ class ClaimWorker:
                         "attempt": next_attempt,
                         "max_retries": self.settings.max_job_retries,
                         "retry_job_id": retry_job_id,
+                        "job_record_id": str(job_uuid),
                         "error": exc.message,
                     },
                 )
                 return "requeued", None
 
             self.queue.send_to_dlq(self.settings.dead_letter_queue, envelope, error=exc.message)
+            self._finish_job_record(
+                job_uuid=job_uuid,
+                status="failed",
+                latency_ms=elapsed,
+                job_type=job_type,
+                target_id=target_id,
+                error=exc.message,
+                create_dlq_row=True,
+                attempts=next_attempt,
+            )
             self._record_worker_event(
                 claim_id=audit_claim_id,
                 event_type=f"{event_prefix}.processing_failed_dlq",
-                payload={id_field: str(target_id), "attempts": next_attempt, "error": exc.message},
+                payload={
+                    id_field: str(target_id),
+                    "attempts": next_attempt,
+                    "job_record_id": str(job_uuid),
+                    "error": exc.message,
+                },
             )
             return "dlq", None
         except Exception as exc:
+            elapsed = (time.perf_counter() - t0) * 1000
             logger.exception("Unhandled error processing %s %s", event_prefix, target_id)
             self.queue.send_to_dlq(self.settings.dead_letter_queue, envelope, error=str(exc))
+            self._finish_job_record(
+                job_uuid=job_uuid,
+                status="failed",
+                latency_ms=elapsed,
+                job_type=job_type,
+                target_id=target_id,
+                error=str(exc),
+                create_dlq_row=True,
+                attempts=attempts + 1,
+            )
             self._record_worker_event(
                 claim_id=audit_claim_id,
                 event_type=f"{event_prefix}.processing_failed_dlq",
-                payload={id_field: str(target_id), "attempts": attempts + 1, "error": str(exc)},
+                payload={
+                    id_field: str(target_id),
+                    "attempts": attempts + 1,
+                    "job_record_id": str(job_uuid),
+                    "error": str(exc),
+                },
             )
             return "dlq", None
 
@@ -218,12 +375,25 @@ class ClaimWorker:
             )
             for claim in stuck_claims:
                 claim.status = ClaimStatus.SUBMITTED
+                rec_job_id = uuid.uuid4()
+                db.add(
+                    JobRecord(
+                        id=rec_job_id,
+                        job_type="claim_processing",
+                        target_id=str(claim.id),
+                        target_label=f"{claim.claim_number} ({claim.vendor_name or 'Pending'})"[:120],
+                        status="queued",
+                        attempts=0,
+                        max_retries=max(1, self.settings.max_job_retries),
+                    )
+                )
                 job_id = self.queue.enqueue(
                     self.settings.claim_processing_queue,
                     {
                         "claim_id": str(claim.id),
                         "submitter_id": str(claim.submitter_id),
                         "crash_recovery": True,
+                        "job_record_id": str(rec_job_id),
                     },
                 )
                 AuditService.record_event(

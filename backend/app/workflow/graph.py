@@ -23,6 +23,7 @@ from sqlalchemy.orm import Session, selectinload, sessionmaker
 from backend.app.adapters.embeddings import EmbeddingProvider
 from backend.app.adapters.llm import AuditSynthesisOutput, LLMProvider
 from backend.app.adapters.ocr import OcrAdapter
+from backend.app.adapters.queue import QueueBackend
 from backend.app.adapters.storage import ObjectStorageBackend
 from backend.app.adapters.vector_store import FaissPolicyVectorStore
 from backend.app.agents.duplicate_agent import run_duplicate_agent
@@ -50,6 +51,7 @@ from backend.app.schemas.common import (
 )
 from backend.app.schemas.workflow import ClaimProcessingResultOut
 from backend.app.services.audit_service import AuditService
+from backend.app.services.chaos_service import ChaosService
 from backend.app.services.claim_service import compute_claim_fingerprint
 from backend.app.services.notification_service import NotificationService
 from backend.app.workflow.checkpointer import build_checkpointer
@@ -103,6 +105,7 @@ class WorkflowRuntime:
     vector_store: FaissPolicyVectorStore
     ocr: OcrAdapter
     llm: LLMProvider
+    queue: QueueBackend | None = None
 
 
 def _serialize_claim(claim: Claim) -> dict[str, Any]:
@@ -657,9 +660,27 @@ class ClaimWorkflowOrchestrator:
             max_attempts = 1 + runtime.settings.worker_step_retries
             retries = 0
             last_exc: Exception | None = None
+            injected_fault = False
 
             for attempt in range(1, max_attempts + 1):
                 try:
+                    fault_active, fault_mode = ChaosService.check_agent_fault(
+                        runtime.queue,
+                        runtime.settings,
+                        agent=agent_key,
+                        attempt=attempt,
+                    )
+                    if fault_active:
+                        injected_fault = True
+                        if fault_mode in {"transient", "timeout"}:
+                            raise TransientProcessingError(
+                                f"[CHAOS:{fault_mode}] Simulated {fault_mode} failure in {agent_key} "
+                                f"agent (attempt {attempt}/{max_attempts})."
+                            )
+                        raise RuntimeError(
+                            f"[CHAOS:{fault_mode}] Simulated upstream failure in {agent_key} agent."
+                        )
+
                     findings, token_usage = runner()
                     t_meta = telemetry_ref or {}
                     elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
@@ -700,6 +721,7 @@ class ClaimWorkflowOrchestrator:
                         model=model_name,
                         prompt_version=prompt_ver,
                         used_fallback=step_used_fallback,
+                        injected_failure=injected_fault,
                         parallel_group="parallel_checks",
                         input_data={
                             "claim_number": state.get("claim_number"),
@@ -778,6 +800,7 @@ class ClaimWorkflowOrchestrator:
                 retries=retries,
                 error=error_msg,
                 used_fallback=True,
+                injected_failure=injected_fault,
                 parallel_group="parallel_checks",
                 input_data={"claim_number": state.get("claim_number")},
                 output_data={"failed": True},
@@ -943,21 +966,62 @@ class ClaimWorkflowOrchestrator:
             failures = [AgentFailure.model_validate(f) for f in (state.get("agent_failures") or [])]
 
             llm_used_fallback = runtime.settings.llm_provider == "fallback"
-            try:
-                synthesis, _ = run_synthesis_agent(
-                    claim_ctx=state["claim_ctx"],
-                    findings=branch_findings,
-                    llm=runtime.llm,
-                )
-            except Exception:
+            syn_injected = False
+            syn_chaos_error: str | None = None
+            syn_chaos_retries = 0
+
+            fault_active, fault_mode = ChaosService.check_agent_fault(
+                runtime.queue,
+                runtime.settings,
+                agent="synthesis",
+                attempt=1,
+            )
+            if fault_active:
+                syn_injected = True
                 llm_used_fallback = True
+                syn_chaos_error = (
+                    f"[CHAOS:{fault_mode}] Simulated {fault_mode} fault in synthesis agent; "
+                    "deterministic router fallback applied."
+                )
+                if fault_mode in {"transient", "timeout"}:
+                    syn_chaos_retries = 1
+                    emit_workflow_event(
+                        runtime.session_factory,
+                        claim_id=claim_uuid,
+                        stage="deciding",
+                        agents={
+                            "validation": "done",
+                            "duplicate": "done",
+                            "policy_rag": "done",
+                        },
+                        retry_count=1,
+                        max_retries=max(1, runtime.settings.max_job_retries),
+                        message=syn_chaos_error,
+                        error=syn_chaos_error,
+                    )
                 synthesis = AuditSynthesisOutput(
                     recommended_status=ClaimStatus.NEEDS_INFORMATION,
                     risk_level=RiskLevel.MEDIUM,
-                    summary="Synthesis LLM unavailable; deterministic router applied.",
+                    summary=syn_chaos_error,
                     has_rule_conflict=False,
                     citations=[],
                 )
+            else:
+                try:
+                    synthesis, _ = run_synthesis_agent(
+                        claim_ctx=state["claim_ctx"],
+                        findings=branch_findings,
+                        llm=runtime.llm,
+                    )
+                except Exception:
+                    llm_used_fallback = True
+                    synthesis = AuditSynthesisOutput(
+                        recommended_status=ClaimStatus.NEEDS_INFORMATION,
+                        risk_level=RiskLevel.MEDIUM,
+                        summary="Synthesis LLM unavailable; deterministic router applied.",
+                        has_rule_conflict=False,
+                        citations=[],
+                    )
 
             deterministic_rule_conflict = any(
                 f.get("rule_code") in {"RULE_CONFLICT", "POLICY_RULE_CONFLICT"} for f in branch_findings
@@ -1112,7 +1176,7 @@ class ClaimWorkflowOrchestrator:
             syn_used_fallback = bool(
                 llm_used_fallback or getattr(synthesis, "used_fallback", False) or route_decision.degraded
             )
-            syn_retries = int(getattr(synthesis, "retries", 0))
+            syn_retries = max(syn_chaos_retries, int(getattr(synthesis, "retries", 0)))
             record_agent_run(
                 runtime.session_factory,
                 claim_id=claim_uuid,
@@ -1125,7 +1189,9 @@ class ClaimWorkflowOrchestrator:
                 tokens_out=int(toks.get("completion_tokens", 0)),
                 cost_inr=syn_cost,
                 retries=syn_retries,
+                error=syn_chaos_error,
                 used_fallback=syn_used_fallback,
+                injected_failure=syn_injected,
                 model=syn_model,
                 prompt_version=syn_prompt_ver,
                 input_data={"findings": len(branch_findings), "failures": len(failures)},

@@ -175,6 +175,7 @@ def build_runtime_container(settings: Settings | None = None) -> AppContainer:
         vector_store=vector_store,
         ocr=ocr,
         llm=llm,
+        queue=queue,
     )
     orchestrator = ClaimWorkflowOrchestrator(runtime)
     ingestion_pipeline = PolicyIngestionPipeline(

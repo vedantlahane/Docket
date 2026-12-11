@@ -142,6 +142,8 @@ class Settings(BaseSettings):
     # Observability & Readiness
     log_redact_sensitive: bool = True
     readyz_llm_cache_ttl_seconds: int = Field(default=60, ge=1, le=3600)
+    allow_chaos_in_production: bool = False
+    chaos_ttl_seconds: int = Field(default=300, ge=10, le=3600)
 
     # Workflow & Retries
     escalation_amount_threshold: Decimal = Field(default=Decimal("5000.00"), ge=Decimal("0"))

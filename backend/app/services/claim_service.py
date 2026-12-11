@@ -22,6 +22,7 @@ from backend.app.db.models import Claim, ClaimLineItem, IdempotencyKey, User
 from backend.app.schemas.claim import ClaimCreateIn
 from backend.app.schemas.common import ActorType, ClaimStatus, RiskLevel, UserRole
 from backend.app.services.audit_service import AuditService
+from backend.app.services.ops_service import OpsService
 
 
 def compute_claim_fingerprint(
@@ -215,12 +216,24 @@ class ClaimService:
         )
 
         if payload.enqueue_processing:
+            job_record_id = uuid.uuid4()
+            OpsService.create_queued_job(
+                db,
+                job_id=job_record_id,
+                job_type="claim_processing",
+                target_id=str(claim.id),
+                target_label=f"{claim.claim_number} ({claim.vendor_name or 'Pending'})",
+                max_retries=settings.max_job_retries,
+                idempotency_key=f"claim:{claim.id}",
+            )
+            db.flush()
             job_id = queue.enqueue(
                 settings.claim_processing_queue,
                 {
                     "claim_id": str(claim.id),
                     "submitter_id": str(submitter.id),
                     "idempotency_key": clean_key,
+                    "job_record_id": str(job_record_id),
                 },
             )
             AuditService.record_event(
@@ -229,7 +242,11 @@ class ClaimService:
                 actor_type=ActorType.SYSTEM,
                 actor_id=submitter.id,
                 claim_id=claim.id,
-                payload={"queue": settings.claim_processing_queue, "job_id": job_id},
+                payload={
+                    "queue": settings.claim_processing_queue,
+                    "job_id": job_id,
+                    "job_record_id": str(job_record_id),
+                },
             )
 
         db.commit()

@@ -23,6 +23,7 @@ from backend.app.schemas.policy import (
     PolicySearchIn,
 )
 from backend.app.services.audit_service import AuditService
+from backend.app.services.ops_service import OpsService
 
 
 class PolicyService:
@@ -81,6 +82,17 @@ class PolicyService:
         )
         db.add(policy)
 
+        job_record_id = uuid.uuid4()
+        OpsService.create_queued_job(
+            db,
+            job_id=job_record_id,
+            job_type="policy_ingestion",
+            target_id=str(policy_id),
+            target_label=f"{clean_title} {clean_version}",
+            max_retries=settings.max_job_retries,
+            idempotency_key=f"policy:{policy_id}",
+        )
+        db.flush()
         job_id = queue.enqueue(
             settings.policy_ingestion_queue,
             {
@@ -88,6 +100,7 @@ class PolicyService:
                 "storage_key": canonical_key,
                 "version": clean_version,
                 "category": clean_category,
+                "job_record_id": str(job_record_id),
             },
         )
         AuditService.record_event(
@@ -101,6 +114,7 @@ class PolicyService:
                 "version": clean_version,
                 "category": clean_category,
                 "job_id": job_id,
+                "job_record_id": str(job_record_id),
             },
         )
 
