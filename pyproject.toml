@@ -10,6 +10,7 @@ dependencies = [
     "boto3>=1.35.0",
     "faiss-cpu>=1.9.0",
     "fastapi>=0.115.0",
+    "fastembed>=0.9.1",
     "httpx>=0.28.0",
     "langgraph>=0.3.0",
     "langgraph-checkpoint-postgres>=3.3.0",
@@ -19,13 +20,16 @@ dependencies = [
     "pydantic>=2.10.0",
     "pydantic-settings>=2.6.0",
     "pypdf>=5.0.0",
+    "python-dateutil>=2.9.0.post0",
     "python-docx>=1.1.0",
     "python-multipart>=0.0.18",
+    "rapidfuzz>=3.14.7",
     "redis>=5.2.0",
     "slowapi>=0.1.10",
     "sqlalchemy>=2.0.36",
     "sse-starlette>=3.7.1",
     "structlog>=26.1.0",
+    "tenacity>=9.2.1",
     "uvicorn[standard]>=0.32.0",
 ]
 
@@ -41,6 +45,7 @@ dev = [
     "pytest-cov>=7.1.0",
     "ruff>=0.17.7",
     "types-jsonschema>=4.26.0.20261006",
+    "types-python-dateutil>=2.9.0.20261122",
 ]
 
 [tool.pytest.ini_options]
