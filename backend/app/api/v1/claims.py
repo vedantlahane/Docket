@@ -11,19 +11,24 @@ from uuid import UUID
 
 import anyio
 from fastapi import APIRouter, Depends, Header, Query, Request, Response, status
+from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 from sse_starlette.sse import EventSourceResponse
 
+from backend.app.adapters.embeddings import EmbeddingProvider
 from backend.app.adapters.queue import QueueBackend
+from backend.app.adapters.vector_store import FaissPolicyVectorStore
 from backend.app.api.deps import (
     authenticate_bearer_token,
     get_app_settings,
     get_current_user,
     get_db,
+    get_embedder,
     get_orchestrator,
     get_queue,
     get_session_factory,
+    get_vector_store,
 )
 from backend.app.core.config import Settings
 from backend.app.core.exceptions import (
@@ -33,10 +38,16 @@ from backend.app.core.exceptions import (
 )
 from backend.app.db.models import AgentFinding, Claim, User, WorkflowEvent
 from backend.app.schemas.audit import AgentFindingOut
+from backend.app.schemas.chat import (
+    AskWhyIn,
+    AskWhyResponseCamelOut,
+    ChatHistoryCamelOut,
+)
 from backend.app.schemas.claim import ClaimCreateIn, ClaimDetailOut, ClaimListOut, ClaimSummaryOut
 from backend.app.schemas.common import ClaimStatus, UserRole
 from backend.app.schemas.review import ClarificationReplyIn, ManualCorrectionIn
 from backend.app.schemas.workflow import ClaimProcessingResultOut
+from backend.app.services.chat_service import ChatService
 from backend.app.services.claim_service import ClaimService
 from backend.app.services.review_service import ReviewService
 from backend.app.workflow.graph import ClaimWorkflowOrchestrator
@@ -309,3 +320,66 @@ def submit_clarification_reply(
         actor=current_user,
         payload=payload,
     )
+
+
+@router.get(
+    "/{claim_id}/chat",
+    response_model=ChatHistoryCamelOut,
+    response_model_exclude_none=True,
+)
+def get_claim_chat_history(
+    claim_id: UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> ChatHistoryCamelOut:
+    """Return claim-scoped Ask-Why chat messages for the authenticated user."""
+    return ChatService.list_messages(db, claim_id=claim_id, actor=current_user)
+
+
+@router.post(
+    "/{claim_id}/chat",
+    response_model=None,
+    responses={200: {"model": AskWhyResponseCamelOut}},
+)
+def post_claim_chat_message(
+    claim_id: UUID,
+    payload: AskWhyIn,
+    request: Request,
+    stream: bool = Query(default=False),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    embedder: EmbeddingProvider = Depends(get_embedder),
+    vector_store: FaissPolicyVectorStore = Depends(get_vector_store),
+    orchestrator: ClaimWorkflowOrchestrator = Depends(get_orchestrator),
+    settings: Settings = Depends(get_app_settings),
+) -> Response:
+    """Answer an Ask-Why question with verified policy citations, optional SSE streaming, and refusal fallback."""
+    result = ChatService.ask_question(
+        db,
+        claim_id=claim_id,
+        actor=current_user,
+        question=payload.question,
+        embedder=embedder,
+        vector_store=vector_store,
+        llm=orchestrator.runtime.llm,
+        settings=settings,
+    )
+    payload_dict = result.model_dump(mode="json", exclude_none=True)
+
+    accept_header = (request.headers.get("Accept") or "").lower()
+    if stream or "text/event-stream" in accept_header:
+        words = result.message.content.split(" ")
+
+        async def _stream_chat() -> AsyncGenerator[dict[str, str], None]:
+            chunk_size = 4
+            for idx in range(0, len(words), chunk_size):
+                piece = " ".join(words[idx : idx + chunk_size])
+                if idx + chunk_size < len(words):
+                    piece += " "
+                yield {"event": "delta", "data": json.dumps({"delta": piece})}
+                await asyncio.sleep(0)
+            yield {"event": "done", "data": json.dumps(payload_dict)}
+
+        return EventSourceResponse(_stream_chat())
+
+    return JSONResponse(content=payload_dict)
