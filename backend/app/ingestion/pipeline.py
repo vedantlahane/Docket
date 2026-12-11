@@ -44,6 +44,10 @@ class PolicyIngestionPipeline:
             policy = db.get(Policy, policy_id)
             if policy is None:
                 raise NotFoundError(f"Policy '{policy_id}' not found.")
+            if policy.deleted_at is not None:
+                raise DomainValidationError(
+                    f"Policy '{policy_id}' has been retired and cannot be re-ingested."
+                )
 
             policy.status = PolicyStatus.INGESTING
             policy.ingestion_stage = "extracting"
@@ -59,9 +63,19 @@ class PolicyIngestionPipeline:
         try:
             raw_bytes = self.storage.get_object(storage_key)
             pages = extract_policy_pages(filename=filename, data=raw_bytes)
+            with self.session_factory() as db:
+                pol = db.get(Policy, policy_id)
+                if pol is not None:
+                    pol.ingestion_stage = "chunking"
+                    db.commit()
             chunks = chunk_policy_pages(pages)
             if not chunks:
                 raise DomainValidationError("Policy extraction produced zero chunks.")
+            with self.session_factory() as db:
+                pol = db.get(Policy, policy_id)
+                if pol is not None:
+                    pol.ingestion_stage = "embedding"
+                    db.commit()
             rule_candidates = extract_policy_rules(
                 policy_id=policy_id,
                 policy_title=title,

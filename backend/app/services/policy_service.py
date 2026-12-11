@@ -118,7 +118,11 @@ class PolicyService:
         offset: int = 0,
     ) -> list[Policy]:
         """List stored policy metadata records."""
-        stmt = select(Policy).order_by(Policy.effective_date.desc(), Policy.created_at.desc())
+        stmt = (
+            select(Policy)
+            .where(Policy.deleted_at.is_(None))
+            .order_by(Policy.effective_date.desc(), Policy.created_at.desc())
+        )
         if active_only:
             stmt = stmt.where(Policy.is_active.is_(True))
         if category is not None:
@@ -129,7 +133,7 @@ class PolicyService:
     def get_policy(db: Session, *, policy_id: UUID) -> Policy:
         """Retrieve a single policy metadata record."""
         policy = db.get(Policy, policy_id)
-        if policy is None:
+        if policy is None or policy.deleted_at is not None:
             raise NotFoundError(f"Policy '{policy_id}' not found.")
         return policy
 

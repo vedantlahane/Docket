@@ -14,6 +14,18 @@ from backend.app.schemas.common import ActorType
 from backend.app.schemas.rule import PolicyRuleCreateIn, PolicyRuleUpdateIn
 from backend.app.services.audit_service import AuditService
 
+_VALUE_MUTATION_FIELDS = frozenset(
+    {
+        "name",
+        "max_amount",
+        "currency",
+        "requires_receipt_over",
+        "approval_role_required",
+        "effective_date",
+        "conditions_json",
+    }
+)
+
 
 class RuleService:
     """Manages structured numeric caps and approval rules stored in SQL."""
@@ -65,12 +77,58 @@ class RuleService:
 
     @staticmethod
     def update_rule(db: Session, *, rule_id: UUID, actor: User, payload: PolicyRuleUpdateIn) -> PolicyRule:
-        """Update structured limits or metadata on an existing rule."""
+        """Edit a rule; verified rule edits retire the prior version and emit a new version."""
         rule = db.get(PolicyRule, rule_id)
         if rule is None:
             raise NotFoundError(f"Policy rule '{rule_id}' not found.")
 
         updates = payload.model_dump(exclude_unset=True)
+        mutates_values = bool(set(updates.keys()) & _VALUE_MUTATION_FIELDS)
+
+        if rule.is_verified and mutates_values:
+            # Never mutate an already-verified rule in place: retire it and create a new version.
+            rule.is_active = False
+            db.flush()
+
+            merged_cond = dict(rule.conditions_json or {})
+            if "conditions_json" in updates and isinstance(updates["conditions_json"], dict):
+                merged_cond.update(updates["conditions_json"])
+            merged_cond["supersedes_rule_id"] = str(rule.id)
+
+            new_name = str(updates.get("name", rule.name)).strip()
+            new_rule = PolicyRule(
+                policy_id=rule.policy_id,
+                rule_code=rule.rule_code,
+                name=new_name,
+                category=rule.category,
+                max_amount=updates.get("max_amount", rule.max_amount),
+                currency=updates.get("currency", rule.currency),
+                requires_receipt_over=updates.get("requires_receipt_over", rule.requires_receipt_over),
+                approval_role_required=updates.get("approval_role_required", rule.approval_role_required),
+                effective_date=updates.get("effective_date", rule.effective_date),
+                is_verified=bool(updates.get("is_verified", False)),
+                is_active=bool(updates.get("is_active", True)),
+                conditions_json=merged_cond,
+            )
+            db.add(new_rule)
+            db.flush()
+
+            AuditService.record_event(
+                db,
+                event_type="rule.version_created",
+                actor_type=ActorType.USER,
+                actor_id=actor.id,
+                payload={
+                    "rule_id": str(new_rule.id),
+                    "supersedes_rule_id": str(rule.id),
+                    "rule_code": new_rule.rule_code,
+                    "updated_fields": sorted(updates.keys()),
+                },
+            )
+            db.commit()
+            db.refresh(new_rule)
+            return new_rule
+
         if updates.get("is_active") is True and not rule.is_active:
             active_conflict = db.scalar(
                 select(PolicyRule).where(

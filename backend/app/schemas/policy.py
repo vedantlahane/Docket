@@ -24,6 +24,8 @@ class PolicyOut(BaseModel):
     effective_date: date
     is_active: bool
     status: PolicyStatus
+    ingestion_stage: str = "uploaded"
+    ingestion_error: str | None = None
     storage_key: str
     filename: str
     sha256_checksum: str
