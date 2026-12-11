@@ -357,6 +357,25 @@ def test_real_backend_responses_match_frontend_zod_contracts(
         batch_resp.json(),
     )
 
+    # 8. B5 Ask-Why claim chat contracts (with real ingested policy citation)
+    assert client.post(f"/api/v1/policies/{pol['id']}/ingest", headers=admin_headers).status_code == 200
+    ask_req = {"question": "What is the meal limit in this policy?"}
+    _validate_zod(schemas["AskWhyInSchema"], ask_req)
+    _validate_zod(gap_endpoints["POST /api/v1/claims/{claim_id}/chat"]["requestSchema"], ask_req)
+    ask_resp = client.post(f"/api/v1/claims/{c['id']}/chat", headers=employee_headers, json=ask_req)
+    assert ask_resp.status_code == 200, ask_resp.text
+    ask_json = ask_resp.json()
+    _validate_zod(schemas["AskWhyResponseSchema"], ask_json)
+    _validate_zod(schemas["ChatMessageSchema"], ask_json["message"])
+    _validate_zod(gap_endpoints["POST /api/v1/claims/{claim_id}/chat"]["responseSchema"], ask_json)
+
+    chat_hist_resp = client.get(f"/api/v1/claims/{c['id']}/chat", headers=employee_headers)
+    assert chat_hist_resp.status_code == 200
+    _validate_zod(
+        gap_endpoints["GET /api/v1/claims/{claim_id}/chat"]["responseSchema"],
+        chat_hist_resp.json(),
+    )
+
 
 def test_seed_demo_script_is_idempotent_and_intact(tmp_path: Path) -> None:
     from backend.app.core.config import Settings

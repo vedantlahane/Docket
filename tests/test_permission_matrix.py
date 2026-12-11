@@ -144,6 +144,18 @@ def test_role_by_route_permission_matrix(
             {"anon": 401, "emp2": 403},
         ),
         (
+            "GET",
+            f"/api/v1/claims/{claim_id}/chat",
+            {},
+            {"anon": 401, "emp1": 200, "emp2": 403, "reviewer": 200, "admin": 200},
+        ),
+        (
+            "POST",
+            f"/api/v1/claims/{claim_id}/chat",
+            {"json": {"question": "Why was this flagged?"}},
+            {"anon": 401, "emp1": 200, "emp2": 403, "reviewer": 200, "admin": 200},
+        ),
+        (
             "POST",
             "/api/v1/reviews/batch-approve",
             {"json": {"claimIds": [claim_id]}},
