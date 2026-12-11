@@ -80,7 +80,7 @@ class Settings(BaseSettings):
     embedding_model_name: str = "BAAI/bge-small-en-v1.5"
     embedding_dimension: int = Field(default=384, ge=1)
     faiss_overfetch_multiplier: int = Field(default=4, ge=1, le=20)
-    rag_min_similarity_score: float = Field(default=0.18, ge=-1.0, le=1.0)
+    rag_min_similarity_score: float = Field(default=0.03, ge=-1.0, le=1.0)
 
     # Validation & Duplicate Detection
     allowed_categories: list[str] = Field(

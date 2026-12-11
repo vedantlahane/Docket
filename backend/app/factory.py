@@ -17,13 +17,18 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import Session, sessionmaker
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from backend.app.adapters.embeddings import EmbeddingProvider, LocalHashEmbeddingProvider
+from backend.app.adapters.embeddings import (
+    EmbeddingProvider,
+    FastEmbedEmbeddingProvider,
+    LocalHashEmbeddingProvider,
+)
 from backend.app.adapters.llm import (
     DeterministicFallbackLLMProvider,
     GeminiLLMProvider,
     LLMProvider,
     OpenAICompatibleLLMProvider,
 )
+from backend.app.adapters.llm_resilience import ResilientLLMProvider
 from backend.app.adapters.ocr import HybridOcrAdapter, OcrAdapter
 from backend.app.adapters.queue import InMemoryQueueBackend, QueueBackend, RedisQueueBackend
 from backend.app.adapters.storage import (
@@ -86,24 +91,61 @@ def _build_queue(settings: Settings) -> QueueBackend:
 
 
 def _build_embedder(settings: Settings) -> EmbeddingProvider:
+    if settings.embedding_backend == "fastembed":
+        return FastEmbedEmbeddingProvider(
+            model_name=settings.embedding_model_name,
+            dimension=settings.embedding_dimension,
+        )
     return LocalHashEmbeddingProvider(dimension=settings.embedding_dimension)
 
 
-def _build_llm(settings: Settings) -> LLMProvider:
-    if settings.llm_provider == "openai" and settings.llm_api_key:
+def _build_single_llm(provider_name: str, model_name: str, settings: Settings) -> LLMProvider:
+    if provider_name == "openai" and settings.llm_api_key:
         return OpenAICompatibleLLMProvider(
             api_key=settings.llm_api_key,
-            model=settings.llm_model,
+            model=model_name,
             base_url=settings.llm_base_url,
             timeout_seconds=settings.llm_timeout_seconds,
         )
-    if settings.llm_provider == "gemini" and settings.llm_api_key:
+    if provider_name == "gemini" and settings.llm_api_key:
         return GeminiLLMProvider(
             api_key=settings.llm_api_key,
-            model=settings.llm_model,
+            model=model_name,
             timeout_seconds=settings.llm_timeout_seconds,
         )
     return DeterministicFallbackLLMProvider()
+
+
+def _build_llm(settings: Settings, *, cache_backend: QueueBackend | None = None) -> LLMProvider:
+    primary = _build_single_llm(settings.llm_provider, settings.llm_model, settings)
+    primary_model = (
+        settings.llm_model
+        if settings.llm_provider in {"openai", "gemini"} and settings.llm_api_key
+        else "fallback"
+    )
+    fallback_provider: LLMProvider | None = None
+    fallback_model = "fallback"
+    if (
+        settings.llm_fallback_provider in {"openai", "gemini"}
+        and settings.llm_api_key
+        and (
+            settings.llm_fallback_provider != settings.llm_provider
+            or settings.llm_fallback_model != settings.llm_model
+        )
+    ):
+        fallback_provider = _build_single_llm(
+            settings.llm_fallback_provider, settings.llm_fallback_model, settings
+        )
+        fallback_model = settings.llm_fallback_model
+
+    return ResilientLLMProvider(
+        primary=primary,
+        primary_model=primary_model,
+        fallback=fallback_provider,
+        fallback_model=fallback_model,
+        settings=settings,
+        cache_backend=cache_backend,
+    )
 
 
 def build_runtime_container(settings: Settings | None = None) -> AppContainer:
@@ -123,7 +165,7 @@ def build_runtime_container(settings: Settings | None = None) -> AppContainer:
         dimension=resolved.embedding_dimension,
     )
     ocr = HybridOcrAdapter(mode=resolved.ocr_backend)
-    llm = _build_llm(resolved)
+    llm = _build_llm(resolved, cache_backend=queue)
 
     runtime = WorkflowRuntime(
         settings=resolved,

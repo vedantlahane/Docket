@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import operator
 import threading
 import time
@@ -118,6 +119,9 @@ def _serialize_claim(claim: Claim) -> dict[str, Any]:
         "total_amount": f"{claim.total_amount:.2f}",
         "category": claim.category,
         "description": claim.description,
+        "document_checksums": [
+            doc.sha256_checksum for doc in (claim.__dict__.get("documents") or []) if doc.sha256_checksum
+        ],
         "line_items": [
             {
                 "id": str(item.id),
@@ -387,7 +391,12 @@ class ClaimWorkflowOrchestrator:
 
             with runtime.session_factory() as db:
                 claim = db.scalar(
-                    select(Claim).where(Claim.id == claim_uuid).options(selectinload(Claim.line_items))
+                    select(Claim)
+                    .where(Claim.id == claim_uuid)
+                    .options(
+                        selectinload(Claim.line_items),
+                        selectinload(Claim.documents),
+                    )
                 )
                 assert claim is not None
 
@@ -638,6 +647,7 @@ class ClaimWorkflowOrchestrator:
             agent_type: AgentType,
             tool_name: str,
             runner: Callable[[], tuple[list[dict[str, Any]], dict[str, int]]],
+            telemetry_ref: dict[str, Any] | None = None,
         ) -> dict[str, Any]:
             started_at = utcnow()
             t0 = time.perf_counter()
@@ -651,6 +661,7 @@ class ClaimWorkflowOrchestrator:
             for attempt in range(1, max_attempts + 1):
                 try:
                     findings, token_usage = runner()
+                    t_meta = telemetry_ref or {}
                     elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
                     agents = self._update_live_agent(thread_id, agent_key, "done")
                     emit_workflow_event(
@@ -662,11 +673,18 @@ class ClaimWorkflowOrchestrator:
                         max_retries=max(1, max_attempts - 1),
                         message=f"Completed {agent_key} agent ({len(findings)} finding(s)).",
                     )
-                    model_name = (
+                    default_model = (
                         runtime.settings.llm_model
                         if agent_type == AgentType.POLICY_RAG and runtime.settings.llm_provider != "fallback"
                         else "deterministic"
                     )
+                    model_name = str(t_meta.get("model_used") or default_model)
+                    prompt_ver = (
+                        str(t_meta["prompt_version"]) if t_meta.get("prompt_version") is not None else None
+                    )
+                    step_cost = Decimal(str(t_meta.get("cost_inr", 0.0))).quantize(Decimal("0.0001"))
+                    step_used_fallback = bool(t_meta.get("used_fallback", False))
+                    llm_retries = int(t_meta.get("retries", 0))
                     record_agent_run(
                         runtime.session_factory,
                         claim_id=claim_uuid,
@@ -677,8 +695,11 @@ class ClaimWorkflowOrchestrator:
                         duration_ms=elapsed_ms,
                         tokens_in=int(token_usage.get("prompt_tokens", 0)),
                         tokens_out=int(token_usage.get("completion_tokens", 0)),
-                        retries=retries,
+                        cost_inr=step_cost,
+                        retries=retries + llm_retries,
                         model=model_name,
+                        prompt_version=prompt_ver,
+                        used_fallback=step_used_fallback,
                         parallel_group="parallel_checks",
                         input_data={
                             "claim_number": state.get("claim_number"),
@@ -692,8 +713,9 @@ class ClaimWorkflowOrchestrator:
                         findings=findings,
                         token_usage=token_usage,
                         duration_ms=elapsed_ms,
-                        retries=retries,
+                        retries=retries + llm_retries,
                         model=model_name,
+                        used_fallback=step_used_fallback,
                     )
                     return {
                         "agent_outcomes": {agent_key: outcome.model_dump(mode="json")},
@@ -783,11 +805,13 @@ class ClaimWorkflowOrchestrator:
         def validation_agent(state: ClaimWorkflowState) -> dict[str, Any]:
             def _run() -> tuple[list[dict[str, Any]], dict[str, int]]:
                 with runtime.session_factory() as db:
-                    res = run_validation_agent(
-                        db,
-                        claim_ctx=state["claim_ctx"],
-                        documents_count=len(state.get("documents", [])),
-                    )
+                    kwargs: dict[str, Any] = {
+                        "claim_ctx": state["claim_ctx"],
+                        "documents_count": len(state.get("documents", [])),
+                    }
+                    if "settings" in inspect.signature(run_validation_agent).parameters:
+                        kwargs["settings"] = runtime.settings
+                    res = run_validation_agent(db, **kwargs)
                 return res, {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
 
             return _execute_parallel_agent(
@@ -800,7 +824,10 @@ class ClaimWorkflowOrchestrator:
         def duplicate_agent(state: ClaimWorkflowState) -> dict[str, Any]:
             def _run() -> tuple[list[dict[str, Any]], dict[str, int]]:
                 with runtime.session_factory() as db:
-                    res = run_duplicate_agent(db, claim_ctx=state["claim_ctx"])
+                    kwargs: dict[str, Any] = {"claim_ctx": state["claim_ctx"]}
+                    if "settings" in inspect.signature(run_duplicate_agent).parameters:
+                        kwargs["settings"] = runtime.settings
+                    res = run_duplicate_agent(db, **kwargs)
                 return res, {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
 
             return _execute_parallel_agent(
@@ -811,21 +838,29 @@ class ClaimWorkflowOrchestrator:
             )
 
         def policy_rag_agent(state: ClaimWorkflowState) -> dict[str, Any]:
+            rag_telemetry: dict[str, Any] = {}
+
             def _run() -> tuple[list[dict[str, Any]], dict[str, int]]:
                 with runtime.session_factory() as db:
-                    return run_policy_rag_agent(
-                        db,
-                        claim_ctx=state["claim_ctx"],
-                        embedder=runtime.embedder,
-                        vector_store=runtime.vector_store,
-                        llm=runtime.llm,
-                    )
+                    sig_params = inspect.signature(run_policy_rag_agent).parameters
+                    kwargs: dict[str, Any] = {
+                        "claim_ctx": state["claim_ctx"],
+                        "embedder": runtime.embedder,
+                        "vector_store": runtime.vector_store,
+                        "llm": runtime.llm,
+                    }
+                    if "settings" in sig_params:
+                        kwargs["settings"] = runtime.settings
+                    if "telemetry_out" in sig_params:
+                        kwargs["telemetry_out"] = rag_telemetry
+                    return run_policy_rag_agent(db, **kwargs)
 
             return _execute_parallel_agent(
                 state=state,
                 agent_type=AgentType.POLICY_RAG,
                 tool_name="retrieve_policy",
                 runner=_run,
+                telemetry_ref=rag_telemetry,
             )
 
         def parallel_barrier(state: ClaimWorkflowState) -> dict[str, Any]:
@@ -1068,6 +1103,16 @@ class ClaimWorkflowOrchestrator:
 
             elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
             toks = synthesis.token_usage or {}
+            syn_cost = Decimal(str(getattr(synthesis, "cost_inr", 0.0))).quantize(Decimal("0.0001"))
+            syn_model = str(
+                getattr(synthesis, "model_used", None)
+                or (runtime.settings.llm_model if not llm_used_fallback else "deterministic")
+            )
+            syn_prompt_ver = getattr(synthesis, "prompt_version", None)
+            syn_used_fallback = bool(
+                llm_used_fallback or getattr(synthesis, "used_fallback", False) or route_decision.degraded
+            )
+            syn_retries = int(getattr(synthesis, "retries", 0))
             record_agent_run(
                 runtime.session_factory,
                 claim_id=claim_uuid,
@@ -1078,8 +1123,11 @@ class ClaimWorkflowOrchestrator:
                 duration_ms=elapsed_ms,
                 tokens_in=int(toks.get("prompt_tokens", 0)),
                 tokens_out=int(toks.get("completion_tokens", 0)),
-                used_fallback=llm_used_fallback or route_decision.degraded,
-                model=runtime.settings.llm_model if not llm_used_fallback else "deterministic",
+                cost_inr=syn_cost,
+                retries=syn_retries,
+                used_fallback=syn_used_fallback,
+                model=syn_model,
+                prompt_version=syn_prompt_ver,
                 input_data={"findings": len(branch_findings), "failures": len(failures)},
                 output_data={
                     "status": route_decision.status.value,

@@ -509,7 +509,11 @@ def search_fingerprints(db: Session, payload: SearchFingerprintsIn) -> SearchFin
                 continue
 
             vendor_sim = (
-                fuzz.token_sort_ratio(norm_vendor, other_vendor.lower()) / 100.0
+                max(
+                    fuzz.ratio(norm_vendor, other_vendor.lower()),
+                    fuzz.token_sort_ratio(norm_vendor, other_vendor.lower()),
+                )
+                / 100.0
                 if norm_vendor and other_vendor
                 else 0.0
             )

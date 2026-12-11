@@ -37,6 +37,10 @@ class PolicyCitation(BaseModel):
     section: str
     page_number: int
     chunk_id: str
+    cited_span: str | None = None
+    excerpt: str = ""
+    effective_date: str = ""
+    in_force_on_claim_date: bool = True
 
 
 class PolicyAnalysisFinding(BaseModel):
@@ -47,15 +51,27 @@ class PolicyAnalysisFinding(BaseModel):
     title: str = Field(..., min_length=1, max_length=200)
     explanation: str = Field(..., min_length=1)
     citations: list[PolicyCitation] = Field(default_factory=list)
+    confidence: float = Field(default=0.85, ge=0.0, le=1.0)
+    evidence_refs: list[str] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=list)
 
 
 class PolicyAnalysisOutput(BaseModel):
     """Structured output returned by Policy Intelligence LLM analysis."""
 
     findings: list[PolicyAnalysisFinding] = Field(default_factory=list)
+    confidence: float = Field(default=0.85, ge=0.0, le=1.0)
+    evidence_refs: list[str] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=list)
     token_usage: dict[str, int] = Field(
         default_factory=lambda: {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
     )
+    model_used: str = "fallback"
+    prompt_version: str = "policy_rag/v1"
+    cost_inr: float = 0.0
+    used_fallback: bool = False
+    cache_hit: bool = False
+    retries: int = 0
 
 
 class AuditSynthesisOutput(BaseModel):
@@ -71,9 +87,18 @@ class AuditSynthesisOutput(BaseModel):
     summary: str = Field(..., min_length=1)
     has_rule_conflict: bool = False
     citations: list[PolicyCitation] = Field(default_factory=list)
+    confidence: float = Field(default=0.9, ge=0.0, le=1.0)
+    evidence_refs: list[str] = Field(default_factory=list)
+    limitations: list[str] = Field(default_factory=list)
     token_usage: dict[str, int] = Field(
         default_factory=lambda: {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
     )
+    model_used: str = "fallback"
+    prompt_version: str = "synthesis/v1"
+    cost_inr: float = 0.0
+    used_fallback: bool = False
+    cache_hit: bool = False
+    retries: int = 0
 
 
 class LLMProvider(Protocol):
@@ -98,6 +123,12 @@ class LLMProvider(Protocol):
 
 
 def _chunk_to_citation(hit: PolicySearchHitOut) -> PolicyCitation:
+    excerpt = hit.content.strip()[:220]
+    eff_date = (
+        hit.effective_date.isoformat()
+        if hasattr(hit.effective_date, "isoformat")
+        else str(hit.effective_date)
+    )
     return PolicyCitation(
         policy_id=str(hit.policy_id),
         policy_title=hit.policy_title,
@@ -105,6 +136,10 @@ def _chunk_to_citation(hit: PolicySearchHitOut) -> PolicyCitation:
         section=hit.section,
         page_number=hit.page_number,
         chunk_id=str(hit.chunk_id),
+        cited_span=excerpt or None,
+        excerpt=excerpt,
+        effective_date=eff_date,
+        in_force_on_claim_date=True,
     )
 
 
