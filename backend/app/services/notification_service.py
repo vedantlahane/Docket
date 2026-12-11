@@ -1,4 +1,4 @@
-"""Notification service delivering claim status updates to submitters (Section 3 & 11)."""
+"""Notification service delivering claim status updates to submitters and reviewers."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from backend.app.db.models import Claim, Notification
 
 
 class NotificationService:
-    """Persists and queries employee status-update notifications."""
+    """Persists and queries status-update and clarification notifications."""
 
     @staticmethod
     def notify_claim_status_change(
@@ -21,16 +21,41 @@ class NotificationService:
         claim: Claim,
         event_type: str,
         message: str,
+        recipient_id: UUID | None = None,
+        question: str | None = None,
     ) -> Notification:
-        """Create a persistent notification for the claim submitter."""
+        """Create a persistent notification for the target user (defaults to claim submitter)."""
         notification = Notification(
-            recipient_id=claim.submitter_id,
+            recipient_id=recipient_id or claim.submitter_id,
             claim_id=claim.id,
+            claim_number=claim.claim_number,
             event_type=event_type,
             message=message,
+            question=question,
         )
         db.add(notification)
         return notification
+
+    @staticmethod
+    def mark_claim_clarifications_read(
+        db: Session,
+        *,
+        claim_id: UUID,
+        recipient_id: UUID,
+    ) -> int:
+        """Mark unread clarification-request notifications for `(claim_id, recipient_id)` as read."""
+        unread = list(
+            db.scalars(
+                select(Notification).where(
+                    Notification.claim_id == claim_id,
+                    Notification.recipient_id == recipient_id,
+                    Notification.is_read.is_(False),
+                )
+            ).all()
+        )
+        for note in unread:
+            note.is_read = True
+        return len(unread)
 
     @staticmethod
     def list_for_user(

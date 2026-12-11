@@ -66,7 +66,9 @@ class NotificationOut(BaseModel):
     id: UUID
     recipient_id: UUID
     claim_id: UUID | None
+    claim_number: str | None = None
     event_type: str
     message: str
+    question: str | None = None
     is_read: bool
     created_at: datetime
