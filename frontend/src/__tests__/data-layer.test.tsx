@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { DocketApiError } from "@/api/client";
-import { FEATURE_DEFINITIONS, getFeatureMode, isFeatureMocked } from "@/api/features";
+import * as features from "@/api/features";
 import { docketPorts } from "@/api/index";
 import {
   mockAuthAdapter,
@@ -16,14 +16,13 @@ import { ensureMockSeeded } from "@/mocks/seed";
 import { mockServer } from "@/mocks/server";
 
 describe("Feature registry and OpenAPI auto-detection", () => {
-  it("marks real backend features as real and missing features as mock", () => {
-    expect(FEATURE_DEFINITIONS.length).toBe(23);
-    expect(getFeatureMode("auth")).toBe("real");
-    expect(getFeatureMode("claim_submit")).toBe("real");
-    expect(getFeatureMode("insights_metrics")).toBe("mock");
-    expect(getFeatureMode("workflow_trace")).toBe("mock");
-    expect(isFeatureMocked("sse_stream")).toBe(true);
-    expect(isFeatureMocked("audit_chain_verify")).toBe(true);
+  it("marks all 23 backend features as real with zero mock gaps", () => {
+    expect(features.FEATURE_DEFINITIONS.length).toBe(23);
+    for (const def of features.FEATURE_DEFINITIONS) {
+      expect(features.getFeatureMode(def.key)).toBe("real");
+      expect(features.isFeatureMocked(def.key)).toBe(false);
+    }
+    expect(features.isAnyMockEnabled()).toBe(false);
   });
 });
 
@@ -37,6 +36,7 @@ describe("MSW seed data and mock adapters", () => {
   });
 
   beforeEach(() => {
+    vi.spyOn(features, "isFeatureMocked").mockReturnValue(true);
     setMockLatencyRange(0, 0);
     setMockFaultRates({ errorRate: 0, timeoutRate: 0 });
     ensureMockSeeded(true);
@@ -44,6 +44,7 @@ describe("MSW seed data and mock adapters", () => {
   });
 
   afterEach(() => {
+    vi.restoreAllMocks();
     mockServer.resetHandlers();
     setMockFaultRates({ errorRate: 0, timeoutRate: 0 });
   });

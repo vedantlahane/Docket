@@ -1,13 +1,7 @@
-import {
-  apiClient,
-  DocketApiError,
-  parseErrorResponse,
-  resolveApiUrl,
-  uploadWithProgress,
-} from "@/api/client";
+import { apiClient, parseErrorResponse, resolveApiUrl, uploadWithProgress } from "@/api/client";
 import type { ClaimsPort } from "@/api/ports";
 import { mapClaimDetail, mapClaimList, mapDocument, mapFinding } from "@/api/real/mappers";
-import { ClaimDocumentSchema, ClaimTraceSchema } from "@/api/schemas";
+import { ClaimDetailSchema, ClaimDocumentSchema, ClaimTraceSchema } from "@/api/schemas";
 import { subscribeToClaimStream } from "@/api/sse";
 import { useAuthStore } from "@/lib/auth";
 
@@ -107,80 +101,52 @@ export const realClaimsAdapter: ClaimsPort = {
   },
 
   async getTrace(claimId) {
-    const { data, response } = await apiClient.GET("/api/v1/audit/events", {
-      params: {
-        query: {
-          claim_id: claimId,
-          event_type: "workflow.completed",
-          limit: 1,
-        },
-      },
+    const { data, response } = await apiClient.GET("/api/v1/claims/{claim_id}/trace", {
+      params: { path: { claim_id: claimId } },
     });
     if (!data) {
       throw await parseErrorResponse(response);
     }
-    const latest = data[0];
-    if (!latest) {
-      throw new DocketApiError("No workflow trace recorded for this claim.", { status: 404 });
-    }
-    const payload = latest.payload ?? {};
-    const rawTrace = Array.isArray(payload.trace) ? payload.trace : [];
-    const totalTokensObj = (payload.token_usage ?? {}) as Record<string, number>;
-    return ClaimTraceSchema.parse({
-      claimId,
-      threadId: String(payload.checkpoint_thread_id ?? ""),
-      totalDurationMs: Number(payload.duration_ms ?? 0),
-      totalTokens: Number(totalTokensObj.total_tokens ?? 0),
-      totalCostInr: 0,
-      steps: rawTrace.map((node, index) => {
-        const entry = node as Record<string, unknown>;
-        return {
-          id: `${latest.id}-${index}`,
-          agent: String(entry.node ?? "step"),
-          tool: String(entry.node ?? "langgraph_node"),
-          startedAt: latest.created_at,
-          durationMs: Number(entry.duration_ms ?? 0),
-          tokensIn: 0,
-          tokensOut: 0,
-          retries: 0,
-          error: null,
-          model: null,
-          usedFallback: false,
-        };
-      }),
-    });
+    return ClaimTraceSchema.parse(data);
   },
 
   async manualCorrection(claimId, input) {
+    const { data, response } = await apiClient.POST("/api/v1/claims/{claim_id}/resume", {
+      params: { path: { claim_id: claimId } },
+      body: {
+        vendorName: input.vendorName ?? null,
+        invoiceNumber: input.invoiceNumber ?? null,
+        invoiceDate: input.invoiceDate ?? null,
+        currency: input.currency ?? null,
+        subtotal: input.subtotal ?? null,
+        taxAmount: input.taxAmount ?? null,
+        totalAmount: input.totalAmount ?? null,
+        category: input.category ?? null,
+        notes: input.notes ?? null,
+        requeueProcessing: input.requeueProcessing ?? true,
+      },
+    });
+    if (!data) {
+      throw await parseErrorResponse(response);
+    }
+    return ClaimDetailSchema.parse(data);
+  },
+
+  async replyClarification(claimId, input) {
     const { data, response } = await apiClient.POST(
-      "/api/v1/reviews/claims/{claim_id}/manual-correction",
+      "/api/v1/claims/{claim_id}/clarification-reply",
       {
         params: { path: { claim_id: claimId } },
         body: {
-          vendor_name: input.vendorName ?? null,
-          invoice_number: input.invoiceNumber ?? null,
-          invoice_date: input.invoiceDate ?? null,
-          currency: input.currency ?? null,
-          subtotal: input.subtotal ?? null,
-          tax_amount: input.taxAmount ?? null,
-          total_amount: input.totalAmount ?? null,
-          category: input.category ?? null,
-          notes: input.notes ?? null,
-          requeue_processing: input.requeueProcessing,
+          message: input.message,
+          documentIds: input.documentIds ?? [],
         },
       },
     );
     if (!data) {
       throw await parseErrorResponse(response);
     }
-    return realClaimsAdapter.get(claimId);
-  },
-
-  async replyClarification() {
-    throw new DocketApiError(
-      "Clarification text/file reply endpoint is not implemented on the backend.",
-      { status: 501, code: "NOT_IMPLEMENTED" },
-    );
+    return ClaimDetailSchema.parse(data);
   },
 
   streamStatus(claimId, handlers) {

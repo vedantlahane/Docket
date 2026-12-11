@@ -58,6 +58,12 @@ export const realAuthAdapter: AuthPort = {
   },
 
   async logout() {
-    // JWT bearer auth is stateless; session clears client-side in memory.
+    try {
+      await apiClient.POST("/api/v1/auth/logout", {
+        credentials: "include",
+      });
+    } catch {
+      // Session clears cleanly client-side even if refresh cookie has already expired.
+    }
   },
 };

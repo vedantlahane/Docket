@@ -222,8 +222,8 @@ export const FEATURE_DEFINITIONS: readonly FeatureDefinition[] = [
     envVar: "VITE_MOCK_SSE_STREAM",
     sectionRef: "5.13",
     requiredEndpoints: [{ method: "get", path: "/api/v1/claims/{claim_id}/stream" }],
-    backendReady: false,
-    notes: "No SSE endpoint; POST /claims/{id}/process runs synchronously.",
+    backendReady: true,
+    notes: "Real SSE workflow events with Last-Event-ID replay and 15s keepalive.",
   },
   {
     key: "manual_correction_resume",
@@ -234,9 +234,8 @@ export const FEATURE_DEFINITIONS: readonly FeatureDefinition[] = [
       { method: "post", path: "/api/v1/reviews/claims/{claim_id}/manual-correction" },
       { method: "post", path: "/api/v1/claims/{claim_id}/resume" },
     ],
-    backendReady: false,
-    notes:
-      "manual-correction exists, but per-field bbox/confidence and auto-resume lack backend support.",
+    backendReady: true,
+    notes: "Manual field correction persists normalized fields and resumes LangGraph checkpoint.",
   },
   {
     key: "clarification_roundtrip",
@@ -244,8 +243,8 @@ export const FEATURE_DEFINITIONS: readonly FeatureDefinition[] = [
     envVar: "VITE_MOCK_CLARIFICATION_ROUNDTRIP",
     sectionRef: "5.15",
     requiredEndpoints: [{ method: "post", path: "/api/v1/claims/{claim_id}/clarification-reply" }],
-    backendReady: false,
-    notes: "No dedicated endpoint for employee text + file reply to clarification requests.",
+    backendReady: true,
+    notes: "Employee text and supporting document reply transitions claim back to review.",
   },
   {
     key: "policy_chat",
@@ -256,8 +255,8 @@ export const FEATURE_DEFINITIONS: readonly FeatureDefinition[] = [
       { method: "get", path: "/api/v1/claims/{claim_id}/chat" },
       { method: "post", path: "/api/v1/claims/{claim_id}/chat" },
     ],
-    backendReady: false,
-    notes: "No claim-scoped RAG chat or conversation memory endpoint.",
+    backendReady: true,
+    notes: "Claim-scoped RAG chat with Postgres windowed memory and verified citations.",
   },
   {
     key: "workflow_trace",
@@ -265,9 +264,8 @@ export const FEATURE_DEFINITIONS: readonly FeatureDefinition[] = [
     envVar: "VITE_MOCK_WORKFLOW_TRACE",
     sectionRef: "5.17",
     requiredEndpoints: [{ method: "get", path: "/api/v1/claims/{claim_id}/trace" }],
-    backendReady: false,
-    notes:
-      "No endpoint returning per-agent spans, tools, tokensIn/Out, retries, model, or usedFallback.",
+    backendReady: true,
+    notes: "Per-step AgentRun execution trace with redacted previews for reviewers/admins.",
   },
   {
     key: "failed_jobs_retry",
@@ -278,8 +276,8 @@ export const FEATURE_DEFINITIONS: readonly FeatureDefinition[] = [
       { method: "get", path: "/api/v1/ops/jobs" },
       { method: "post", path: "/api/v1/ops/jobs/{job_id}/retry" },
     ],
-    backendReady: false,
-    notes: "No DLQ job listing or single-job retry endpoints.",
+    backendReady: true,
+    notes: "Worker/DLQ jobs telemetry listing and admin manual job retry.",
   },
   {
     key: "failure_simulation",
@@ -290,8 +288,8 @@ export const FEATURE_DEFINITIONS: readonly FeatureDefinition[] = [
       { method: "get", path: "/api/v1/ops/failure-simulation" },
       { method: "put", path: "/api/v1/ops/failure-simulation" },
     ],
-    backendReady: false,
-    notes: "No backend failure-injection toggle for demoing retries and fallback LLM.",
+    backendReady: true,
+    notes: "Ephemeral TTL-scoped admin fault injection with injected=true trace tagging.",
   },
   {
     key: "insights_metrics",
@@ -299,8 +297,8 @@ export const FEATURE_DEFINITIONS: readonly FeatureDefinition[] = [
     envVar: "VITE_MOCK_INSIGHTS_METRICS",
     sectionRef: "5.20",
     requiredEndpoints: [{ method: "get", path: "/api/v1/insights" }],
-    backendReady: false,
-    notes: "No aggregate KPIs, flagged-rate time series, or human-agreement endpoint.",
+    backendReady: true,
+    notes: "Aggregate audit KPIs, daily flagged series, and evaluation snapshot.",
   },
   {
     key: "eval_runner",
@@ -308,8 +306,8 @@ export const FEATURE_DEFINITIONS: readonly FeatureDefinition[] = [
     envVar: "VITE_MOCK_EVAL_RUNNER",
     sectionRef: "5.21",
     requiredEndpoints: [{ method: "post", path: "/api/v1/insights/evaluations/run" }],
-    backendReady: false,
-    notes: "No backend benchmark/evaluation trigger endpoint.",
+    backendReady: true,
+    notes: "Labeled benchmark evaluation runner persisting EvaluationRun and case metrics.",
   },
   {
     key: "audit_chain_verify",
@@ -317,8 +315,8 @@ export const FEATURE_DEFINITIONS: readonly FeatureDefinition[] = [
     envVar: "VITE_MOCK_AUDIT_CHAIN_VERIFY",
     sectionRef: "5.22",
     requiredEndpoints: [{ method: "get", path: "/api/v1/audit/verify" }],
-    backendReady: false,
-    notes: "AuditEventOut lacks hash/prevHash; chain verification endpoint is absent.",
+    backendReady: true,
+    notes: "Append-only SHA-256 hash chain verification across all audit events.",
   },
   {
     key: "fast_lane_batch",
@@ -326,8 +324,8 @@ export const FEATURE_DEFINITIONS: readonly FeatureDefinition[] = [
     envVar: "VITE_MOCK_FAST_LANE_BATCH",
     sectionRef: "5.23",
     requiredEndpoints: [{ method: "post", path: "/api/v1/reviews/batch-approve" }],
-    backendReady: false,
-    notes: "No batch-approve endpoint for compliant claims.",
+    backendReady: true,
+    notes: "Atomic fast-lane batch approval for compliant claims.",
   },
 ];
 

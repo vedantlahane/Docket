@@ -3,13 +3,25 @@ export const OPENAPI_PATHS: Record<string, readonly string[]> = {
   "/api/v1/health": [
     "get"
   ],
+  "/api/v1/healthz": [
+    "get"
+  ],
   "/api/v1/ready": [
+    "get"
+  ],
+  "/api/v1/readyz": [
     "get"
   ],
   "/api/v1/auth/register": [
     "post"
   ],
   "/api/v1/auth/login": [
+    "post"
+  ],
+  "/api/v1/auth/refresh": [
+    "post"
+  ],
+  "/api/v1/auth/logout": [
     "post"
   ],
   "/api/v1/auth/me": [
@@ -31,7 +43,23 @@ export const OPENAPI_PATHS: Record<string, readonly string[]> = {
   "/api/v1/claims/{claim_id}/findings": [
     "get"
   ],
+  "/api/v1/claims/{claim_id}/trace": [
+    "get"
+  ],
+  "/api/v1/claims/{claim_id}/stream": [
+    "get"
+  ],
   "/api/v1/claims/{claim_id}/process": [
+    "post"
+  ],
+  "/api/v1/claims/{claim_id}/resume": [
+    "post"
+  ],
+  "/api/v1/claims/{claim_id}/clarification-reply": [
+    "post"
+  ],
+  "/api/v1/claims/{claim_id}/chat": [
+    "get",
     "post"
   ],
   "/api/v1/claims/{claim_id}/documents": [
@@ -44,6 +72,9 @@ export const OPENAPI_PATHS: Record<string, readonly string[]> = {
     "get"
   ],
   "/api/v1/reviews/claims/{claim_id}/decision": [
+    "post"
+  ],
+  "/api/v1/reviews/batch-approve": [
     "post"
   ],
   "/api/v1/reviews/claims/{claim_id}/manual-correction": [
@@ -89,6 +120,28 @@ export const OPENAPI_PATHS: Record<string, readonly string[]> = {
   ],
   "/api/v1/audit/events": [
     "get"
+  ],
+  "/api/v1/audit/verify": [
+    "get"
+  ],
+  "/api/v1/audit/export.csv": [
+    "get"
+  ],
+  "/api/v1/insights": [
+    "get"
+  ],
+  "/api/v1/insights/evaluations/run": [
+    "post"
+  ],
+  "/api/v1/ops/jobs": [
+    "get"
+  ],
+  "/api/v1/ops/jobs/{job_id}/retry": [
+    "post"
+  ],
+  "/api/v1/ops/failure-simulation": [
+    "get",
+    "put"
   ],
   "/api/v1/worker/drain": [
     "post"

@@ -24,6 +24,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/healthz": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Healthz Check
+         * @description Standard Kubernetes/compose liveness probe.
+         */
+        get: operations["healthz_check_api_v1_healthz_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/ready": {
         parameters: {
             query?: never;
@@ -36,6 +56,26 @@ export interface paths {
          * @description Readiness probe verifying database, object storage, queue, and FAISS vector store.
          */
         get: operations["readiness_check_api_v1_ready_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/readyz": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Readyz Check
+         * @description Readiness probe verifying database, storage, queue, FAISS, and cached LLM reachability.
+         */
+        get: operations["readyz_check_api_v1_readyz_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -75,9 +115,49 @@ export interface paths {
         put?: never;
         /**
          * Login
-         * @description Authenticate user credentials and return a JWT access token.
+         * @description Authenticate credentials, return JWT access token, and set rotating httpOnly refresh cookie.
          */
         post: operations["login_api_v1_auth_login_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refresh Token
+         * @description Rotate the httpOnly refresh cookie (requires matching double-submit CSRF token).
+         */
+        post: operations["refresh_token_api_v1_auth_refresh_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Logout
+         * @description Revoke refresh token family and clear auth cookies (requires CSRF token).
+         */
+        post: operations["logout_api_v1_auth_logout_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -208,6 +288,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/claims/{claim_id}/trace": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Claim Workflow Trace
+         * @description Return structured per-step execution trace (redacted raw previews restricted to Reviewer/Admin).
+         */
+        get: operations["get_claim_workflow_trace_api_v1_claims__claim_id__trace_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/claims/{claim_id}/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Stream Claim Events
+         * @description Stream ordered workflow SSE events from DB in short polling sessions with Last-Event-ID replay.
+         */
+        get: operations["stream_claim_events_api_v1_claims__claim_id__stream_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/claims/{claim_id}/process": {
         parameters: {
             query?: never;
@@ -222,6 +342,70 @@ export interface paths {
          * @description Run the LangGraph OCR, Quality Gate, Parallel Agents, and Synthesis pipeline on a claim.
          */
         post: operations["process_claim_now_api_v1_claims__claim_id__process_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/claims/{claim_id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resume Claim After Correction
+         * @description Persist manual field corrections and resume the paused LangGraph workflow from checkpoint.
+         */
+        post: operations["resume_claim_after_correction_api_v1_claims__claim_id__resume_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/claims/{claim_id}/clarification-reply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Submit Clarification Reply
+         * @description Persist employee clarification response & document refs and return claim to review queue.
+         */
+        post: operations["submit_clarification_reply_api_v1_claims__claim_id__clarification_reply_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/claims/{claim_id}/chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Claim Chat History
+         * @description Return claim-scoped Ask-Why chat messages for the authenticated user.
+         */
+        get: operations["get_claim_chat_history_api_v1_claims__claim_id__chat_get"];
+        put?: never;
+        /**
+         * Post Claim Chat Message
+         * @description Answer an Ask-Why question with verified policy citations, optional SSE streaming, and refusal fallback.
+         */
+        post: operations["post_claim_chat_message_api_v1_claims__claim_id__chat_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -299,9 +483,29 @@ export interface paths {
         put?: never;
         /**
          * Submit Review Decision
-         * @description Record a reviewer decision (Approve / Reject / Request Clarification / Escalate).
+         * @description Record an idempotent reviewer decision (Approve / Reject / Request Clarification / Escalate).
          */
         post: operations["submit_review_decision_api_v1_reviews_claims__claim_id__decision_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/reviews/batch-approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Batch Approve Claims
+         * @description Atomically approve multiple compliant claims in a single reviewer fast-lane action.
+         */
+        post: operations["batch_approve_claims_api_v1_reviews_batch_approve_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -596,6 +800,150 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/audit/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Verify Audit Chain
+         * @description Recompute SHA-256 hash chain over all audit events and report integrity.
+         */
+        get: operations["verify_audit_chain_api_v1_audit_verify_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/audit/export.csv": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Export Audit Events Csv
+         * @description Export matching audit events as UTF-8 CSV (Reviewer or Admin only).
+         */
+        get: operations["export_audit_events_csv_api_v1_audit_export_csv_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/insights": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Insights Snapshot
+         * @description Return live audit KPIs, flagged-rate time series, and latest evaluation snapshot (Reviewer/Admin).
+         */
+        get: operations["get_insights_snapshot_api_v1_insights_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/insights/evaluations/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run Evaluation Benchmark
+         * @description Trigger benchmark evaluation run and persist results to PostgreSQL (Admin only).
+         */
+        post: operations["run_evaluation_benchmark_api_v1_insights_evaluations_run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ops/jobs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Ops Jobs
+         * @description List recent worker and DLQ jobs sorted newest first (Admin only).
+         */
+        get: operations["list_ops_jobs_api_v1_ops_jobs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ops/jobs/{job_id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retry Ops Job
+         * @description Resolve DLQ entry and re-enqueue a failed/retrying worker job (Admin only).
+         */
+        post: operations["retry_ops_job_api_v1_ops_jobs__job_id__retry_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ops/failure-simulation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Failure Simulation
+         * @description Return current ephemeral chaos/failure simulation switch (Admin only).
+         */
+        get: operations["get_failure_simulation_api_v1_ops_failure_simulation_get"];
+        /**
+         * Update Failure Simulation
+         * @description Enable or disable ephemeral agent fault injection (Admin only, blocked in prod).
+         */
+        put: operations["update_failure_simulation_api_v1_ops_failure_simulation_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/worker/drain": {
         parameters: {
             query?: never;
@@ -690,6 +1038,35 @@ export interface components {
          */
         AgentType: "validation" | "duplicate" | "policy_rag" | "synthesis";
         /**
+         * AskWhyIn
+         * @description Ask-Why request body matching AskWhyInSchema.
+         */
+        AskWhyIn: {
+            /** Question */
+            question: string;
+        };
+        /**
+         * AskWhyResponseCamelOut
+         * @description Response for POST /api/v1/claims/{claim_id}/chat matching AskWhyResponseSchema.
+         */
+        AskWhyResponseCamelOut: {
+            message: components["schemas"]["ChatMessageCamelOut"];
+        };
+        /**
+         * AuditChainVerifyOut
+         * @description Hash-chain verification summary matching BACKEND_GAPS.md camelCase contract.
+         */
+        AuditChainVerifyOut: {
+            /** Intact */
+            intact: boolean;
+            /** Checkedcount */
+            checkedCount: number;
+            /** Brokeneventid */
+            brokenEventId: string | null;
+            /** Brokenreason */
+            brokenReason: string | null;
+        };
+        /**
          * AuditEventOut
          * @description Append-only audit trail entry.
          */
@@ -699,10 +1076,16 @@ export interface components {
              * Format: uuid
              */
             id: string;
+            /** Seq */
+            seq: number;
             /** Claim Id */
             claim_id: string | null;
+            /** Claim Number */
+            claim_number?: string | null;
             /** Actor Id */
             actor_id: string | null;
+            /** Actor Name */
+            actor_name?: string | null;
             actor_type: components["schemas"]["ActorType"];
             /** Event Type */
             event_type: string;
@@ -710,11 +1093,55 @@ export interface components {
             payload: {
                 [key: string]: unknown;
             };
+            /** Prev Hash */
+            prev_hash: string;
+            /** Hash */
+            hash: string;
             /**
              * Created At
              * Format: date-time
              */
             created_at: string;
+        };
+        /**
+         * BBoxCamelOut
+         * @description Normalized 0-1 bounding box coordinates matching BoundingBoxSchema.
+         */
+        BBoxCamelOut: {
+            /** Page */
+            page: number;
+            /** X */
+            x: number;
+            /** Y */
+            y: number;
+            /** Width */
+            width: number;
+            /** Height */
+            height: number;
+        };
+        /**
+         * BatchApproveIn
+         * @description Fast-lane batch approval request matching BatchApproveInSchema.
+         */
+        BatchApproveIn: {
+            /** Claimids */
+            claimIds: string[];
+            /** Notes */
+            notes?: string | null;
+        };
+        /**
+         * BatchApproveOut
+         * @description Atomic fast-lane batch approval response matching BatchApproveOutSchema.
+         */
+        BatchApproveOut: {
+            /** Approvedids */
+            approvedIds: string[];
+            /** Totalamount */
+            totalAmount: number;
+            /** Currency */
+            currency: string;
+            /** Decisions */
+            decisions: components["schemas"]["ReviewDecisionCamelOut"][];
         };
         /** Body_upload_claim_document_api_v1_claims__claim_id__documents_post */
         Body_upload_claim_document_api_v1_claims__claim_id__documents_post: {
@@ -744,6 +1171,35 @@ export interface components {
              * Format: binary
              */
             file: string;
+        };
+        /**
+         * ChatHistoryCamelOut
+         * @description Response for GET /api/v1/claims/{claim_id}/chat.
+         */
+        ChatHistoryCamelOut: {
+            /** Messages */
+            messages: components["schemas"]["ChatMessageCamelOut"][];
+        };
+        /**
+         * ChatMessageCamelOut
+         * @description Persisted Ask-Why message matching ChatMessageSchema.
+         */
+        ChatMessageCamelOut: {
+            /** Id */
+            id: string;
+            /** Claimid */
+            claimId: string;
+            /**
+             * Role
+             * @enum {string}
+             */
+            role: "user" | "assistant";
+            /** Content */
+            content: string;
+            /** Citations */
+            citations?: components["schemas"]["PolicyCitationCamelOut"][];
+            /** Createdat */
+            createdAt: string;
         };
         /**
          * ClaimCreateIn
@@ -784,6 +1240,72 @@ export interface components {
              * @default true
              */
             enqueue_processing: boolean;
+        };
+        /**
+         * ClaimDetailCamelOut
+         * @description Full claim detail response matching ClaimDetailSchema in BACKEND_GAPS.md.
+         */
+        ClaimDetailCamelOut: {
+            /** Id */
+            id: string;
+            /** Claimnumber */
+            claimNumber: string;
+            /** Submitterid */
+            submitterId: string;
+            /** Submittername */
+            submitterName: string;
+            status: components["schemas"]["ClaimStatus"];
+            riskLevel: components["schemas"]["RiskLevel"] | null;
+            /** Vendorname */
+            vendorName: string | null;
+            /** Invoicenumber */
+            invoiceNumber: string | null;
+            /** Invoicedate */
+            invoiceDate: string | null;
+            /** Currency */
+            currency: string;
+            /** Totalamount */
+            totalAmount: number;
+            /** Category */
+            category: string;
+            /** Aisummary */
+            aiSummary: string | null;
+            /** Aiconfidence */
+            aiConfidence: number | null;
+            /** Recommendedaction */
+            recommendedAction: ("approve" | "reject" | "request_clarification" | "escalate") | null;
+            /** Verdict */
+            verdict: string | null;
+            /** Createdat */
+            createdAt: string;
+            /** Updatedat */
+            updatedAt: string;
+            /** Idempotencykey */
+            idempotencyKey: string | null;
+            /** Subtotal */
+            subtotal: number;
+            /** Taxamount */
+            taxAmount: number;
+            /** Description */
+            description: string | null;
+            /** Department */
+            department: string | null;
+            /** Fingerprint */
+            fingerprint: string | null;
+            /** Passedqualitygate */
+            passedQualityGate: boolean;
+            /** Missingfields */
+            missingFields: string[];
+            /** Ocrconfidence */
+            ocrConfidence: number | null;
+            /** Clarificationquestion */
+            clarificationQuestion: string | null;
+            /** Lineitems */
+            lineItems: components["schemas"]["ClaimLineItemCamelOut"][];
+            /** Documents */
+            documents: components["schemas"]["ClaimDocumentCamelOut"][];
+            /** Extractedfields */
+            extractedFields: components["schemas"]["ExtractedFieldCamelOut"][];
         };
         /**
          * ClaimDetailOut
@@ -844,6 +1366,30 @@ export interface components {
             extracted_records?: components["schemas"]["ExtractedDataOut"][];
         };
         /**
+         * ClaimDocumentCamelOut
+         * @description Document metadata serialized in frontend ClaimDocumentSchema format.
+         */
+        ClaimDocumentCamelOut: {
+            /** Id */
+            id: string;
+            /** Claimid */
+            claimId: string;
+            /** Filename */
+            filename: string;
+            /** Contenttype */
+            contentType: string;
+            /** Sizebytes */
+            sizeBytes: number;
+            /** Sha256Checksum */
+            sha256Checksum: string;
+            /** Storagekey */
+            storageKey: string;
+            /** Documenttype */
+            documentType: string;
+            /** Createdat */
+            createdAt: string;
+        };
+        /**
          * ClaimDocumentOut
          * @description Metadata for a claim attachment stored in S3/local object storage.
          */
@@ -874,6 +1420,24 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+        };
+        /**
+         * ClaimLineItemCamelOut
+         * @description Line item serialized in frontend ClaimDetailSchema format.
+         */
+        ClaimLineItemCamelOut: {
+            /** Id */
+            id: string;
+            /** Description */
+            description: string;
+            /** Quantity */
+            quantity: number;
+            /** Unitprice */
+            unitPrice: number;
+            /** Amount */
+            amount: number;
+            /** Category */
+            category: string | null;
         };
         /**
          * ClaimLineItemIn
@@ -928,6 +1492,8 @@ export interface components {
             limit: number;
             /** Offset */
             offset: number;
+            /** Next Cursor */
+            next_cursor?: string | null;
         };
         /**
          * ClaimProcessingResultOut
@@ -959,6 +1525,35 @@ export interface components {
             trace?: {
                 [key: string]: unknown;
             }[];
+        };
+        /**
+         * ClaimResumeIn
+         * @description CamelCase manual correction & resume request body matching BACKEND_GAPS.md.
+         */
+        ClaimResumeIn: {
+            /** Vendorname */
+            vendorName?: string | null;
+            /** Invoicenumber */
+            invoiceNumber?: string | null;
+            /** Invoicedate */
+            invoiceDate?: string | null;
+            /** Currency */
+            currency?: string | null;
+            /** Subtotal */
+            subtotal?: number | string | null;
+            /** Taxamount */
+            taxAmount?: number | string | null;
+            /** Totalamount */
+            totalAmount?: number | string | null;
+            /** Category */
+            category?: string | null;
+            /** Notes */
+            notes?: string | null;
+            /**
+             * Requeueprocessing
+             * @default true
+             */
+            requeueProcessing: boolean;
         };
         /**
          * ClaimStatus
@@ -1009,11 +1604,76 @@ export interface components {
             updated_at: string;
         };
         /**
+         * ClaimTraceCamelOut
+         * @description Execution trace envelope matching ClaimTraceSchema in BACKEND_GAPS.md.
+         */
+        ClaimTraceCamelOut: {
+            /** Claimid */
+            claimId: string;
+            /** Threadid */
+            threadId: string;
+            /** Totaldurationms */
+            totalDurationMs: number;
+            /** Totaltokens */
+            totalTokens: number;
+            /** Totalcostinr */
+            totalCostInr: number;
+            /** Steps */
+            steps: components["schemas"]["TraceStepCamelOut"][];
+        };
+        /**
+         * ClarificationReplyIn
+         * @description Employee clarification reply request matching ClarificationReplyInSchema.
+         */
+        ClarificationReplyIn: {
+            /** Message */
+            message: string;
+            /** Documentids */
+            documentIds?: string[];
+        };
+        /**
          * DocumentType
          * @description Supported expense claim upload categories.
          * @enum {string}
          */
         DocumentType: "invoice" | "reimbursement_form" | "supporting";
+        /**
+         * EvalRunCamelOut
+         * @description Persisted evaluation benchmark snapshot matching frontend `EvalResultSchema`.
+         */
+        EvalRunCamelOut: {
+            /** Id */
+            id: string;
+            /** Datasetname */
+            datasetName: string;
+            /** Rundate */
+            runDate: string;
+            /** Duplicateprecision */
+            duplicatePrecision: number;
+            /** Duplicaterecall */
+            duplicateRecall: number;
+            /** Routingaccuracy */
+            routingAccuracy: number;
+            /** Medianlatencysec */
+            medianLatencySec: number;
+            /** Costperclaiminr */
+            costPerClaimInr: number;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "idle" | "running" | "completed" | "failed";
+            /** Progresspercent */
+            progressPercent: number;
+        };
+        /**
+         * EvaluationRunIn
+         * @description Optional request payload for `POST /api/v1/insights/evaluations/run`.
+         */
+        EvaluationRunIn: {
+            /** Datasetname */
+            datasetName?: string | null;
+        };
         /**
          * ExtractedDataOut
          * @description OCR and normalization result persisted for a claim.
@@ -1048,19 +1708,176 @@ export interface components {
             created_at: string;
         };
         /**
+         * ExtractedFieldCamelOut
+         * @description Per-field extracted value, confidence, and bbox matching ExtractedFieldSchema.
+         */
+        ExtractedFieldCamelOut: {
+            /** Key */
+            key: string;
+            /** Label */
+            label: string;
+            /** Value */
+            value: string | null;
+            /** Confidence */
+            confidence: number;
+            bbox: components["schemas"]["BBoxCamelOut"] | null;
+            /**
+             * Required
+             * @default true
+             */
+            required: boolean;
+        };
+        /**
+         * FailureSimulationConfigIn
+         * @description Request body for `PUT /api/v1/ops/failure-simulation`.
+         */
+        FailureSimulationConfigIn: {
+            /** Enabled */
+            enabled: boolean;
+            /**
+             * Agent
+             * @enum {string}
+             */
+            agent: "validation" | "duplicate" | "policy_rag" | "synthesis";
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "transient" | "http_500" | "timeout";
+        };
+        /**
+         * FailureSimulationConfigOut
+         * @description Response model for `GET` and `PUT /api/v1/ops/failure-simulation`.
+         */
+        FailureSimulationConfigOut: {
+            /** Enabled */
+            enabled: boolean;
+            /**
+             * Agent
+             * @enum {string}
+             */
+            agent: "validation" | "duplicate" | "policy_rag" | "synthesis";
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "transient" | "http_500" | "timeout";
+        };
+        /**
          * FindingSeverity
          * @description Severity of structured audit findings.
          * @enum {string}
          */
         FindingSeverity: "info" | "warning" | "violation" | "critical";
+        /**
+         * FlaggedSeriesPointOut
+         * @description Daily flagged-rate time series bucket for Insights chart.
+         */
+        FlaggedSeriesPointOut: {
+            /** Date */
+            date: string;
+            /** Flaggedrate */
+            flaggedRate: number;
+            /** Totalclaims */
+            totalClaims: number;
+        };
         /** HTTPValidationError */
         HTTPValidationError: {
             /** Detail */
             detail?: components["schemas"]["ValidationError"][];
         };
         /**
+         * InsightsMetricsOut
+         * @description Aggregate audit KPIs matching frontend `MetricSchema`.
+         */
+        InsightsMetricsOut: {
+            /** Claimsaudited */
+            claimsAudited: number;
+            /** Flaggedrate */
+            flaggedRate: number;
+            /** Duplicatescaught */
+            duplicatesCaught: number;
+            /** Humanagreementrate */
+            humanAgreementRate: number;
+            /** Medianlatencysec */
+            medianLatencySec: number;
+            /** Costperclaiminr */
+            costPerClaimInr: number;
+            /** Flaggedseries */
+            flaggedSeries: components["schemas"]["FlaggedSeriesPointOut"][];
+        };
+        /**
+         * InsightsSnapshotCamelOut
+         * @description Combined Insights response matching frontend `InsightsSnapshotSchema`.
+         */
+        InsightsSnapshotCamelOut: {
+            metrics: components["schemas"]["InsightsMetricsOut"];
+            latestEval: components["schemas"]["EvalRunCamelOut"];
+        };
+        /**
+         * JobCamelOut
+         * @description Frontend JobSchema-compatible representation of a background worker job.
+         */
+        JobCamelOut: {
+            /** Id */
+            id: string;
+            /**
+             * Jobtype
+             * @enum {string}
+             */
+            jobType: "claim_processing" | "policy_ingestion";
+            /** Targetid */
+            targetId: string;
+            /** Targetlabel */
+            targetLabel: string;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "queued" | "running" | "completed" | "retrying" | "failed";
+            /** Attempts */
+            attempts: number;
+            /** Maxretries */
+            maxRetries: number;
+            /** Error */
+            error?: string | null;
+            /** Agent */
+            agent?: string | null;
+            /** Latencyms */
+            latencyMs: number;
+            /** Tokens */
+            tokens: number;
+            /** Costinr */
+            costInr: number;
+            /** Usedfallback */
+            usedFallback: boolean;
+            /** Createdat */
+            createdAt: string;
+            /** Updatedat */
+            updatedAt: string;
+        };
+        /**
+         * JobsListCamelOut
+         * @description Response envelope for `GET /api/v1/ops/jobs`.
+         */
+        JobsListCamelOut: {
+            /** Items */
+            items: components["schemas"]["JobCamelOut"][];
+        };
+        /**
+         * LogoutOut
+         * @description Logout confirmation response.
+         */
+        LogoutOut: {
+            /**
+             * Status
+             * @default logged_out
+             */
+            status: string;
+        };
+        /**
          * ManualCorrectionIn
-         * @description Manual correction submitted for claims failing Extraction Quality Gate (Section 6).
+         * @description Manual correction submitted for claims failing Extraction Quality Gate.
          */
         ManualCorrectionIn: {
             /** Vendor Name */
@@ -1104,10 +1921,14 @@ export interface components {
             recipient_id: string;
             /** Claim Id */
             claim_id: string | null;
+            /** Claim Number */
+            claim_number?: string | null;
             /** Event Type */
             event_type: string;
             /** Message */
             message: string;
+            /** Question */
+            question?: string | null;
             /** Is Read */
             is_read: boolean;
             /**
@@ -1180,6 +2001,32 @@ export interface components {
             created_at: string;
         };
         /**
+         * PolicyCitationCamelOut
+         * @description Citation reference matching PolicyCitationSchema in BACKEND_GAPS.md.
+         */
+        PolicyCitationCamelOut: {
+            /** Policyid */
+            policyId: string;
+            /** Document */
+            document: string;
+            /** Section */
+            section: string;
+            /** Page */
+            page: number;
+            /** Version */
+            version: string;
+            /** Effectivedate */
+            effectiveDate: string;
+            /** Excerpt */
+            excerpt: string;
+            /** Citedspan */
+            citedSpan?: string | null;
+            /** Chunkid */
+            chunkId?: string | null;
+            /** Inforceonclaimdate */
+            inForceOnClaimDate?: boolean | null;
+        };
+        /**
          * PolicyIndexChunksIn
          * @description Batch of policy chunks to persist and index in FAISS.
          */
@@ -1233,6 +2080,13 @@ export interface components {
             /** Is Active */
             is_active: boolean;
             status: components["schemas"]["PolicyStatus"];
+            /**
+             * Ingestion Stage
+             * @default uploaded
+             */
+            ingestion_stage: string;
+            /** Ingestion Error */
+            ingestion_error?: string | null;
             /** Storage Key */
             storage_key: string;
             /** Filename */
@@ -1451,14 +2305,41 @@ export interface components {
          */
         ReviewAction: "approve" | "reject" | "request_clarification" | "escalate" | "manual_correction";
         /**
+         * ReviewDecisionCamelOut
+         * @description CamelCase review decision matching ReviewDecisionOutSchema in BACKEND_GAPS.md.
+         */
+        ReviewDecisionCamelOut: {
+            /** Id */
+            id: string;
+            /** Claimid */
+            claimId: string;
+            /** Reviewerid */
+            reviewerId: string;
+            /** Reviewername */
+            reviewerName?: string | null;
+            action: components["schemas"]["ReviewAction"];
+            previousStatus: components["schemas"]["ClaimStatus"];
+            newStatus: components["schemas"]["ClaimStatus"];
+            /** Notes */
+            notes: string | null;
+            /** Correctedfields */
+            correctedFields: {
+                [key: string]: unknown;
+            } | null;
+            /** Createdat */
+            createdAt: string;
+        };
+        /**
          * ReviewDecisionIn
-         * @description Finance reviewer decision on a claim (Section 11).
+         * @description Finance reviewer decision on a claim.
          */
         ReviewDecisionIn: {
             /** @description approve, reject, request_clarification, or escalate */
             action: components["schemas"]["ReviewAction"];
             /** Notes */
             notes?: string | null;
+            /** Client Request Id */
+            client_request_id?: string | null;
         };
         /**
          * ReviewDecisionOut
@@ -1480,6 +2361,8 @@ export interface components {
              * Format: uuid
              */
             reviewer_id: string;
+            /** Reviewer Name */
+            reviewer_name?: string | null;
             action: components["schemas"]["ReviewAction"];
             previous_status: components["schemas"]["ClaimStatus"];
             new_status: components["schemas"]["ClaimStatus"];
@@ -1489,6 +2372,8 @@ export interface components {
             corrected_fields: {
                 [key: string]: unknown;
             } | null;
+            /** Client Request Id */
+            client_request_id?: string | null;
             /**
              * Created At
              * Format: date-time
@@ -1546,6 +2431,8 @@ export interface components {
             limit: number;
             /** Offset */
             offset: number;
+            /** Next Cursor */
+            next_cursor?: string | null;
         };
         /**
          * RiskLevel
@@ -1568,6 +2455,40 @@ export interface components {
             /** Expires In Seconds */
             expires_in_seconds: number;
             user: components["schemas"]["UserOut"];
+        };
+        /**
+         * TraceStepCamelOut
+         * @description Single step row matching TraceStepSchema in BACKEND_GAPS.md.
+         */
+        TraceStepCamelOut: {
+            /** Id */
+            id: string;
+            /** Agent */
+            agent: string;
+            /** Tool */
+            tool: string;
+            /** Startedat */
+            startedAt: string;
+            /** Durationms */
+            durationMs: number;
+            /** Tokensin */
+            tokensIn: number;
+            /** Tokensout */
+            tokensOut: number;
+            /** Retries */
+            retries: number;
+            /** Error */
+            error: string | null;
+            /** Model */
+            model: string | null;
+            /** Usedfallback */
+            usedFallback: boolean;
+            /** Parallelgroup */
+            parallelGroup?: string | null;
+            /** Inputpreview */
+            inputPreview?: string | null;
+            /** Outputpreview */
+            outputPreview?: string | null;
         };
         /**
          * UserLoginIn
@@ -1682,7 +2603,51 @@ export interface operations {
             };
         };
     };
+    healthz_check_api_v1_healthz_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: string;
+                    };
+                };
+            };
+        };
+    };
     readiness_check_api_v1_ready_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    readyz_check_api_v1_readyz_get: {
         parameters: {
             query?: never;
             header?: never;
@@ -1766,6 +2731,46 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    refresh_token_api_v1_auth_refresh_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TokenOut"];
+                };
+            };
+        };
+    };
+    logout_api_v1_auth_logout_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LogoutOut"];
                 };
             };
         };
@@ -1863,6 +2868,7 @@ export interface operations {
                 category?: string | null;
                 limit?: number;
                 offset?: number;
+                cursor?: string | null;
             };
             header?: never;
             path?: never;
@@ -1987,6 +2993,72 @@ export interface operations {
             };
         };
     };
+    get_claim_workflow_trace_api_v1_claims__claim_id__trace_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                claim_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClaimTraceCamelOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    stream_claim_events_api_v1_claims__claim_id__stream_get: {
+        parameters: {
+            query?: {
+                after_seq?: number | null;
+            };
+            header?: {
+                "Last-Event-ID"?: string | null;
+            };
+            path: {
+                claim_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     process_claim_now_api_v1_claims__claim_id__process_post: {
         parameters: {
             query?: never;
@@ -2005,6 +3077,144 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ClaimProcessingResultOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resume_claim_after_correction_api_v1_claims__claim_id__resume_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                claim_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClaimResumeIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClaimDetailCamelOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submit_clarification_reply_api_v1_claims__claim_id__clarification_reply_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                claim_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ClarificationReplyIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClaimDetailCamelOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_claim_chat_history_api_v1_claims__claim_id__chat_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                claim_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatHistoryCamelOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_claim_chat_message_api_v1_claims__claim_id__chat_post: {
+        parameters: {
+            query?: {
+                stream?: boolean;
+            };
+            header?: never;
+            path: {
+                claim_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AskWhyIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AskWhyResponseCamelOut"];
                 };
             };
             /** @description Validation Error */
@@ -2090,6 +3300,7 @@ export interface operations {
                 status?: components["schemas"]["ClaimStatus"] | null;
                 limit?: number;
                 offset?: number;
+                cursor?: string | null;
             };
             header?: never;
             path?: never;
@@ -2120,7 +3331,9 @@ export interface operations {
     submit_review_decision_api_v1_reviews_claims__claim_id__decision_post: {
         parameters: {
             query?: never;
-            header?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+            };
             path: {
                 claim_id: string;
             };
@@ -2139,6 +3352,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ReviewDecisionOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    batch_approve_claims_api_v1_reviews_batch_approve_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                "Idempotency-Key"?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BatchApproveIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BatchApproveOut"];
                 };
             };
             /** @description Validation Error */
@@ -2652,6 +3900,7 @@ export interface operations {
                 event_type?: string | null;
                 limit?: number;
                 offset?: number;
+                cursor?: string | null;
             };
             header?: never;
             path?: never;
@@ -2666,6 +3915,226 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AuditEventOut"][];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    verify_audit_chain_api_v1_audit_verify_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AuditChainVerifyOut"];
+                };
+            };
+        };
+    };
+    export_audit_events_csv_api_v1_audit_export_csv_get: {
+        parameters: {
+            query?: {
+                claim_id?: string | null;
+                event_type?: string | null;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_insights_snapshot_api_v1_insights_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["InsightsSnapshotCamelOut"];
+                };
+            };
+        };
+    };
+    run_evaluation_benchmark_api_v1_insights_evaluations_run_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["EvaluationRunIn"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["EvalRunCamelOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_ops_jobs_api_v1_ops_jobs_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobsListCamelOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    retry_ops_job_api_v1_ops_jobs__job_id__retry_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobCamelOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_failure_simulation_api_v1_ops_failure_simulation_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FailureSimulationConfigOut"];
+                };
+            };
+        };
+    };
+    update_failure_simulation_api_v1_ops_failure_simulation_put: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FailureSimulationConfigIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["FailureSimulationConfigOut"];
                 };
             };
             /** @description Validation Error */

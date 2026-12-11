@@ -174,14 +174,26 @@ export function mapClaimDetail(raw: BackendClaimDetail): ClaimDetail {
 
 function mapCitations(rawCitations: Record<string, unknown>[] | undefined): PolicyCitation[] {
   return (rawCitations ?? []).map((item) => ({
-    policyId: String(item.policy_id ?? ""),
+    policyId: String(item.policy_id ?? item.policyId ?? ""),
     document: String(item.policy_title ?? item.document ?? "Policy document"),
     section: String(item.section ?? "General"),
-    page: toNumber(item.page_number as number | string | undefined, 1),
+    page: toNumber((item.page_number ?? item.page) as number | string | undefined, 1),
     version: String(item.version ?? "1.0"),
-    effectiveDate: String(item.effective_date ?? ""),
+    effectiveDate: String(item.effective_date ?? item.effectiveDate ?? ""),
     excerpt: String(item.excerpt ?? item.content ?? ""),
-    chunkId: item.chunk_id ? String(item.chunk_id) : undefined,
+    citedSpan:
+      typeof (item.cited_span ?? item.citedSpan) === "string"
+        ? String(item.cited_span ?? item.citedSpan)
+        : undefined,
+    chunkId: item.chunk_id
+      ? String(item.chunk_id)
+      : item.chunkId
+        ? String(item.chunkId)
+        : undefined,
+    inForceOnClaimDate:
+      typeof (item.in_force_on_claim_date ?? item.inForceOnClaimDate) === "boolean"
+        ? Boolean(item.in_force_on_claim_date ?? item.inForceOnClaimDate)
+        : undefined,
   }));
 }
 
@@ -276,6 +288,7 @@ export function mapDecision(raw: BackendReviewDecision): ReviewDecisionOut {
     id: raw.id,
     claimId: raw.claim_id,
     reviewerId: raw.reviewer_id,
+    reviewerName: raw.reviewer_name ?? undefined,
     action: raw.action,
     previousStatus: raw.previous_status,
     newStatus: raw.new_status,
@@ -380,12 +393,14 @@ export function mapAuditEvent(raw: BackendAuditEvent): AuditEvent {
   return AuditEventSchema.parse({
     id: raw.id,
     claimId: raw.claim_id,
+    claimNumber: raw.claim_number ?? null,
     actorId: raw.actor_id,
+    actorName: raw.actor_name ?? null,
     actorType: raw.actor_type,
     eventType: raw.event_type,
     payload: raw.payload ?? {},
-    hash: "unverified",
-    prevHash: "unverified",
+    hash: raw.hash ?? "unverified",
+    prevHash: raw.prev_hash ?? "unverified",
     createdAt: raw.created_at,
   });
 }
@@ -395,8 +410,10 @@ export function mapNotification(raw: BackendNotification): Notification {
     id: raw.id,
     recipientId: raw.recipient_id,
     claimId: raw.claim_id,
+    claimNumber: raw.claim_number ?? null,
     eventType: raw.event_type,
     message: raw.message,
+    question: raw.question ?? null,
     isRead: raw.is_read,
     createdAt: raw.created_at,
   });

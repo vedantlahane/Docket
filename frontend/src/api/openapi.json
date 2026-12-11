@@ -32,6 +32,32 @@
         }
       }
     },
+    "/api/v1/healthz": {
+      "get": {
+        "tags": [
+          "Health"
+        ],
+        "summary": "Healthz Check",
+        "description": "Standard Kubernetes/compose liveness probe.",
+        "operationId": "healthz_check_api_v1_healthz_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object",
+                  "title": "Response Healthz Check Api V1 Healthz Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/ready": {
       "get": {
         "tags": [
@@ -49,6 +75,30 @@
                   "additionalProperties": true,
                   "type": "object",
                   "title": "Response Readiness Check Api V1 Ready Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/readyz": {
+      "get": {
+        "tags": [
+          "Health"
+        ],
+        "summary": "Readyz Check",
+        "description": "Readiness probe verifying database, storage, queue, FAISS, and cached LLM reachability.",
+        "operationId": "readyz_check_api_v1_readyz_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "additionalProperties": true,
+                  "type": "object",
+                  "title": "Response Readyz Check Api V1 Readyz Get"
                 }
               }
             }
@@ -104,7 +154,7 @@
           "Auth & RBAC"
         ],
         "summary": "Login",
-        "description": "Authenticate user credentials and return a JWT access token.",
+        "description": "Authenticate credentials, return JWT access token, and set rotating httpOnly refresh cookie.",
         "operationId": "login_api_v1_auth_login_post",
         "requestBody": {
           "content": {
@@ -133,6 +183,50 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/refresh": {
+      "post": {
+        "tags": [
+          "Auth & RBAC"
+        ],
+        "summary": "Refresh Token",
+        "description": "Rotate the httpOnly refresh cookie (requires matching double-submit CSRF token).",
+        "operationId": "refresh_token_api_v1_auth_refresh_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/logout": {
+      "post": {
+        "tags": [
+          "Auth & RBAC"
+        ],
+        "summary": "Logout",
+        "description": "Revoke refresh token family and clear auth cookies (requires CSRF token).",
+        "operationId": "logout_api_v1_auth_logout_post",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogoutOut"
                 }
               }
             }
@@ -387,6 +481,22 @@
               "default": 0,
               "title": "Offset"
             }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
           }
         ],
         "responses": {
@@ -515,6 +625,130 @@
         }
       }
     },
+    "/api/v1/claims/{claim_id}/trace": {
+      "get": {
+        "tags": [
+          "Claims"
+        ],
+        "summary": "Get Claim Workflow Trace",
+        "description": "Return structured per-step execution trace (redacted raw previews restricted to Reviewer/Admin).",
+        "operationId": "get_claim_workflow_trace_api_v1_claims__claim_id__trace_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "claim_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Claim Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClaimTraceCamelOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/claims/{claim_id}/stream": {
+      "get": {
+        "tags": [
+          "Claims"
+        ],
+        "summary": "Stream Claim Events",
+        "description": "Stream ordered workflow SSE events from DB in short polling sessions with Last-Event-ID replay.",
+        "operationId": "stream_claim_events_api_v1_claims__claim_id__stream_get",
+        "parameters": [
+          {
+            "name": "claim_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Claim Id"
+            }
+          },
+          {
+            "name": "after_seq",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "After Seq"
+            }
+          },
+          {
+            "name": "Last-Event-ID",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Last-Event-Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/claims/{claim_id}/process": {
       "post": {
         "tags": [
@@ -547,6 +781,240 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ClaimProcessingResultOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/claims/{claim_id}/resume": {
+      "post": {
+        "tags": [
+          "Claims"
+        ],
+        "summary": "Resume Claim After Correction",
+        "description": "Persist manual field corrections and resume the paused LangGraph workflow from checkpoint.",
+        "operationId": "resume_claim_after_correction_api_v1_claims__claim_id__resume_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "claim_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Claim Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClaimResumeIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClaimDetailCamelOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/claims/{claim_id}/clarification-reply": {
+      "post": {
+        "tags": [
+          "Claims"
+        ],
+        "summary": "Submit Clarification Reply",
+        "description": "Persist employee clarification response & document refs and return claim to review queue.",
+        "operationId": "submit_clarification_reply_api_v1_claims__claim_id__clarification_reply_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "claim_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Claim Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClarificationReplyIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClaimDetailCamelOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/claims/{claim_id}/chat": {
+      "get": {
+        "tags": [
+          "Claims"
+        ],
+        "summary": "Get Claim Chat History",
+        "description": "Return claim-scoped Ask-Why chat messages for the authenticated user.",
+        "operationId": "get_claim_chat_history_api_v1_claims__claim_id__chat_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "claim_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Claim Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatHistoryCamelOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "Claims"
+        ],
+        "summary": "Post Claim Chat Message",
+        "description": "Answer an Ask-Why question with verified policy citations, optional SSE streaming, and refusal fallback.",
+        "operationId": "post_claim_chat_message_api_v1_claims__claim_id__chat_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "claim_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Claim Id"
+            }
+          },
+          {
+            "name": "stream",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "boolean",
+              "default": false,
+              "title": "Stream"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AskWhyIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AskWhyResponseCamelOut"
                 }
               }
             }
@@ -722,6 +1190,22 @@
               "default": 0,
               "title": "Offset"
             }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
           }
         ],
         "responses": {
@@ -754,7 +1238,7 @@
           "Human Review"
         ],
         "summary": "Submit Review Decision",
-        "description": "Record a reviewer decision (Approve / Reject / Request Clarification / Escalate).",
+        "description": "Record an idempotent reviewer decision (Approve / Reject / Request Clarification / Escalate).",
         "operationId": "submit_review_decision_api_v1_reviews_claims__claim_id__decision_post",
         "security": [
           {
@@ -770,6 +1254,22 @@
               "type": "string",
               "format": "uuid",
               "title": "Claim Id"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
             }
           }
         ],
@@ -790,6 +1290,71 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ReviewDecisionOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/reviews/batch-approve": {
+      "post": {
+        "tags": [
+          "Human Review"
+        ],
+        "summary": "Batch Approve Claims",
+        "description": "Atomically approve multiple compliant claims in a single reviewer fast-lane action.",
+        "operationId": "batch_approve_claims_api_v1_reviews_batch_approve_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BatchApproveIn"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BatchApproveOut"
                 }
               }
             }
@@ -1789,6 +2354,22 @@
               "default": 0,
               "title": "Offset"
             }
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
           }
         ],
         "responses": {
@@ -1817,6 +2398,356 @@
             }
           }
         }
+      }
+    },
+    "/api/v1/audit/verify": {
+      "get": {
+        "tags": [
+          "Audit Trail"
+        ],
+        "summary": "Verify Audit Chain",
+        "description": "Recompute SHA-256 hash chain over all audit events and report integrity.",
+        "operationId": "verify_audit_chain_api_v1_audit_verify_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AuditChainVerifyOut"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/audit/export.csv": {
+      "get": {
+        "tags": [
+          "Audit Trail"
+        ],
+        "summary": "Export Audit Events Csv",
+        "description": "Export matching audit events as UTF-8 CSV (Reviewer or Admin only).",
+        "operationId": "export_audit_events_csv_api_v1_audit_export_csv_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "claim_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "uuid"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Claim Id"
+            }
+          },
+          {
+            "name": "event_type",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Event Type"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/insights": {
+      "get": {
+        "tags": [
+          "Insights & Evaluation"
+        ],
+        "summary": "Get Insights Snapshot",
+        "description": "Return live audit KPIs, flagged-rate time series, and latest evaluation snapshot (Reviewer/Admin).",
+        "operationId": "get_insights_snapshot_api_v1_insights_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InsightsSnapshotCamelOut"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/insights/evaluations/run": {
+      "post": {
+        "tags": [
+          "Insights & Evaluation"
+        ],
+        "summary": "Run Evaluation Benchmark",
+        "description": "Trigger benchmark evaluation run and persist results to PostgreSQL (Admin only).",
+        "operationId": "run_evaluation_benchmark_api_v1_insights_evaluations_run_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/EvaluationRunIn"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EvalRunCamelOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
+    "/api/v1/ops/jobs": {
+      "get": {
+        "tags": [
+          "Ops & Chaos"
+        ],
+        "summary": "List Ops Jobs",
+        "description": "List recent worker and DLQ jobs sorted newest first (Admin only).",
+        "operationId": "list_ops_jobs_api_v1_ops_jobs_get",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "maximum": 500,
+              "minimum": 1,
+              "default": 100,
+              "title": "Limit"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobsListCamelOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ops/jobs/{job_id}/retry": {
+      "post": {
+        "tags": [
+          "Ops & Chaos"
+        ],
+        "summary": "Retry Ops Job",
+        "description": "Resolve DLQ entry and re-enqueue a failed/retrying worker job (Admin only).",
+        "operationId": "retry_ops_job_api_v1_ops_jobs__job_id__retry_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Job Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobCamelOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/ops/failure-simulation": {
+      "get": {
+        "tags": [
+          "Ops & Chaos"
+        ],
+        "summary": "Get Failure Simulation",
+        "description": "Return current ephemeral chaos/failure simulation switch (Admin only).",
+        "operationId": "get_failure_simulation_api_v1_ops_failure_simulation_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FailureSimulationConfigOut"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      },
+      "put": {
+        "tags": [
+          "Ops & Chaos"
+        ],
+        "summary": "Update Failure Simulation",
+        "description": "Enable or disable ephemeral agent fault injection (Admin only, blocked in prod).",
+        "operationId": "update_failure_simulation_api_v1_ops_failure_simulation_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FailureSimulationConfigIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FailureSimulationConfigOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
       }
     },
     "/api/v1/worker/drain": {
@@ -2018,12 +2949,91 @@
         "title": "AgentType",
         "description": "Audit and orchestration agents in Sections 5, 7, and 9."
       },
+      "AskWhyIn": {
+        "properties": {
+          "question": {
+            "type": "string",
+            "maxLength": 1000,
+            "minLength": 1,
+            "title": "Question"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "question"
+        ],
+        "title": "AskWhyIn",
+        "description": "Ask-Why request body matching AskWhyInSchema."
+      },
+      "AskWhyResponseCamelOut": {
+        "properties": {
+          "message": {
+            "$ref": "#/components/schemas/ChatMessageCamelOut"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "message"
+        ],
+        "title": "AskWhyResponseCamelOut",
+        "description": "Response for POST /api/v1/claims/{claim_id}/chat matching AskWhyResponseSchema."
+      },
+      "AuditChainVerifyOut": {
+        "properties": {
+          "intact": {
+            "type": "boolean",
+            "title": "Intact"
+          },
+          "checkedCount": {
+            "type": "integer",
+            "title": "Checkedcount"
+          },
+          "brokenEventId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brokeneventid"
+          },
+          "brokenReason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Brokenreason"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "intact",
+          "checkedCount",
+          "brokenEventId",
+          "brokenReason"
+        ],
+        "title": "AuditChainVerifyOut",
+        "description": "Hash-chain verification summary matching BACKEND_GAPS.md camelCase contract."
+      },
       "AuditEventOut": {
         "properties": {
           "id": {
             "type": "string",
             "format": "uuid",
             "title": "Id"
+          },
+          "seq": {
+            "type": "integer",
+            "title": "Seq"
           },
           "claim_id": {
             "anyOf": [
@@ -2037,6 +3047,17 @@
             ],
             "title": "Claim Id"
           },
+          "claim_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Claim Number"
+          },
           "actor_id": {
             "anyOf": [
               {
@@ -2048,6 +3069,17 @@
               }
             ],
             "title": "Actor Id"
+          },
+          "actor_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Actor Name"
           },
           "actor_type": {
             "$ref": "#/components/schemas/ActorType"
@@ -2061,6 +3093,14 @@
             "type": "object",
             "title": "Payload"
           },
+          "prev_hash": {
+            "type": "string",
+            "title": "Prev Hash"
+          },
+          "hash": {
+            "type": "string",
+            "title": "Hash"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -2070,15 +3110,133 @@
         "type": "object",
         "required": [
           "id",
+          "seq",
           "claim_id",
           "actor_id",
           "actor_type",
           "event_type",
           "payload",
+          "prev_hash",
+          "hash",
           "created_at"
         ],
         "title": "AuditEventOut",
         "description": "Append-only audit trail entry."
+      },
+      "BBoxCamelOut": {
+        "properties": {
+          "page": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page"
+          },
+          "x": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "X"
+          },
+          "y": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Y"
+          },
+          "width": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Width"
+          },
+          "height": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Height"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "page",
+          "x",
+          "y",
+          "width",
+          "height"
+        ],
+        "title": "BBoxCamelOut",
+        "description": "Normalized 0-1 bounding box coordinates matching BoundingBoxSchema."
+      },
+      "BatchApproveIn": {
+        "properties": {
+          "claimIds": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "minItems": 1,
+            "title": "Claimids"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 500
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "claimIds"
+        ],
+        "title": "BatchApproveIn",
+        "description": "Fast-lane batch approval request matching BatchApproveInSchema."
+      },
+      "BatchApproveOut": {
+        "properties": {
+          "approvedIds": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Approvedids"
+          },
+          "totalAmount": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Totalamount"
+          },
+          "currency": {
+            "type": "string",
+            "maxLength": 3,
+            "minLength": 3,
+            "title": "Currency"
+          },
+          "decisions": {
+            "items": {
+              "$ref": "#/components/schemas/ReviewDecisionCamelOut"
+            },
+            "type": "array",
+            "title": "Decisions"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "approvedIds",
+          "totalAmount",
+          "currency",
+          "decisions"
+        ],
+        "title": "BatchApproveOut",
+        "description": "Atomic fast-lane batch approval response matching BatchApproveOutSchema."
       },
       "Body_upload_claim_document_api_v1_claims__claim_id__documents_post": {
         "properties": {
@@ -2140,6 +3298,70 @@
           "file"
         ],
         "title": "Body_upload_policy_api_v1_policies_post"
+      },
+      "ChatHistoryCamelOut": {
+        "properties": {
+          "messages": {
+            "items": {
+              "$ref": "#/components/schemas/ChatMessageCamelOut"
+            },
+            "type": "array",
+            "title": "Messages"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "messages"
+        ],
+        "title": "ChatHistoryCamelOut",
+        "description": "Response for GET /api/v1/claims/{claim_id}/chat."
+      },
+      "ChatMessageCamelOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "claimId": {
+            "type": "string",
+            "title": "Claimid"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "user",
+              "assistant"
+            ],
+            "title": "Role"
+          },
+          "content": {
+            "type": "string",
+            "title": "Content"
+          },
+          "citations": {
+            "items": {
+              "$ref": "#/components/schemas/PolicyCitationCamelOut"
+            },
+            "type": "array",
+            "title": "Citations"
+          },
+          "createdAt": {
+            "type": "string",
+            "title": "Createdat"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "claimId",
+          "role",
+          "content",
+          "createdAt"
+        ],
+        "title": "ChatMessageCamelOut",
+        "description": "Persisted Ask-Why message matching ChatMessageSchema."
       },
       "ClaimCreateIn": {
         "properties": {
@@ -2263,6 +3485,288 @@
         ],
         "title": "ClaimCreateIn",
         "description": "Create claim request body."
+      },
+      "ClaimDetailCamelOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "claimNumber": {
+            "type": "string",
+            "title": "Claimnumber"
+          },
+          "submitterId": {
+            "type": "string",
+            "title": "Submitterid"
+          },
+          "submitterName": {
+            "type": "string",
+            "title": "Submittername"
+          },
+          "status": {
+            "$ref": "#/components/schemas/ClaimStatus"
+          },
+          "riskLevel": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RiskLevel"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "vendorName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vendorname"
+          },
+          "invoiceNumber": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invoicenumber"
+          },
+          "invoiceDate": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invoicedate"
+          },
+          "currency": {
+            "type": "string",
+            "title": "Currency"
+          },
+          "totalAmount": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Totalamount"
+          },
+          "category": {
+            "type": "string",
+            "title": "Category"
+          },
+          "aiSummary": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aisummary"
+          },
+          "aiConfidence": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aiconfidence"
+          },
+          "recommendedAction": {
+            "anyOf": [
+              {
+                "type": "string",
+                "enum": [
+                  "approve",
+                  "reject",
+                  "request_clarification",
+                  "escalate"
+                ]
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recommendedaction"
+          },
+          "verdict": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verdict"
+          },
+          "createdAt": {
+            "type": "string",
+            "title": "Createdat"
+          },
+          "updatedAt": {
+            "type": "string",
+            "title": "Updatedat"
+          },
+          "idempotencyKey": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Idempotencykey"
+          },
+          "subtotal": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Subtotal"
+          },
+          "taxAmount": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Taxamount"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "department": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Department"
+          },
+          "fingerprint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Fingerprint"
+          },
+          "passedQualityGate": {
+            "type": "boolean",
+            "title": "Passedqualitygate"
+          },
+          "missingFields": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "title": "Missingfields"
+          },
+          "ocrConfidence": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ocrconfidence"
+          },
+          "clarificationQuestion": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Clarificationquestion"
+          },
+          "lineItems": {
+            "items": {
+              "$ref": "#/components/schemas/ClaimLineItemCamelOut"
+            },
+            "type": "array",
+            "title": "Lineitems"
+          },
+          "documents": {
+            "items": {
+              "$ref": "#/components/schemas/ClaimDocumentCamelOut"
+            },
+            "type": "array",
+            "title": "Documents"
+          },
+          "extractedFields": {
+            "items": {
+              "$ref": "#/components/schemas/ExtractedFieldCamelOut"
+            },
+            "type": "array",
+            "title": "Extractedfields"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "claimNumber",
+          "submitterId",
+          "submitterName",
+          "status",
+          "riskLevel",
+          "vendorName",
+          "invoiceNumber",
+          "invoiceDate",
+          "currency",
+          "totalAmount",
+          "category",
+          "aiSummary",
+          "aiConfidence",
+          "recommendedAction",
+          "verdict",
+          "createdAt",
+          "updatedAt",
+          "idempotencyKey",
+          "subtotal",
+          "taxAmount",
+          "description",
+          "department",
+          "fingerprint",
+          "passedQualityGate",
+          "missingFields",
+          "ocrConfidence",
+          "clarificationQuestion",
+          "lineItems",
+          "documents",
+          "extractedFields"
+        ],
+        "title": "ClaimDetailCamelOut",
+        "description": "Full claim detail response matching ClaimDetailSchema in BACKEND_GAPS.md."
       },
       "ClaimDetailOut": {
         "properties": {
@@ -2436,6 +3940,62 @@
         "title": "ClaimDetailOut",
         "description": "Full claim representation including items, documents, and audit metadata."
       },
+      "ClaimDocumentCamelOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "claimId": {
+            "type": "string",
+            "title": "Claimid"
+          },
+          "filename": {
+            "type": "string",
+            "title": "Filename"
+          },
+          "contentType": {
+            "type": "string",
+            "title": "Contenttype"
+          },
+          "sizeBytes": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Sizebytes"
+          },
+          "sha256Checksum": {
+            "type": "string",
+            "title": "Sha256Checksum"
+          },
+          "storageKey": {
+            "type": "string",
+            "title": "Storagekey"
+          },
+          "documentType": {
+            "type": "string",
+            "title": "Documenttype"
+          },
+          "createdAt": {
+            "type": "string",
+            "title": "Createdat"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "claimId",
+          "filename",
+          "contentType",
+          "sizeBytes",
+          "sha256Checksum",
+          "storageKey",
+          "documentType",
+          "createdAt"
+        ],
+        "title": "ClaimDocumentCamelOut",
+        "description": "Document metadata serialized in frontend ClaimDocumentSchema format."
+      },
       "ClaimDocumentOut": {
         "properties": {
           "id": {
@@ -2491,6 +4051,56 @@
         ],
         "title": "ClaimDocumentOut",
         "description": "Metadata for a claim attachment stored in S3/local object storage."
+      },
+      "ClaimLineItemCamelOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "description": {
+            "type": "string",
+            "title": "Description"
+          },
+          "quantity": {
+            "type": "number",
+            "exclusiveMinimum": 0.0,
+            "title": "Quantity"
+          },
+          "unitPrice": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Unitprice"
+          },
+          "amount": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Amount"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "description",
+          "quantity",
+          "unitPrice",
+          "amount",
+          "category"
+        ],
+        "title": "ClaimLineItemCamelOut",
+        "description": "Line item serialized in frontend ClaimDetailSchema format."
       },
       "ClaimLineItemIn": {
         "properties": {
@@ -2626,6 +4236,17 @@
           "offset": {
             "type": "integer",
             "title": "Offset"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
           }
         },
         "type": "object",
@@ -2706,6 +4327,139 @@
         ],
         "title": "ClaimProcessingResultOut",
         "description": "Summary returned after processing a claim through the LangGraph pipeline."
+      },
+      "ClaimResumeIn": {
+        "properties": {
+          "vendorName": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 200
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vendorname"
+          },
+          "invoiceNumber": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 100
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invoicenumber"
+          },
+          "invoiceDate": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "date"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Invoicedate"
+          },
+          "currency": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 3,
+                "minLength": 3,
+                "pattern": "^[A-Z]{3}$"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Currency"
+          },
+          "subtotal": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Subtotal"
+          },
+          "taxAmount": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Taxamount"
+          },
+          "totalAmount": {
+            "anyOf": [
+              {
+                "type": "number",
+                "minimum": 0.0
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Totalamount"
+          },
+          "category": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 64,
+                "minLength": 1
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 2000
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "requeueProcessing": {
+            "type": "boolean",
+            "title": "Requeueprocessing",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "ClaimResumeIn",
+        "description": "CamelCase manual correction & resume request body matching BACKEND_GAPS.md."
       },
       "ClaimStatus": {
         "type": "string",
@@ -2829,6 +4583,77 @@
         "title": "ClaimSummaryOut",
         "description": "Compact claim view for lists and queues."
       },
+      "ClaimTraceCamelOut": {
+        "properties": {
+          "claimId": {
+            "type": "string",
+            "title": "Claimid"
+          },
+          "threadId": {
+            "type": "string",
+            "title": "Threadid"
+          },
+          "totalDurationMs": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Totaldurationms"
+          },
+          "totalTokens": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Totaltokens"
+          },
+          "totalCostInr": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Totalcostinr"
+          },
+          "steps": {
+            "items": {
+              "$ref": "#/components/schemas/TraceStepCamelOut"
+            },
+            "type": "array",
+            "title": "Steps"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "claimId",
+          "threadId",
+          "totalDurationMs",
+          "totalTokens",
+          "totalCostInr",
+          "steps"
+        ],
+        "title": "ClaimTraceCamelOut",
+        "description": "Execution trace envelope matching ClaimTraceSchema in BACKEND_GAPS.md."
+      },
+      "ClarificationReplyIn": {
+        "properties": {
+          "message": {
+            "type": "string",
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Message"
+          },
+          "documentIds": {
+            "items": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "type": "array",
+            "title": "Documentids"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "message"
+        ],
+        "title": "ClarificationReplyIn",
+        "description": "Employee clarification reply request matching ClarificationReplyInSchema."
+      },
       "DocumentType": {
         "type": "string",
         "enum": [
@@ -2838,6 +4663,101 @@
         ],
         "title": "DocumentType",
         "description": "Supported expense claim upload categories."
+      },
+      "EvalRunCamelOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "datasetName": {
+            "type": "string",
+            "title": "Datasetname"
+          },
+          "runDate": {
+            "type": "string",
+            "title": "Rundate"
+          },
+          "duplicatePrecision": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Duplicateprecision"
+          },
+          "duplicateRecall": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Duplicaterecall"
+          },
+          "routingAccuracy": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Routingaccuracy"
+          },
+          "medianLatencySec": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Medianlatencysec"
+          },
+          "costPerClaimInr": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Costperclaiminr"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "idle",
+              "running",
+              "completed",
+              "failed"
+            ],
+            "title": "Status"
+          },
+          "progressPercent": {
+            "type": "number",
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Progresspercent"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "datasetName",
+          "runDate",
+          "duplicatePrecision",
+          "duplicateRecall",
+          "routingAccuracy",
+          "medianLatencySec",
+          "costPerClaimInr",
+          "status",
+          "progressPercent"
+        ],
+        "title": "EvalRunCamelOut",
+        "description": "Persisted evaluation benchmark snapshot matching frontend `EvalResultSchema`."
+      },
+      "EvaluationRunIn": {
+        "properties": {
+          "datasetName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Datasetname"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "EvaluationRunIn",
+        "description": "Optional request payload for `POST /api/v1/insights/evaluations/run`."
       },
       "ExtractedDataOut": {
         "properties": {
@@ -2903,6 +4823,133 @@
         "title": "ExtractedDataOut",
         "description": "OCR and normalization result persisted for a claim."
       },
+      "ExtractedFieldCamelOut": {
+        "properties": {
+          "key": {
+            "type": "string",
+            "title": "Key"
+          },
+          "label": {
+            "type": "string",
+            "title": "Label"
+          },
+          "value": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Value"
+          },
+          "confidence": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Confidence"
+          },
+          "bbox": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BBoxCamelOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "required": {
+            "type": "boolean",
+            "title": "Required",
+            "default": true
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "key",
+          "label",
+          "value",
+          "confidence",
+          "bbox"
+        ],
+        "title": "ExtractedFieldCamelOut",
+        "description": "Per-field extracted value, confidence, and bbox matching ExtractedFieldSchema."
+      },
+      "FailureSimulationConfigIn": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "agent": {
+            "type": "string",
+            "enum": [
+              "validation",
+              "duplicate",
+              "policy_rag",
+              "synthesis"
+            ],
+            "title": "Agent"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "transient",
+              "http_500",
+              "timeout"
+            ],
+            "title": "Mode"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "enabled",
+          "agent",
+          "mode"
+        ],
+        "title": "FailureSimulationConfigIn",
+        "description": "Request body for `PUT /api/v1/ops/failure-simulation`."
+      },
+      "FailureSimulationConfigOut": {
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "title": "Enabled"
+          },
+          "agent": {
+            "type": "string",
+            "enum": [
+              "validation",
+              "duplicate",
+              "policy_rag",
+              "synthesis"
+            ],
+            "title": "Agent"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "transient",
+              "http_500",
+              "timeout"
+            ],
+            "title": "Mode"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "enabled",
+          "agent",
+          "mode"
+        ],
+        "title": "FailureSimulationConfigOut",
+        "description": "Response model for `GET` and `PUT /api/v1/ops/failure-simulation`."
+      },
       "FindingSeverity": {
         "type": "string",
         "enum": [
@@ -2913,6 +4960,34 @@
         ],
         "title": "FindingSeverity",
         "description": "Severity of structured audit findings."
+      },
+      "FlaggedSeriesPointOut": {
+        "properties": {
+          "date": {
+            "type": "string",
+            "title": "Date"
+          },
+          "flaggedRate": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Flaggedrate"
+          },
+          "totalClaims": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Totalclaims"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "date",
+          "flaggedRate",
+          "totalClaims"
+        ],
+        "title": "FlaggedSeriesPointOut",
+        "description": "Daily flagged-rate time series bucket for Insights chart."
       },
       "HTTPValidationError": {
         "properties": {
@@ -2926,6 +5001,223 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "InsightsMetricsOut": {
+        "properties": {
+          "claimsAudited": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Claimsaudited"
+          },
+          "flaggedRate": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Flaggedrate"
+          },
+          "duplicatesCaught": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Duplicatescaught"
+          },
+          "humanAgreementRate": {
+            "type": "number",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Humanagreementrate"
+          },
+          "medianLatencySec": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Medianlatencysec"
+          },
+          "costPerClaimInr": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Costperclaiminr"
+          },
+          "flaggedSeries": {
+            "items": {
+              "$ref": "#/components/schemas/FlaggedSeriesPointOut"
+            },
+            "type": "array",
+            "title": "Flaggedseries"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "claimsAudited",
+          "flaggedRate",
+          "duplicatesCaught",
+          "humanAgreementRate",
+          "medianLatencySec",
+          "costPerClaimInr",
+          "flaggedSeries"
+        ],
+        "title": "InsightsMetricsOut",
+        "description": "Aggregate audit KPIs matching frontend `MetricSchema`."
+      },
+      "InsightsSnapshotCamelOut": {
+        "properties": {
+          "metrics": {
+            "$ref": "#/components/schemas/InsightsMetricsOut"
+          },
+          "latestEval": {
+            "$ref": "#/components/schemas/EvalRunCamelOut"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "metrics",
+          "latestEval"
+        ],
+        "title": "InsightsSnapshotCamelOut",
+        "description": "Combined Insights response matching frontend `InsightsSnapshotSchema`."
+      },
+      "JobCamelOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "jobType": {
+            "type": "string",
+            "enum": [
+              "claim_processing",
+              "policy_ingestion"
+            ],
+            "title": "Jobtype"
+          },
+          "targetId": {
+            "type": "string",
+            "title": "Targetid"
+          },
+          "targetLabel": {
+            "type": "string",
+            "title": "Targetlabel"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "completed",
+              "retrying",
+              "failed"
+            ],
+            "title": "Status"
+          },
+          "attempts": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Attempts"
+          },
+          "maxRetries": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Maxretries"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "agent": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Agent"
+          },
+          "latencyMs": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Latencyms"
+          },
+          "tokens": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Tokens"
+          },
+          "costInr": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Costinr"
+          },
+          "usedFallback": {
+            "type": "boolean",
+            "title": "Usedfallback"
+          },
+          "createdAt": {
+            "type": "string",
+            "title": "Createdat"
+          },
+          "updatedAt": {
+            "type": "string",
+            "title": "Updatedat"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "jobType",
+          "targetId",
+          "targetLabel",
+          "status",
+          "attempts",
+          "maxRetries",
+          "latencyMs",
+          "tokens",
+          "costInr",
+          "usedFallback",
+          "createdAt",
+          "updatedAt"
+        ],
+        "title": "JobCamelOut",
+        "description": "Frontend JobSchema-compatible representation of a background worker job."
+      },
+      "JobsListCamelOut": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/JobCamelOut"
+            },
+            "type": "array",
+            "title": "Items"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "title": "JobsListCamelOut",
+        "description": "Response envelope for `GET /api/v1/ops/jobs`."
+      },
+      "LogoutOut": {
+        "properties": {
+          "status": {
+            "type": "string",
+            "title": "Status",
+            "default": "logged_out"
+          }
+        },
+        "type": "object",
+        "title": "LogoutOut",
+        "description": "Logout confirmation response."
       },
       "ManualCorrectionIn": {
         "properties": {
@@ -3057,7 +5349,7 @@
         },
         "type": "object",
         "title": "ManualCorrectionIn",
-        "description": "Manual correction submitted for claims failing Extraction Quality Gate (Section 6)."
+        "description": "Manual correction submitted for claims failing Extraction Quality Gate."
       },
       "NotificationOut": {
         "properties": {
@@ -3083,6 +5375,17 @@
             ],
             "title": "Claim Id"
           },
+          "claim_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Claim Number"
+          },
           "event_type": {
             "type": "string",
             "title": "Event Type"
@@ -3090,6 +5393,17 @@
           "message": {
             "type": "string",
             "title": "Message"
+          },
+          "question": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question"
           },
           "is_read": {
             "type": "boolean",
@@ -3221,6 +5535,85 @@
         "title": "PolicyChunkOut",
         "description": "Persisted policy chunk linked to a FAISS vector ID."
       },
+      "PolicyCitationCamelOut": {
+        "properties": {
+          "policyId": {
+            "type": "string",
+            "title": "Policyid"
+          },
+          "document": {
+            "type": "string",
+            "title": "Document"
+          },
+          "section": {
+            "type": "string",
+            "title": "Section"
+          },
+          "page": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Page"
+          },
+          "version": {
+            "type": "string",
+            "title": "Version"
+          },
+          "effectiveDate": {
+            "type": "string",
+            "title": "Effectivedate"
+          },
+          "excerpt": {
+            "type": "string",
+            "title": "Excerpt"
+          },
+          "citedSpan": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Citedspan"
+          },
+          "chunkId": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chunkid"
+          },
+          "inForceOnClaimDate": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inforceonclaimdate"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "policyId",
+          "document",
+          "section",
+          "page",
+          "version",
+          "effectiveDate",
+          "excerpt"
+        ],
+        "title": "PolicyCitationCamelOut",
+        "description": "Citation reference matching PolicyCitationSchema in BACKEND_GAPS.md."
+      },
       "PolicyIndexChunksIn": {
         "properties": {
           "chunks": {
@@ -3315,6 +5708,22 @@
           },
           "status": {
             "$ref": "#/components/schemas/PolicyStatus"
+          },
+          "ingestion_stage": {
+            "type": "string",
+            "title": "Ingestion Stage",
+            "default": "uploaded"
+          },
+          "ingestion_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ingestion Error"
           },
           "storage_key": {
             "type": "string",
@@ -3881,6 +6290,84 @@
         "title": "ReviewAction",
         "description": "Reviewer actions in Sections 6 and 11."
       },
+      "ReviewDecisionCamelOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "claimId": {
+            "type": "string",
+            "title": "Claimid"
+          },
+          "reviewerId": {
+            "type": "string",
+            "title": "Reviewerid"
+          },
+          "reviewerName": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewername"
+          },
+          "action": {
+            "$ref": "#/components/schemas/ReviewAction"
+          },
+          "previousStatus": {
+            "$ref": "#/components/schemas/ClaimStatus"
+          },
+          "newStatus": {
+            "$ref": "#/components/schemas/ClaimStatus"
+          },
+          "notes": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Notes"
+          },
+          "correctedFields": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Correctedfields"
+          },
+          "createdAt": {
+            "type": "string",
+            "title": "Createdat"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "claimId",
+          "reviewerId",
+          "action",
+          "previousStatus",
+          "newStatus",
+          "notes",
+          "correctedFields",
+          "createdAt"
+        ],
+        "title": "ReviewDecisionCamelOut",
+        "description": "CamelCase review decision matching ReviewDecisionOutSchema in BACKEND_GAPS.md."
+      },
       "ReviewDecisionIn": {
         "properties": {
           "action": {
@@ -3898,6 +6385,18 @@
               }
             ],
             "title": "Notes"
+          },
+          "client_request_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 128
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Request Id"
           }
         },
         "type": "object",
@@ -3905,7 +6404,7 @@
           "action"
         ],
         "title": "ReviewDecisionIn",
-        "description": "Finance reviewer decision on a claim (Section 11)."
+        "description": "Finance reviewer decision on a claim."
       },
       "ReviewDecisionOut": {
         "properties": {
@@ -3923,6 +6422,17 @@
             "type": "string",
             "format": "uuid",
             "title": "Reviewer Id"
+          },
+          "reviewer_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reviewer Name"
           },
           "action": {
             "$ref": "#/components/schemas/ReviewAction"
@@ -3955,6 +6465,17 @@
               }
             ],
             "title": "Corrected Fields"
+          },
+          "client_request_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Request Id"
           },
           "created_at": {
             "type": "string",
@@ -4077,6 +6598,17 @@
           "offset": {
             "type": "integer",
             "title": "Offset"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
           }
         },
         "type": "object",
@@ -4127,6 +6659,122 @@
         ],
         "title": "TokenOut",
         "description": "JWT bearer token response."
+      },
+      "TraceStepCamelOut": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "title": "Id"
+          },
+          "agent": {
+            "type": "string",
+            "title": "Agent"
+          },
+          "tool": {
+            "type": "string",
+            "title": "Tool"
+          },
+          "startedAt": {
+            "type": "string",
+            "title": "Startedat"
+          },
+          "durationMs": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Durationms"
+          },
+          "tokensIn": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Tokensin"
+          },
+          "tokensOut": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Tokensout"
+          },
+          "retries": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Retries"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "usedFallback": {
+            "type": "boolean",
+            "title": "Usedfallback"
+          },
+          "parallelGroup": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parallelgroup"
+          },
+          "inputPreview": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inputpreview"
+          },
+          "outputPreview": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Outputpreview"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "id",
+          "agent",
+          "tool",
+          "startedAt",
+          "durationMs",
+          "tokensIn",
+          "tokensOut",
+          "retries",
+          "error",
+          "model",
+          "usedFallback"
+        ],
+        "title": "TraceStepCamelOut",
+        "description": "Single step row matching TraceStepSchema in BACKEND_GAPS.md."
       },
       "UserLoginIn": {
         "properties": {

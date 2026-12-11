@@ -1,6 +1,7 @@
-import { apiClient, DocketApiError, parseErrorResponse } from "@/api/client";
+import { apiClient, parseErrorResponse } from "@/api/client";
 import type { ReviewsPort } from "@/api/ports";
 import { mapDecision, mapReviewQueue } from "@/api/real/mappers";
+import { BatchApproveOutSchema } from "@/api/schemas";
 
 export const realReviewsAdapter: ReviewsPort = {
   async listQueue(params) {
@@ -43,10 +44,16 @@ export const realReviewsAdapter: ReviewsPort = {
     return data.map(mapDecision);
   },
 
-  async batchApprove() {
-    throw new DocketApiError("Batch approval endpoint is not implemented on the backend.", {
-      status: 501,
-      code: "NOT_IMPLEMENTED",
+  async batchApprove(input) {
+    const { data, response } = await apiClient.POST("/api/v1/reviews/batch-approve", {
+      body: {
+        claimIds: input.claimIds,
+        notes: input.notes ?? null,
+      },
     });
+    if (!data) {
+      throw await parseErrorResponse(response);
+    }
+    return BatchApproveOutSchema.parse(data);
   },
 };
