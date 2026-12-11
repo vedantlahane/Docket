@@ -5,7 +5,7 @@ This runbook covers deploying Docket's container stack (`nginx`, `frontend`, `ap
 ## 1. Architecture & Persistence Summary
 
 - **Vector store**: **FAISS** (`FaissPolicyVectorStore`), persisted at `/app/data/faiss/policies.index` on the Docker named volume `docket_data`. If the FAISS index file is missing after container replacement, it is rebuilt from PostgreSQL `policy_chunks` metadata.
-- **Database**: PostgreSQL 16 (`postgres_data` named volume), schema managed via **Alembic** (`migrate` container runs `alembic upgrade head` before `api` and `worker` start).
+- **Database & Checkpointer**: PostgreSQL 16 (`postgres_data` named volume), schema managed via **Alembic** (`migrate` container runs `alembic upgrade head` before `api` and `worker` start). LangGraph uses `PostgresSaver` (`langgraph-checkpoint-postgres`), automatically creating and managing its `checkpoints`, `checkpoint_blobs`, `checkpoint_writes`, and `checkpoint_migrations` tables (ignored by `alembic check` in `alembic/env.py`).
 - **Queue & cache**: Redis 7 (`redis_data` volume, AOF enabled, `noeviction`) for claim processing, policy ingestion queues, and distributed auth rate-limiting.
 - **Object storage**: Private AWS S3 bucket accessed exclusively via the EC2 **IAM Instance Profile** (no static AWS access keys stored in `.env.prod`).
 - **Reverse proxy**: `nginx` terminates HTTP/HTTPS, serves the SPA (`frontend`), proxies `/api/` to `api:8000` (with SSE buffering disabled on `/stream` and `/chat`), and blocks public access to `/api/v1/metrics`, `/docs`, `/redoc`, and `/openapi.json`.
@@ -67,7 +67,7 @@ This runbook covers deploying Docket's container stack (`nginx`, `frontend`, `ap
 ## 5. Local vs EC2 Verification Checklist
 
 - **Verified locally (Windows, no Docker/Tesseract daemon)**:
-  - Unit, auth/RBAC, permission matrix, audit hash-chain & SQLite immutability trigger, idempotency, cursor pagination, SQLite Alembic round-trip, and Zod JSON Schema contract tests.
+  - Unit, auth/RBAC, permission matrix, audit hash-chain & SQLite immutability trigger, idempotency, cursor pagination, SQLite Alembic round-trip, deterministic routing table, interrupt/resume skipping OCR, parallel barrier & degraded `AgentFailure` fallback, async SSE replay (`Last-Event-ID`), redacted `/trace`, worker crash recovery, and Zod JSON Schema contract tests.
 - **Must verify on GitHub Actions & EC2 host**:
-  - `alembic upgrade/downgrade/upgrade` + `audit_events` immutability triggers against real `postgres:16-alpine` (configured in `.github/workflows/backend.yml`).
-  - `docker compose --env-file .env.prod up -d --build` image build, container healthchecks, nginx routing, S3 IAM role upload/download, and memory usage under load on `t3.large`.
+  - `alembic upgrade/downgrade/upgrade` + `audit_events` immutability triggers + cross-instance `PostgresSaver` interrupt/resume against real `postgres:16-alpine` (configured in `.github/workflows/backend.yml`).
+  - `docker compose --env-file .env.prod up -d --build` image build, container healthchecks, nginx SSE streaming (`proxy_buffering off` on `/stream`), S3 IAM role upload/download, and memory usage under load on `t3.large`.

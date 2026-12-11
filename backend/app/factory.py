@@ -5,7 +5,8 @@ from __future__ import annotations
 import re
 import time
 import uuid
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 
 from fastapi import FastAPI, Request, Response
@@ -216,6 +217,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     redoc_url = None if resolved_settings.app_env == "production" else "/redoc"
     openapi_url = None if resolved_settings.app_env == "production" else "/openapi.json"
 
+    container = build_runtime_container(resolved_settings)
+
+    @asynccontextmanager
+    async def _lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
+        try:
+            yield
+        finally:
+            container.orchestrator.close()
+
     app = FastAPI(
         title=resolved_settings.app_name,
         version="0.2.0",
@@ -223,6 +233,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         docs_url=docs_url,
         redoc_url=redoc_url,
         openapi_url=openapi_url,
+        lifespan=_lifespan,
     )
 
     if resolved_settings.cors_origins:
@@ -241,7 +252,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             ],
         )
 
-    container = build_runtime_container(resolved_settings)
     app.state.settings = container.settings
     app.state.engine = container.engine
     app.state.session_factory = container.session_factory

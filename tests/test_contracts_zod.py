@@ -237,6 +237,57 @@ def test_real_backend_responses_match_frontend_zod_contracts(
         },
     )
 
+    # 6. Direct B2 BACKEND_GAPS.md endpoints: /process -> /trace, /stream SSE, and /resume
+    proc = client.post(f"/api/v1/claims/{c['id']}/process", headers=employee_headers)
+    assert proc.status_code == 200
+
+    trace_resp = client.get(f"/api/v1/claims/{c['id']}/trace", headers=reviewer_headers)
+    assert trace_resp.status_code == 200
+    trace_json = trace_resp.json()
+    _validate_zod(schemas["ClaimTraceSchema"], trace_json)
+    _validate_zod(gap_endpoints["GET /api/v1/claims/{claim_id}/trace"]["responseSchema"], trace_json)
+
+    stream_resp = client.get(f"/api/v1/claims/{c['id']}/stream", headers=employee_headers)
+    assert stream_resp.status_code == 200
+    sse_events = [
+        json.loads(line.split(":", 1)[1].strip())
+        for line in stream_resp.text.splitlines()
+        if line.startswith("data:")
+    ]
+    assert len(sse_events) >= 1
+    for sse_payload in sse_events:
+        _validate_zod(schemas["ProcessingStatusEventSchema"], sse_payload)
+        _validate_zod(gap_endpoints["GET /api/v1/claims/{claim_id}/stream"]["responseSchema"], sse_payload)
+
+    # Incomplete claim pauses at quality gate, allowing submitter to call /resume
+    inc_resp = client.post(
+        "/api/v1/claims",
+        headers=employee_headers,
+        json={"currency": "USD", "total_amount": "0.00", "category": "meals", "enqueue_processing": False},
+    )
+    assert inc_resp.status_code == 201
+    inc_id = inc_resp.json()["id"]
+    assert client.post(f"/api/v1/claims/{inc_id}/process", headers=employee_headers).status_code == 200
+
+    resume_req = {
+        "vendorName": "Contract Cafe Updated",
+        "invoiceNumber": "CC-100-REV",
+        "invoiceDate": "2026-12-01",
+        "totalAmount": 45.0,
+        "notes": "Updated receipt metadata",
+        "requeueProcessing": True,
+    }
+    _validate_zod(gap_endpoints["POST /api/v1/claims/{claim_id}/resume"]["requestSchema"], resume_req)
+    resume_resp = client.post(
+        f"/api/v1/claims/{inc_id}/resume",
+        headers=employee_headers,
+        json=resume_req,
+    )
+    assert resume_resp.status_code == 200, resume_resp.text
+    resume_json = resume_resp.json()
+    _validate_zod(schemas["ClaimDetailSchema"], resume_json)
+    _validate_zod(gap_endpoints["POST /api/v1/claims/{claim_id}/resume"]["responseSchema"], resume_json)
+
 
 def test_seed_demo_script_is_idempotent_and_intact(tmp_path: Path) -> None:
     from backend.app.core.config import Settings

@@ -71,6 +71,7 @@ def test_postgres_alembic_roundtrip_and_audit_trigger(tmp_path: Path) -> None:
             database_url=pg_url,
             local_storage_dir=tmp_path / "pg_s3",
             faiss_index_path=tmp_path / "pg_faiss" / "policies.index",
+            llm_provider="fallback",
         )
     )
     with pg_app.state.session_factory() as db:
@@ -112,7 +113,57 @@ def test_postgres_alembic_roundtrip_and_audit_trigger(tmp_path: Path) -> None:
         assert verify.json()["intact"] is True
         assert verify.json()["checkedCount"] >= 3
 
-    engine = pg_app.state.engine
+        # Quality-gate interrupt on PostgresSaver, then resume from a brand-new app instance
+        incomplete = pg_client.post(
+            "/api/v1/claims",
+            headers=hdrs,
+            json={
+                "currency": "USD",
+                "total_amount": "0.00",
+                "category": "meals",
+                "enqueue_processing": False,
+            },
+        ).json()
+        p1 = pg_client.post(f"/api/v1/claims/{incomplete['id']}/process", headers=hdrs)
+        assert p1.status_code == 200
+        assert p1.json()["status"] == "needs_manual_correction"
+        assert pg_app.state.orchestrator.has_pending_interrupt(p1.json()["checkpoint_thread_id"])
+
+    pg_app.state.engine.dispose()
+
+    pg_app2 = create_app(
+        Settings(
+            app_env="test",
+            database_url=pg_url,
+            local_storage_dir=tmp_path / "pg_s3",
+            faiss_index_path=tmp_path / "pg_faiss" / "policies.index",
+            llm_provider="fallback",
+        )
+    )
+    with TestClient(pg_app2) as pg_client2:
+        login2 = pg_client2.post(
+            "/api/v1/auth/login",
+            json={"email": "pg.reviewer@example.com", "password": "Password123!"},
+        )
+        hdrs2 = {"Authorization": f"Bearer {login2.json()['access_token']}"}
+        resumed = pg_client2.post(
+            f"/api/v1/claims/{incomplete['id']}/resume",
+            headers=hdrs2,
+            json={
+                "vendorName": "PG Resumed Bistro",
+                "invoiceNumber": "PG-RES-1",
+                "invoiceDate": "2026-12-01",
+                "subtotal": "40.00",
+                "taxAmount": "4.00",
+                "totalAmount": "44.00",
+                "requeueProcessing": True,
+            },
+        )
+        assert resumed.status_code == 200
+        assert resumed.json()["passedQualityGate"] is True
+        assert resumed.json()["status"] == "compliant"
+
+    engine = pg_app2.state.engine
     with pytest.raises(DatabaseError), engine.begin() as conn:
         conn.execute(text("UPDATE audit_events SET event_type = 'tampered' WHERE seq = 1"))
     with pytest.raises(DatabaseError), engine.begin() as conn:

@@ -16,12 +16,13 @@ from backend.app.core.exceptions import (
     NotFoundError,
 )
 from backend.app.core.pagination import decode_time_uuid_cursor, encode_time_uuid_cursor
-from backend.app.db.models import Claim, ReviewDecision, User
+from backend.app.db.models import Claim, ExtractedField, ReviewDecision, User
 from backend.app.schemas.common import ActorType, ClaimStatus, ReviewAction, UserRole
 from backend.app.schemas.review import ManualCorrectionIn, ReviewDecisionIn
 from backend.app.services.audit_service import AuditService
 from backend.app.services.claim_service import compute_claim_fingerprint
 from backend.app.services.notification_service import NotificationService
+from backend.app.workflow.models import EXTRACTED_FIELD_LABELS
 
 REVIEW_QUEUE_STATUSES = (
     ClaimStatus.NEEDS_MANUAL_CORRECTION,
@@ -203,6 +204,32 @@ class ReviewService:
 
         if not corrected_fields:
             raise DomainValidationError("At least one corrected field must be supplied.")
+
+        existing_ef = {
+            ef.field_key: ef
+            for ef in db.scalars(select(ExtractedField).where(ExtractedField.claim_id == claim.id)).all()
+        }
+        for field_name, str_val in corrected_fields.items():
+            ef = existing_ef.get(field_name)
+            if ef is not None:
+                ef.value = str(str_val)
+                ef.confidence = 1.0
+                ef.source = "manual"
+                ef.corrected_by = actor.id
+            else:
+                db.add(
+                    ExtractedField(
+                        claim_id=claim.id,
+                        document_id=None,
+                        field_key=field_name,
+                        label=EXTRACTED_FIELD_LABELS.get(field_name, field_name),
+                        value=str(str_val),
+                        confidence=1.0,
+                        bbox_json=None,
+                        source="manual",
+                        corrected_by=actor.id,
+                    )
+                )
 
         claim.fingerprint = compute_claim_fingerprint(
             vendor_name=claim.vendor_name,

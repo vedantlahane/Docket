@@ -34,7 +34,10 @@ def test_settings(tmp_path: Path) -> Settings:
         max_upload_size_bytes=1024 * 64,  # 64 KB for fast oversized-upload tests
         queue_backend="memory",
         faiss_index_path=tmp_path / "faiss" / "policies.index",
+        embedding_backend="local_hash",
         embedding_dimension=384,
+        llm_provider="fallback",
+        llm_api_key=None,
     )
 
 

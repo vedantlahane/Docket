@@ -59,9 +59,11 @@ class ClaimService:
             select(Claim)
             .where(Claim.id == claim_id)
             .options(
+                selectinload(Claim.submitter),
                 selectinload(Claim.line_items),
                 selectinload(Claim.documents),
                 selectinload(Claim.extracted_records),
+                selectinload(Claim.extracted_fields),
             )
         )
         return db.scalar(stmt)

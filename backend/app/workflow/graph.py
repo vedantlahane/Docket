@@ -1,10 +1,12 @@
-"""LangGraph claim processing orchestrator with checkpoints, quality gate, and parallel agents."""
+"""LangGraph claim processing orchestrator with durable checkpoints, interrupt/resume, parallel barrier, and deterministic router."""
 
 from __future__ import annotations
 
 import operator
+import threading
 import time
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
@@ -12,13 +14,13 @@ from typing import Annotated, Any, TypedDict
 from uuid import UUID
 
 from langchain_core.runnables import RunnableConfig
-from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, START, StateGraph
+from langgraph.types import Command, interrupt
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload, sessionmaker
 
 from backend.app.adapters.embeddings import EmbeddingProvider
-from backend.app.adapters.llm import LLMProvider
+from backend.app.adapters.llm import AuditSynthesisOutput, LLMProvider
 from backend.app.adapters.ocr import OcrAdapter
 from backend.app.adapters.storage import ObjectStorageBackend
 from backend.app.adapters.vector_store import FaissPolicyVectorStore
@@ -27,8 +29,16 @@ from backend.app.agents.policy_rag_agent import run_policy_rag_agent
 from backend.app.agents.synthesis_agent import run_synthesis_agent
 from backend.app.agents.validation_agent import run_validation_agent
 from backend.app.core.config import Settings
-from backend.app.core.exceptions import InvalidStateTransitionError, NotFoundError
-from backend.app.db.models import AgentFinding, Claim, ExtractedData, ReviewDecision
+from backend.app.core.exceptions import InvalidStateTransitionError, NotFoundError, TransientProcessingError
+from backend.app.db.base import utcnow
+from backend.app.db.models import (
+    AgentFinding,
+    Claim,
+    DuplicateMatch,
+    ExtractedData,
+    ExtractedField,
+    ReviewDecision,
+)
 from backend.app.schemas.common import (
     ActorType,
     AgentType,
@@ -41,14 +51,30 @@ from backend.app.schemas.workflow import ClaimProcessingResultOut
 from backend.app.services.audit_service import AuditService
 from backend.app.services.claim_service import compute_claim_fingerprint
 from backend.app.services.notification_service import NotificationService
+from backend.app.workflow.checkpointer import build_checkpointer
+from backend.app.workflow.models import (
+    EXTRACTED_FIELD_LABELS,
+    AgentFailure,
+    AgentOutcome,
+    RoutingContext,
+)
+from backend.app.workflow.router import evaluate_routing_table
+from backend.app.workflow.telemetry import emit_workflow_event, record_agent_run
 
 TERMINAL_CLAIM_STATUSES = {ClaimStatus.APPROVED, ClaimStatus.REJECTED}
 
 
+def _merge_dict_reducer(left: dict[str, Any], right: dict[str, Any]) -> dict[str, Any]:
+    merged = dict(left or {})
+    merged.update(right or {})
+    return merged
+
+
 class ClaimWorkflowState(TypedDict):
-    """State persisted across LangGraph super-steps and checkpoints."""
+    """Typed workflow state persisted across LangGraph super-steps and checkpoints."""
 
     claim_id: str
+    thread_id: str
     claim_number: str
     claim_ctx: dict[str, Any]
     documents: list[dict[str, Any]]
@@ -58,6 +84,8 @@ class ClaimWorkflowState(TypedDict):
     confidence_score: float
     final_status: str
     risk_level: str | None
+    agent_outcomes: Annotated[dict[str, dict[str, Any]], _merge_dict_reducer]
+    agent_failures: list[dict[str, Any]]
     findings: Annotated[list[dict[str, Any]], operator.add]
     token_usage_entries: Annotated[list[dict[str, int]], operator.add]
     trace: Annotated[list[dict[str, Any]], operator.add]
@@ -132,22 +160,112 @@ def _aggregate_tokens(entries: list[dict[str, int]]) -> dict[str, int]:
     return totals
 
 
+def _upsert_extracted_fields(
+    db: Session,
+    *,
+    claim: Claim,
+    document_id: UUID | None,
+    avg_conf: float,
+    missing_set: set[str],
+    ocr_fields: dict[str, Any],
+) -> None:
+    existing = {
+        ef.field_key: ef
+        for ef in db.scalars(select(ExtractedField).where(ExtractedField.claim_id == claim.id)).all()
+    }
+    for key, label in EXTRACTED_FIELD_LABELS.items():
+        val_obj = getattr(claim, key, None)
+        val_str = (
+            val_obj.isoformat()
+            if isinstance(val_obj, date)
+            else (str(val_obj) if val_obj is not None else None)
+        )
+        ef = existing.get(key)
+        if ef is not None:
+            if ef.source == "manual":
+                continue
+            ef.value = val_str
+            ef.confidence = 0.0 if key in missing_set else round(avg_conf if key in ocr_fields else 0.9, 4)
+            if document_id is not None:
+                ef.document_id = document_id
+        else:
+            db.add(
+                ExtractedField(
+                    claim_id=claim.id,
+                    document_id=document_id,
+                    field_key=key,
+                    label=label,
+                    value=val_str,
+                    confidence=0.0
+                    if key in missing_set
+                    else round(avg_conf if key in ocr_fields else 0.9, 4),
+                    bbox_json=None,
+                    source="ocr" if key in ocr_fields else "claim_form",
+                )
+            )
+
+
 class ClaimWorkflowOrchestrator:
     """Compiles and executes Docket's LangGraph claim audit pipeline."""
 
     def __init__(self, runtime: WorkflowRuntime) -> None:
         self.runtime = runtime
-        self.checkpointer = MemorySaver()
+        self.checkpointer, self._pg_pool = build_checkpointer(runtime.settings.database_url)
+        self._agent_status_lock = threading.Lock()
+        self._live_agent_states: dict[str, dict[str, str]] = {}
         self.graph = self._build_graph()
+
+    def close(self) -> None:
+        """Close backing PostgresSaver pool cleanly when shutting down."""
+        if self._pg_pool is not None:
+            self._pg_pool.close()
+
+    def _init_live_agents(self, thread_id: str) -> dict[str, str]:
+        with self._agent_status_lock:
+            state = {"validation": "pending", "duplicate": "pending", "policy_rag": "pending"}
+            self._live_agent_states[thread_id] = state
+            return dict(state)
+
+    def _update_live_agent(self, thread_id: str, agent_key: str, status_val: str) -> dict[str, str]:
+        with self._agent_status_lock:
+            current = self._live_agent_states.setdefault(
+                thread_id,
+                {"validation": "pending", "duplicate": "pending", "policy_rag": "pending"},
+            )
+            current[agent_key] = status_val
+            return dict(current)
+
+    def has_pending_interrupt(self, thread_id: str | None) -> bool:
+        """Return True when the given thread is currently paused at a LangGraph interrupt."""
+        if not thread_id:
+            return False
+        try:
+            snap = self.graph.get_state({"configurable": {"thread_id": thread_id}})
+        except Exception:
+            return False
+        return bool(snap and snap.next)
 
     def _build_graph(self):
         runtime = self.runtime
         builder = StateGraph(ClaimWorkflowState)
 
         def retrieve_documents(state: ClaimWorkflowState, config: RunnableConfig) -> dict[str, Any]:
+            started_at = utcnow()
             t0 = time.perf_counter()
             doc_cache: dict[str, bytes] = config.get("configurable", {}).get("doc_cache", {})
             claim_uuid = UUID(state["claim_id"])
+            thread_id = state["thread_id"]
+            agents = self._init_live_agents(thread_id)
+
+            emit_workflow_event(
+                runtime.session_factory,
+                claim_id=claim_uuid,
+                stage="reading",
+                agents=agents,
+                max_retries=max(1, runtime.settings.max_job_retries),
+                message="Fetching claim metadata and documents from object storage.",
+            )
+
             with runtime.session_factory() as db:
                 claim = db.scalar(
                     select(Claim)
@@ -165,12 +283,13 @@ class ClaimWorkflowOrchestrator:
                     )
 
                 claim.status = ClaimStatus.PROCESSING
+                claim.checkpoint_thread_id = thread_id
                 AuditService.record_event(
                     db,
                     event_type="claim.processing_started",
                     actor_type=ActorType.WORKER,
                     claim_id=claim.id,
-                    payload={"claim_number": claim.claim_number},
+                    payload={"claim_number": claim.claim_number, "thread_id": thread_id},
                 )
                 db.commit()
 
@@ -191,6 +310,17 @@ class ClaimWorkflowOrchestrator:
                 claim_number = claim.claim_number
 
             elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
+            record_agent_run(
+                runtime.session_factory,
+                claim_id=claim_uuid,
+                thread_id=thread_id,
+                agent="workflow",
+                tool="fetch_from_s3",
+                started_at=started_at,
+                duration_ms=elapsed_ms,
+                input_data={"claim_id": str(claim_uuid)},
+                output_data={"documents_fetched": len(docs_meta)},
+            )
             return {
                 "claim_number": claim_number,
                 "claim_ctx": claim_ctx,
@@ -199,8 +329,11 @@ class ClaimWorkflowOrchestrator:
             }
 
         def ocr_extract(state: ClaimWorkflowState, config: RunnableConfig) -> dict[str, Any]:
+            started_at = utcnow()
             t0 = time.perf_counter()
             doc_cache: dict[str, bytes] = config.get("configurable", {}).get("doc_cache", {})
+            claim_uuid = UUID(state["claim_id"])
+            thread_id = state["thread_id"]
             results: list[dict[str, Any]] = []
             for doc in state.get("documents", []):
                 raw_bytes = doc_cache.get(doc["id"])
@@ -223,14 +356,27 @@ class ClaimWorkflowOrchestrator:
                     }
                 )
             elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
+            record_agent_run(
+                runtime.session_factory,
+                claim_id=claim_uuid,
+                thread_id=thread_id,
+                agent="ocr",
+                tool="ocr_extract",
+                started_at=started_at,
+                duration_ms=elapsed_ms,
+                input_data={"documents": [d["filename"] for d in state.get("documents", [])]},
+                output_data={"extracted_docs": len(results)},
+            )
             return {
                 "ocr_results": results,
                 "trace": [{"node": "ocr_extract", "duration_ms": elapsed_ms, "extracted_docs": len(results)}],
             }
 
         def normalize_and_check_confidence(state: ClaimWorkflowState) -> dict[str, Any]:
+            started_at = utcnow()
             t0 = time.perf_counter()
             claim_uuid = UUID(state["claim_id"])
+            thread_id = state["thread_id"]
             ocr_results = state.get("ocr_results", [])
 
             merged_ocr_fields: dict[str, Any] = {}
@@ -245,7 +391,6 @@ class ClaimWorkflowOrchestrator:
                 )
                 assert claim is not None
 
-                # Enrich missing claim fields using OCR output
                 if not claim.vendor_name and merged_ocr_fields.get("vendor_name"):
                     claim.vendor_name = str(merged_ocr_fields["vendor_name"]).strip()
                 if not claim.invoice_number and merged_ocr_fields.get("invoice_number"):
@@ -308,10 +453,19 @@ class ClaimWorkflowOrchestrator:
                     unreadable = False
 
                 if has_manual_correction and len(missing_fields) == 0:
-                    # Human correction resolves prior unreadable OCR scans once required fields are present
                     unreadable = False
+                    avg_conf = max(avg_conf, 0.9)
 
                 passed_gate = (len(missing_fields) == 0) and (not unreadable)
+                primary_doc_id = UUID(ocr_results[0]["document_id"]) if ocr_results else None
+                _upsert_extracted_fields(
+                    db,
+                    claim=claim,
+                    document_id=primary_doc_id,
+                    avg_conf=avg_conf,
+                    missing_set=set(missing_fields),
+                    ocr_fields=merged_ocr_fields,
+                )
 
                 if ocr_results:
                     for res in ocr_results:
@@ -341,6 +495,21 @@ class ClaimWorkflowOrchestrator:
                 db.commit()
 
             elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
+            record_agent_run(
+                runtime.session_factory,
+                claim_id=claim_uuid,
+                thread_id=thread_id,
+                agent="quality_gate",
+                tool="normalize_and_check_confidence",
+                started_at=started_at,
+                duration_ms=elapsed_ms,
+                input_data={"ocr_docs": len(ocr_results)},
+                output_data={
+                    "passed_quality_gate": passed_gate,
+                    "confidence_score": round(avg_conf, 4),
+                    "missing_fields": missing_fields,
+                },
+            )
             return {
                 "claim_ctx": updated_ctx,
                 "passed_quality_gate": passed_gate,
@@ -361,13 +530,17 @@ class ClaimWorkflowOrchestrator:
             return "start_parallel_analysis" if state["passed_quality_gate"] else "route_manual_correction"
 
         def route_manual_correction(state: ClaimWorkflowState) -> dict[str, Any]:
+            started_at = utcnow()
             t0 = time.perf_counter()
             claim_uuid = UUID(state["claim_id"])
+            thread_id = state["thread_id"]
             with runtime.session_factory() as db:
                 claim = db.get(Claim, claim_uuid)
                 assert claim is not None
                 claim.status = ClaimStatus.NEEDS_MANUAL_CORRECTION
                 claim.risk_level = RiskLevel.MEDIUM
+                claim.verdict = "Needs manual correction"
+                claim.recommended_action = "request_clarification"
 
                 AuditService.record_event(
                     db,
@@ -390,80 +563,454 @@ class ClaimWorkflowOrchestrator:
                 )
                 db.commit()
 
+            emit_workflow_event(
+                runtime.session_factory,
+                claim_id=claim_uuid,
+                stage="quality_gate",
+                agents=self._live_agent_states.get(
+                    thread_id, {"validation": "pending", "duplicate": "pending", "policy_rag": "pending"}
+                ),
+                max_retries=max(1, runtime.settings.max_job_retries),
+                claim_status=ClaimStatus.NEEDS_MANUAL_CORRECTION,
+                message="Quality gate paused workflow; waiting for manual field correction.",
+            )
             elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
+            record_agent_run(
+                runtime.session_factory,
+                claim_id=claim_uuid,
+                thread_id=thread_id,
+                agent="quality_gate",
+                tool="route_manual_correction",
+                started_at=started_at,
+                duration_ms=elapsed_ms,
+                output_data={"status": ClaimStatus.NEEDS_MANUAL_CORRECTION.value},
+            )
             return {
                 "final_status": ClaimStatus.NEEDS_MANUAL_CORRECTION.value,
                 "risk_level": RiskLevel.MEDIUM.value,
                 "trace": [{"node": "route_manual_correction", "duration_ms": elapsed_ms}],
             }
 
+        def wait_for_correction(state: ClaimWorkflowState) -> dict[str, Any]:
+            resume_payload = interrupt(
+                {
+                    "reason": "quality_gate_failed",
+                    "claim_id": state["claim_id"],
+                    "missing_fields": state["missing_fields"],
+                }
+            )
+            claim_uuid = UUID(state["claim_id"])
+            with runtime.session_factory() as db:
+                claim = db.get(Claim, claim_uuid)
+                if claim is not None:
+                    claim.status = ClaimStatus.PROCESSING
+                    db.commit()
+            return {
+                "final_status": ClaimStatus.PROCESSING.value,
+                "trace": [
+                    {"node": "wait_for_correction", "duration_ms": 0.0, "resume": bool(resume_payload)}
+                ],
+            }
+
         def start_parallel_analysis(state: ClaimWorkflowState) -> dict[str, Any]:
-            del state
+            claim_uuid = UUID(state["claim_id"])
+            thread_id = state["thread_id"]
+            agents = {
+                "validation": "running",
+                "duplicate": "running",
+                "policy_rag": "running",
+            }
+            with self._agent_status_lock:
+                self._live_agent_states[thread_id] = dict(agents)
+            emit_workflow_event(
+                runtime.session_factory,
+                claim_id=claim_uuid,
+                stage="checking",
+                agents=agents,
+                max_retries=max(1, runtime.settings.max_job_retries),
+                message="Running validation, duplicate detection, and policy RAG checks in parallel.",
+            )
             return {"trace": [{"node": "start_parallel_analysis", "duration_ms": 0.0}]}
 
-        def validation_agent(state: ClaimWorkflowState) -> dict[str, Any]:
+        def _execute_parallel_agent(
+            *,
+            state: ClaimWorkflowState,
+            agent_type: AgentType,
+            tool_name: str,
+            runner: Callable[[], tuple[list[dict[str, Any]], dict[str, int]]],
+        ) -> dict[str, Any]:
+            started_at = utcnow()
             t0 = time.perf_counter()
-            with runtime.session_factory() as db:
-                findings = run_validation_agent(
-                    db,
-                    claim_ctx=state["claim_ctx"],
-                    documents_count=len(state.get("documents", [])),
-                )
+            claim_uuid = UUID(state["claim_id"])
+            thread_id = state["thread_id"]
+            agent_key = agent_type.value
+            max_attempts = 1 + runtime.settings.worker_step_retries
+            retries = 0
+            last_exc: Exception | None = None
+
+            for attempt in range(1, max_attempts + 1):
+                try:
+                    findings, token_usage = runner()
+                    elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
+                    agents = self._update_live_agent(thread_id, agent_key, "done")
+                    emit_workflow_event(
+                        runtime.session_factory,
+                        claim_id=claim_uuid,
+                        stage="checking",
+                        agents=agents,
+                        retry_count=retries,
+                        max_retries=max(1, max_attempts - 1),
+                        message=f"Completed {agent_key} agent ({len(findings)} finding(s)).",
+                    )
+                    model_name = (
+                        runtime.settings.llm_model
+                        if agent_type == AgentType.POLICY_RAG and runtime.settings.llm_provider != "fallback"
+                        else "deterministic"
+                    )
+                    record_agent_run(
+                        runtime.session_factory,
+                        claim_id=claim_uuid,
+                        thread_id=thread_id,
+                        agent=agent_key,
+                        tool=tool_name,
+                        started_at=started_at,
+                        duration_ms=elapsed_ms,
+                        tokens_in=int(token_usage.get("prompt_tokens", 0)),
+                        tokens_out=int(token_usage.get("completion_tokens", 0)),
+                        retries=retries,
+                        model=model_name,
+                        parallel_group="parallel_checks",
+                        input_data={
+                            "claim_number": state.get("claim_number"),
+                            "category": state["claim_ctx"].get("category"),
+                        },
+                        output_data={"findings": len(findings)},
+                    )
+                    outcome = AgentOutcome(
+                        agent=agent_type,
+                        succeeded=True,
+                        findings=findings,
+                        token_usage=token_usage,
+                        duration_ms=elapsed_ms,
+                        retries=retries,
+                        model=model_name,
+                    )
+                    return {
+                        "agent_outcomes": {agent_key: outcome.model_dump(mode="json")},
+                        "trace": [
+                            {
+                                "node": f"{agent_key}_agent",
+                                "duration_ms": elapsed_ms,
+                                "findings": len(findings),
+                            }
+                        ],
+                    }
+                except TransientProcessingError as exc:
+                    last_exc = exc
+                    if attempt < max_attempts:
+                        retries += 1
+                        agents = self._update_live_agent(thread_id, agent_key, "retrying")
+                        emit_workflow_event(
+                            runtime.session_factory,
+                            claim_id=claim_uuid,
+                            stage="checking",
+                            agents=agents,
+                            retry_count=retries,
+                            max_retries=max(1, max_attempts - 1),
+                            message=f"Retrying {agent_key} agent (attempt {attempt + 1}/{max_attempts}).",
+                            error=str(exc),
+                        )
+                        continue
+                    break
+                except Exception as exc:
+                    last_exc = exc
+                    break
+
             elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
+            error_msg = str(last_exc) if last_exc is not None else "Unknown agent failure"
+            agents = self._update_live_agent(thread_id, agent_key, "failed")
+            emit_workflow_event(
+                runtime.session_factory,
+                claim_id=claim_uuid,
+                stage="checking",
+                agents=agents,
+                retry_count=retries,
+                max_retries=max(1, max_attempts - 1),
+                message=f"Agent {agent_key} failed; routing to degraded human review.",
+                error=error_msg,
+            )
+            failure = AgentFailure(
+                agent=agent_type,
+                error_type=type(last_exc).__name__ if last_exc is not None else "AgentError",
+                message=error_msg,
+                retryable=isinstance(last_exc, TransientProcessingError),
+            )
+            record_agent_run(
+                runtime.session_factory,
+                claim_id=claim_uuid,
+                thread_id=thread_id,
+                agent=agent_key,
+                tool=tool_name,
+                started_at=started_at,
+                duration_ms=elapsed_ms,
+                retries=retries,
+                error=error_msg,
+                used_fallback=True,
+                parallel_group="parallel_checks",
+                input_data={"claim_number": state.get("claim_number")},
+                output_data={"failed": True},
+            )
+            outcome = AgentOutcome(
+                agent=agent_type,
+                succeeded=False,
+                failure=failure,
+                duration_ms=elapsed_ms,
+                retries=retries,
+                used_fallback=True,
+            )
             return {
-                "findings": findings,
-                "trace": [{"node": "validation_agent", "duration_ms": elapsed_ms, "findings": len(findings)}],
+                "agent_outcomes": {agent_key: outcome.model_dump(mode="json")},
+                "trace": [
+                    {
+                        "node": f"{agent_key}_agent",
+                        "duration_ms": elapsed_ms,
+                        "findings": 0,
+                        "error": error_msg,
+                    }
+                ],
             }
+
+        def validation_agent(state: ClaimWorkflowState) -> dict[str, Any]:
+            def _run() -> tuple[list[dict[str, Any]], dict[str, int]]:
+                with runtime.session_factory() as db:
+                    res = run_validation_agent(
+                        db,
+                        claim_ctx=state["claim_ctx"],
+                        documents_count=len(state.get("documents", [])),
+                    )
+                return res, {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+
+            return _execute_parallel_agent(
+                state=state,
+                agent_type=AgentType.VALIDATION,
+                tool_name="validate_claim_and_rules",
+                runner=_run,
+            )
 
         def duplicate_agent(state: ClaimWorkflowState) -> dict[str, Any]:
-            t0 = time.perf_counter()
-            with runtime.session_factory() as db:
-                findings = run_duplicate_agent(db, claim_ctx=state["claim_ctx"])
-            elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
-            return {
-                "findings": findings,
-                "trace": [{"node": "duplicate_agent", "duration_ms": elapsed_ms, "findings": len(findings)}],
-            }
+            def _run() -> tuple[list[dict[str, Any]], dict[str, int]]:
+                with runtime.session_factory() as db:
+                    res = run_duplicate_agent(db, claim_ctx=state["claim_ctx"])
+                return res, {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+
+            return _execute_parallel_agent(
+                state=state,
+                agent_type=AgentType.DUPLICATE,
+                tool_name="search_fingerprints",
+                runner=_run,
+            )
 
         def policy_rag_agent(state: ClaimWorkflowState) -> dict[str, Any]:
+            def _run() -> tuple[list[dict[str, Any]], dict[str, int]]:
+                with runtime.session_factory() as db:
+                    return run_policy_rag_agent(
+                        db,
+                        claim_ctx=state["claim_ctx"],
+                        embedder=runtime.embedder,
+                        vector_store=runtime.vector_store,
+                        llm=runtime.llm,
+                    )
+
+            return _execute_parallel_agent(
+                state=state,
+                agent_type=AgentType.POLICY_RAG,
+                tool_name="retrieve_policy",
+                runner=_run,
+            )
+
+        def parallel_barrier(state: ClaimWorkflowState) -> dict[str, Any]:
+            started_at = utcnow()
             t0 = time.perf_counter()
-            with runtime.session_factory() as db:
-                findings, token_usage = run_policy_rag_agent(
-                    db,
-                    claim_ctx=state["claim_ctx"],
-                    embedder=runtime.embedder,
-                    vector_store=runtime.vector_store,
-                    llm=runtime.llm,
-                )
+            claim_uuid = UUID(state["claim_id"])
+            thread_id = state["thread_id"]
+            raw_outcomes = state.get("agent_outcomes") or {}
+
+            collected_findings: list[dict[str, Any]] = []
+            collected_tokens: list[dict[str, int]] = []
+            collected_failures: list[dict[str, Any]] = []
+            final_agent_states: dict[str, str] = {}
+
+            for branch_agent in (AgentType.VALIDATION, AgentType.DUPLICATE, AgentType.POLICY_RAG):
+                key = branch_agent.value
+                raw = raw_outcomes.get(key)
+                if raw is None:
+                    missing_fail = AgentFailure(
+                        agent=branch_agent,
+                        error_type="MissingBranchOutcome",
+                        message=f"Parallel branch '{key}' did not report an outcome.",
+                        retryable=False,
+                    )
+                    collected_failures.append(missing_fail.model_dump(mode="json"))
+                    final_agent_states[key] = "failed"
+                    continue
+                outcome = AgentOutcome.model_validate(raw)
+                collected_findings.extend(outcome.findings)
+                collected_tokens.append(outcome.token_usage)
+                if not outcome.succeeded and outcome.failure is not None:
+                    collected_failures.append(outcome.failure.model_dump(mode="json"))
+                    final_agent_states[key] = "failed"
+                else:
+                    final_agent_states[key] = "done"
+
+            emit_workflow_event(
+                runtime.session_factory,
+                claim_id=claim_uuid,
+                stage="deciding",
+                agents=final_agent_states,
+                max_retries=max(1, runtime.settings.max_job_retries),
+                message="All parallel agent checks collected; synthesizing deterministic route.",
+            )
             elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
+            record_agent_run(
+                runtime.session_factory,
+                claim_id=claim_uuid,
+                thread_id=thread_id,
+                agent="workflow",
+                tool="parallel_barrier",
+                started_at=started_at,
+                duration_ms=elapsed_ms,
+                input_data={"branches": sorted(raw_outcomes.keys())},
+                output_data={
+                    "findings_collected": len(collected_findings),
+                    "failures": len(collected_failures),
+                },
+            )
             return {
-                "findings": findings,
-                "token_usage_entries": [token_usage],
-                "trace": [{"node": "policy_rag_agent", "duration_ms": elapsed_ms, "findings": len(findings)}],
+                "findings": collected_findings,
+                "token_usage_entries": collected_tokens,
+                "agent_failures": collected_failures,
+                "trace": [
+                    {
+                        "node": "parallel_barrier",
+                        "duration_ms": elapsed_ms,
+                        "findings": len(collected_findings),
+                        "failures": len(collected_failures),
+                    }
+                ],
             }
 
         def audit_synthesis(state: ClaimWorkflowState) -> dict[str, Any]:
+            started_at = utcnow()
             t0 = time.perf_counter()
-            synthesis, synthesis_findings = run_synthesis_agent(
-                claim_ctx=state["claim_ctx"],
-                findings=state.get("findings", []),
-                llm=runtime.llm,
-            )
-            all_findings = [*state.get("findings", []), *synthesis_findings]
-
             claim_uuid = UUID(state["claim_id"])
+            thread_id = state["thread_id"]
+            branch_findings = list(state.get("findings") or [])
+            failures = [AgentFailure.model_validate(f) for f in (state.get("agent_failures") or [])]
+
+            llm_used_fallback = runtime.settings.llm_provider == "fallback"
+            try:
+                synthesis, _ = run_synthesis_agent(
+                    claim_ctx=state["claim_ctx"],
+                    findings=branch_findings,
+                    llm=runtime.llm,
+                )
+            except Exception:
+                llm_used_fallback = True
+                synthesis = AuditSynthesisOutput(
+                    recommended_status=ClaimStatus.NEEDS_INFORMATION,
+                    risk_level=RiskLevel.MEDIUM,
+                    summary="Synthesis LLM unavailable; deterministic router applied.",
+                    has_rule_conflict=False,
+                    citations=[],
+                )
+
+            deterministic_rule_conflict = any(
+                f.get("rule_code") in {"RULE_CONFLICT", "POLICY_RULE_CONFLICT"} for f in branch_findings
+            )
+            claim_total = _to_decimal(state["claim_ctx"].get("total_amount")) or Decimal("0.00")
+            route_decision = evaluate_routing_table(
+                RoutingContext(
+                    total_amount=claim_total,
+                    currency=str(state["claim_ctx"].get("currency") or "USD"),
+                    confidence_score=float(state.get("confidence_score") or 0.0),
+                    min_ocr_confidence=runtime.settings.min_ocr_confidence,
+                    escalation_amount_threshold=runtime.settings.escalation_amount_threshold,
+                    findings=branch_findings,
+                    agent_failures=failures,
+                    has_rule_conflict=deterministic_rule_conflict,
+                    llm_recommended_status=synthesis.recommended_status,
+                )
+            )
+
+            degraded_findings: list[dict[str, Any]] = []
+            for fail in failures:
+                degraded_findings.append(
+                    {
+                        "agent_type": fail.agent.value,
+                        "severity": FindingSeverity.WARNING.value,
+                        "rule_code": "AGENT_EXECUTION_DEGRADED",
+                        "title": f"Agent '{fail.agent.value}' degraded during execution",
+                        "explanation": f"{fail.error_type}: {fail.message}",
+                        "citations": [],
+                        "structured_output": fail.model_dump(mode="json"),
+                    }
+                )
+
+            has_conflict = synthesis.has_rule_conflict or (
+                synthesis.recommended_status != route_decision.status
+            )
+            summary_text = synthesis.summary
+            if route_decision.degraded or route_decision.matched_rule_id == "R4_HIGH_AMOUNT_APPROVAL_MATRIX":
+                summary_text = f"{route_decision.reason} {summary_text}".strip()
+
+            synthesis_severity = (
+                FindingSeverity.CRITICAL
+                if route_decision.status == ClaimStatus.ESCALATED
+                else (
+                    FindingSeverity.VIOLATION
+                    if route_decision.status == ClaimStatus.NON_COMPLIANT
+                    else (
+                        FindingSeverity.WARNING
+                        if route_decision.status == ClaimStatus.NEEDS_INFORMATION
+                        else FindingSeverity.INFO
+                    )
+                )
+            )
+            synthesis_finding = {
+                "agent_type": AgentType.SYNTHESIS.value,
+                "severity": synthesis_severity.value,
+                "rule_code": f"ROUTE_{route_decision.status.value.upper()}",
+                "title": f"Audit synthesis routed claim to {route_decision.status.value}",
+                "explanation": summary_text,
+                "citations": [c.model_dump(mode="json") for c in synthesis.citations],
+                "structured_output": {
+                    "recommended_status": route_decision.status.value,
+                    "risk_level": route_decision.risk_level.value,
+                    "has_rule_conflict": has_conflict,
+                    "matched_rule_id": route_decision.matched_rule_id,
+                    "degraded": route_decision.degraded,
+                },
+            }
+
+            all_findings = [*branch_findings, *degraded_findings, synthesis_finding]
+
             with runtime.session_factory() as db:
                 claim = db.get(Claim, claim_uuid)
                 assert claim is not None
 
-                # Replace prior agent findings cleanly on reprocessing
                 old_findings = list(
                     db.scalars(select(AgentFinding).where(AgentFinding.claim_id == claim.id)).all()
                 )
                 for old in old_findings:
                     db.delete(old)
+                old_dups = list(
+                    db.scalars(select(DuplicateMatch).where(DuplicateMatch.claim_id == claim.id)).all()
+                )
+                for old_d in old_dups:
+                    db.delete(old_d)
                 db.flush()
 
+                seen_dup_pairs: set[UUID] = set()
                 for item in all_findings:
                     db.add(
                         AgentFinding(
@@ -471,15 +1018,37 @@ class ClaimWorkflowOrchestrator:
                             agent_type=AgentType(item["agent_type"]),
                             severity=FindingSeverity(item["severity"]),
                             rule_code=item.get("rule_code"),
+                            source_field_key=item.get("source_field_key"),
                             title=item["title"],
                             explanation=item["explanation"],
                             citations=item.get("citations") or [],
                             structured_output=item.get("structured_output") or {},
                         )
                     )
+                    if item["agent_type"] == AgentType.DUPLICATE.value:
+                        so = item.get("structured_output") or {}
+                        matched_raw = so.get("matched_claim_id")
+                        if matched_raw:
+                            matched_uuid = UUID(str(matched_raw))
+                            if matched_uuid not in seen_dup_pairs:
+                                seen_dup_pairs.add(matched_uuid)
+                                db.add(
+                                    DuplicateMatch(
+                                        claim_id=claim.id,
+                                        matched_claim_id=matched_uuid,
+                                        match_type=str(so.get("match_type") or "fuzzy"),
+                                        similarity_score=float(so.get("similarity_score") or 0.0),
+                                        differences_json=so.get("differences") or [],
+                                        explanation=item["explanation"],
+                                    )
+                                )
 
-                claim.status = synthesis.recommended_status
-                claim.risk_level = synthesis.risk_level
+                claim.status = route_decision.status
+                claim.risk_level = route_decision.risk_level
+                claim.ai_summary = summary_text
+                claim.ai_confidence = float(state.get("confidence_score") or 0.0)
+                claim.recommended_action = route_decision.recommended_action
+                claim.verdict = route_decision.status.value.replace("_", " ")
 
                 AuditService.record_event(
                     db,
@@ -487,20 +1056,55 @@ class ClaimWorkflowOrchestrator:
                     actor_type=ActorType.AGENT,
                     claim_id=claim.id,
                     payload={
-                        "status": synthesis.recommended_status.value,
-                        "risk_level": synthesis.risk_level.value,
-                        "has_rule_conflict": synthesis.has_rule_conflict,
+                        "status": route_decision.status.value,
+                        "risk_level": route_decision.risk_level.value,
+                        "matched_rule_id": route_decision.matched_rule_id,
+                        "degraded": route_decision.degraded,
+                        "has_rule_conflict": has_conflict,
                         "findings_count": len(all_findings),
                     },
                 )
                 db.commit()
 
             elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
+            toks = synthesis.token_usage or {}
+            record_agent_run(
+                runtime.session_factory,
+                claim_id=claim_uuid,
+                thread_id=thread_id,
+                agent="synthesis",
+                tool="deterministic_router",
+                started_at=started_at,
+                duration_ms=elapsed_ms,
+                tokens_in=int(toks.get("prompt_tokens", 0)),
+                tokens_out=int(toks.get("completion_tokens", 0)),
+                used_fallback=llm_used_fallback or route_decision.degraded,
+                model=runtime.settings.llm_model if not llm_used_fallback else "deterministic",
+                input_data={"findings": len(branch_findings), "failures": len(failures)},
+                output_data={
+                    "status": route_decision.status.value,
+                    "risk_level": route_decision.risk_level.value,
+                    "rule_id": route_decision.matched_rule_id,
+                },
+            )
+            final_agents = {
+                fail_key: ("failed" if any(f.agent.value == fail_key for f in failures) else "done")
+                for fail_key in ("validation", "duplicate", "policy_rag")
+            }
+            emit_workflow_event(
+                runtime.session_factory,
+                claim_id=claim_uuid,
+                stage="done",
+                agents=final_agents,
+                max_retries=max(1, runtime.settings.max_job_retries),
+                claim_status=route_decision.status,
+                message=f"Claim routed to '{route_decision.status.value}' ({route_decision.matched_rule_id}).",
+            )
             return {
-                "findings": synthesis_findings,
+                "findings": [*degraded_findings, synthesis_finding],
                 "token_usage_entries": [synthesis.token_usage],
-                "final_status": synthesis.recommended_status.value,
-                "risk_level": synthesis.risk_level.value,
+                "final_status": route_decision.status.value,
+                "risk_level": route_decision.risk_level.value,
                 "trace": [{"node": "audit_synthesis", "duration_ms": elapsed_ms}],
             }
 
@@ -508,10 +1112,12 @@ class ClaimWorkflowOrchestrator:
         builder.add_node("ocr_extract", ocr_extract)
         builder.add_node("normalize_and_check_confidence", normalize_and_check_confidence)
         builder.add_node("route_manual_correction", route_manual_correction)
+        builder.add_node("wait_for_correction", wait_for_correction)
         builder.add_node("start_parallel_analysis", start_parallel_analysis)
         builder.add_node("validation_agent", validation_agent)
         builder.add_node("duplicate_agent", duplicate_agent)
         builder.add_node("policy_rag_agent", policy_rag_agent)
+        builder.add_node("parallel_barrier", parallel_barrier)
         builder.add_node("audit_synthesis", audit_synthesis)
 
         builder.add_edge(START, "retrieve_documents")
@@ -525,51 +1131,29 @@ class ClaimWorkflowOrchestrator:
                 "route_manual_correction": "route_manual_correction",
             },
         )
-        builder.add_edge("route_manual_correction", END)
+        builder.add_edge("route_manual_correction", "wait_for_correction")
+        builder.add_edge("wait_for_correction", "normalize_and_check_confidence")
 
-        # Parallel fan-out from start_parallel_analysis -> fan-in to audit_synthesis
+        # Parallel fan-out -> barrier fan-in -> synthesis -> END
         builder.add_edge("start_parallel_analysis", "validation_agent")
         builder.add_edge("start_parallel_analysis", "duplicate_agent")
         builder.add_edge("start_parallel_analysis", "policy_rag_agent")
-        builder.add_edge("validation_agent", "audit_synthesis")
-        builder.add_edge("duplicate_agent", "audit_synthesis")
-        builder.add_edge("policy_rag_agent", "audit_synthesis")
+        builder.add_edge("validation_agent", "parallel_barrier")
+        builder.add_edge("duplicate_agent", "parallel_barrier")
+        builder.add_edge("policy_rag_agent", "parallel_barrier")
+        builder.add_edge("parallel_barrier", "audit_synthesis")
         builder.add_edge("audit_synthesis", END)
 
         return builder.compile(checkpointer=self.checkpointer)
 
-    def run_claim(self, claim_id: UUID, *, thread_id: str | None = None) -> ClaimProcessingResultOut:
-        """Execute the LangGraph pipeline for a claim and record workflow metrics/trace."""
-        t0 = time.perf_counter()
-        resolved_thread_id = thread_id or f"claim-{claim_id}-{uuid.uuid4().hex[:8]}"
-        doc_cache: dict[str, bytes] = {}
-
-        initial_state: ClaimWorkflowState = {
-            "claim_id": str(claim_id),
-            "claim_number": "",
-            "claim_ctx": {},
-            "documents": [],
-            "ocr_results": [],
-            "passed_quality_gate": False,
-            "missing_fields": [],
-            "confidence_score": 0.0,
-            "final_status": "",
-            "risk_level": None,
-            "findings": [],
-            "token_usage_entries": [],
-            "trace": [],
-        }
-
-        final_state = self.graph.invoke(
-            initial_state,
-            config={
-                "configurable": {
-                    "thread_id": resolved_thread_id,
-                    "doc_cache": doc_cache,
-                }
-            },
-        )
-
+    def _finalize_run_result(
+        self,
+        *,
+        claim_id: UUID,
+        thread_id: str,
+        t0: float,
+        final_state: dict[str, Any],
+    ) -> ClaimProcessingResultOut:
         duration_ms = round((time.perf_counter() - t0) * 1000, 2)
         token_usage = _aggregate_tokens(final_state.get("token_usage_entries", []))
         trace = final_state.get("trace", [])
@@ -581,7 +1165,7 @@ class ClaimWorkflowOrchestrator:
                 actor_type=ActorType.WORKER,
                 claim_id=claim_id,
                 payload={
-                    "checkpoint_thread_id": resolved_thread_id,
+                    "checkpoint_thread_id": thread_id,
                     "duration_ms": duration_ms,
                     "token_usage": token_usage,
                     "status": final_state["final_status"],
@@ -600,6 +1184,90 @@ class ClaimWorkflowOrchestrator:
             findings_count=len(final_state.get("findings", [])),
             duration_ms=duration_ms,
             token_usage=token_usage,
-            checkpoint_thread_id=resolved_thread_id,
+            checkpoint_thread_id=thread_id,
             trace=trace,
         )
+
+    def run_claim(self, claim_id: UUID, *, thread_id: str | None = None) -> ClaimProcessingResultOut:
+        """Execute (or resume if paused at quality gate) the LangGraph pipeline for a claim."""
+        with self.runtime.session_factory() as db:
+            existing_claim = db.get(Claim, claim_id)
+            existing_thread = existing_claim.checkpoint_thread_id if existing_claim else None
+
+        if thread_id is None and existing_thread and self.has_pending_interrupt(existing_thread):
+            return self.resume_after_correction(claim_id, thread_id=existing_thread)
+
+        t0 = time.perf_counter()
+        resolved_thread_id = thread_id or f"claim-{claim_id}-{uuid.uuid4().hex[:8]}"
+        doc_cache: dict[str, bytes] = {}
+
+        initial_state: ClaimWorkflowState = {
+            "claim_id": str(claim_id),
+            "thread_id": resolved_thread_id,
+            "claim_number": "",
+            "claim_ctx": {},
+            "documents": [],
+            "ocr_results": [],
+            "passed_quality_gate": False,
+            "missing_fields": [],
+            "confidence_score": 0.0,
+            "final_status": "",
+            "risk_level": None,
+            "agent_outcomes": {},
+            "agent_failures": [],
+            "findings": [],
+            "token_usage_entries": [],
+            "trace": [],
+        }
+
+        final_state = self.graph.invoke(
+            initial_state,
+            config={
+                "configurable": {
+                    "thread_id": resolved_thread_id,
+                    "doc_cache": doc_cache,
+                }
+            },
+        )
+        return self._finalize_run_result(
+            claim_id=claim_id,
+            thread_id=resolved_thread_id,
+            t0=t0,
+            final_state=final_state,
+        )
+
+    def resume_after_correction(
+        self,
+        claim_id: UUID,
+        *,
+        thread_id: str | None = None,
+    ) -> ClaimProcessingResultOut:
+        """Resume a paused workflow checkpoint from normalize_and_check_confidence (without re-running OCR)."""
+        t0 = time.perf_counter()
+        resolved_thread_id = thread_id
+        if not resolved_thread_id:
+            with self.runtime.session_factory() as db:
+                claim = db.get(Claim, claim_id)
+                if claim is None:
+                    raise NotFoundError(f"Claim '{claim_id}' not found.")
+                resolved_thread_id = claim.checkpoint_thread_id
+
+        if resolved_thread_id and self.has_pending_interrupt(resolved_thread_id):
+            doc_cache: dict[str, bytes] = {}
+            final_state = self.graph.invoke(
+                Command(resume={"resumed": True}),
+                config={
+                    "configurable": {
+                        "thread_id": resolved_thread_id,
+                        "doc_cache": doc_cache,
+                    }
+                },
+            )
+            return self._finalize_run_result(
+                claim_id=claim_id,
+                thread_id=resolved_thread_id,
+                t0=t0,
+                final_state=final_state,
+            )
+
+        return self.run_claim(claim_id)

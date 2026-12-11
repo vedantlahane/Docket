@@ -121,6 +121,18 @@ def test_role_by_route_permission_matrix(
         ),
         (
             "GET",
+            f"/api/v1/claims/{claim_id}/trace",
+            {},
+            {"anon": 401, "emp1": 200, "emp2": 403, "reviewer": 200, "admin": 200},
+        ),
+        (
+            "POST",
+            f"/api/v1/claims/{claim_id}/resume",
+            {"json": {"notes": "noop", "requeueProcessing": False}},
+            {"anon": 401, "emp2": 403},
+        ),
+        (
+            "GET",
             f"/api/v1/documents/{doc_id}",
             {},
             {"anon": 401, "emp1": 200, "emp2": 403, "reviewer": 200, "admin": 200},
@@ -214,6 +226,18 @@ def test_role_by_route_permission_matrix(
             if expected_status >= 400:
                 assert "error" in resp.json()
                 assert "request_id" in resp.json()["error"]
+
+    # Process claim before verifying SSE stream RBAC so terminal events finish immediately.
+    assert client.post(f"/api/v1/claims/{claim_id}/process", headers=employee_headers).status_code == 200
+    for role_key, expected_status in {
+        "anon": 401,
+        "emp1": 200,
+        "emp2": 403,
+        "reviewer": 200,
+        "admin": 200,
+    }.items():
+        resp = client.get(f"/api/v1/claims/{claim_id}/stream", headers=role_headers[role_key])
+        assert resp.status_code == expected_status, f"/stream as {role_key}: {resp.status_code}"
 
 
 @pytest.mark.parametrize("path", ["/api/v1/health", "/api/v1/healthz", "/api/v1/ready", "/api/v1/readyz"])

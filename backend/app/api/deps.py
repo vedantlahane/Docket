@@ -8,7 +8,7 @@ from uuid import UUID
 
 from fastapi import Depends, Request
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
 from backend.app.adapters.embeddings import EmbeddingProvider
 from backend.app.adapters.queue import QueueBackend
@@ -72,16 +72,14 @@ def get_worker(request: Request) -> ClaimWorker:
     return cast(ClaimWorker, request.app.state.worker)
 
 
-def get_current_user(
-    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
-    db: Session = Depends(get_db),
-    settings: Settings = Depends(get_app_settings),
-) -> User:
-    """Decode JWT bearer token and load active user from database."""
-    if credentials is None or credentials.scheme.lower() != "bearer":
-        raise AuthenticationError("Missing or invalid Bearer authorization header.")
+def get_session_factory(request: Request) -> sessionmaker[Session]:
+    """Return SQLAlchemy session factory for short-lived streaming DB reads."""
+    return cast(sessionmaker[Session], request.app.state.session_factory)
 
-    claims = decode_access_token(credentials.credentials, secret_key=settings.secret_key)
+
+def authenticate_bearer_token(db: Session, *, token: str, settings: Settings) -> User:
+    """Validate JWT token and return the corresponding active User."""
+    claims = decode_access_token(token, secret_key=settings.secret_key)
     try:
         user_id = UUID(str(claims["sub"]))
     except ValueError as exc:
@@ -91,6 +89,17 @@ def get_current_user(
     if user is None or not user.is_active:
         raise AuthenticationError("User account does not exist or is inactive.")
     return user
+
+
+def get_current_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+) -> User:
+    """Decode JWT bearer token and load active user from database."""
+    if credentials is None or credentials.scheme.lower() != "bearer":
+        raise AuthenticationError("Missing or invalid Bearer authorization header.")
+    return authenticate_bearer_token(db, token=credentials.credentials, settings=settings)
 
 
 def require_roles(*allowed_roles: UserRole) -> Callable[[User], User]:

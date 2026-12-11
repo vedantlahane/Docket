@@ -1,30 +1,55 @@
-"""Claim submission, retrieval, and findings endpoints (Claim Service)."""
+"""Claim submission, retrieval, findings, workflow trace, SSE stream, and resume endpoints."""
 
 from __future__ import annotations
 
+import asyncio
+import json
+import time
+from collections.abc import AsyncGenerator
+from typing import Any
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header, Query, Response, status
+import anyio
+from fastapi import APIRouter, Depends, Header, Query, Request, Response, status
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
+from sse_starlette.sse import EventSourceResponse
 
 from backend.app.adapters.queue import QueueBackend
 from backend.app.api.deps import (
+    authenticate_bearer_token,
     get_app_settings,
     get_current_user,
     get_db,
     get_orchestrator,
     get_queue,
+    get_session_factory,
 )
 from backend.app.core.config import Settings
-from backend.app.core.exceptions import AuthorizationError
-from backend.app.db.models import AgentFinding, Claim, User
+from backend.app.core.exceptions import (
+    AuthenticationError,
+    AuthorizationError,
+    DomainValidationError,
+)
+from backend.app.db.models import AgentFinding, Claim, User, WorkflowEvent
 from backend.app.schemas.audit import AgentFindingOut
 from backend.app.schemas.claim import ClaimCreateIn, ClaimDetailOut, ClaimListOut, ClaimSummaryOut
 from backend.app.schemas.common import ClaimStatus, UserRole
+from backend.app.schemas.review import ManualCorrectionIn
 from backend.app.schemas.workflow import ClaimProcessingResultOut
 from backend.app.services.claim_service import ClaimService
+from backend.app.services.review_service import ReviewService
 from backend.app.workflow.graph import ClaimWorkflowOrchestrator
+from backend.app.workflow.models import (
+    AgentStage,
+    ClaimDetailCamelOut,
+    ClaimResumeIn,
+    ClaimTraceCamelOut,
+    ProcessingAgentsStatusOut,
+    ProcessingStatusEventOut,
+    build_claim_detail_camel,
+)
+from backend.app.workflow.telemetry import get_claim_trace
 
 router = APIRouter(prefix="/claims", tags=["Claims"])
 
@@ -105,6 +130,117 @@ def get_claim_findings(
     return list(db.scalars(stmt).all())
 
 
+@router.get("/{claim_id}/trace", response_model=ClaimTraceCamelOut)
+def get_claim_workflow_trace(
+    claim_id: UUID,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+) -> ClaimTraceCamelOut:
+    """Return structured per-step execution trace (redacted raw previews restricted to Reviewer/Admin)."""
+    claim = ClaimService.get_claim_for_actor(db, claim_id=claim_id, actor=current_user)
+    include_previews = current_user.role in {UserRole.REVIEWER, UserRole.ADMIN}
+    return get_claim_trace(db, claim=claim, include_previews=include_previews)
+
+
+@router.get("/{claim_id}/stream")
+async def stream_claim_events(
+    claim_id: UUID,
+    request: Request,
+    last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
+    after_seq: int | None = Query(default=None, ge=0),
+    session_factory: sessionmaker[Session] = Depends(get_session_factory),
+    settings: Settings = Depends(get_app_settings),
+) -> EventSourceResponse:
+    """Stream ordered workflow SSE events from DB in short polling sessions with Last-Event-ID replay."""
+    auth_header = (request.headers.get("Authorization") or "").strip()
+    if not auth_header.lower().startswith("bearer "):
+        raise AuthenticationError("Missing or invalid Bearer authorization header.")
+    token = auth_header[7:].strip()
+
+    initial_seq = 0
+    if last_event_id is not None and last_event_id.strip():
+        try:
+            parsed_seq = int(last_event_id.strip())
+        except ValueError as exc:
+            raise DomainValidationError("Invalid Last-Event-ID header.") from exc
+        if parsed_seq < 0:
+            raise DomainValidationError("Invalid Last-Event-ID header.")
+        initial_seq = parsed_seq
+    elif after_seq is not None:
+        initial_seq = after_seq
+
+    with session_factory() as db:
+        actor = authenticate_bearer_token(db, token=token, settings=settings)
+        ClaimService.get_claim_for_actor(db, claim_id=claim_id, actor=actor)
+
+    def _poll_events(after: int) -> tuple[list[tuple[int, dict[str, Any]]], ClaimStatus | None]:
+        with session_factory() as poll_db:
+            rows = list(
+                poll_db.scalars(
+                    select(WorkflowEvent)
+                    .where(WorkflowEvent.claim_id == claim_id, WorkflowEvent.seq > after)
+                    .order_by(WorkflowEvent.seq.asc())
+                ).all()
+            )
+            cur_status = poll_db.scalar(select(Claim.status).where(Claim.id == claim_id))
+            return [(row.seq, dict(row.payload)) for row in rows], cur_status
+
+    async def _event_generator() -> AsyncGenerator[dict[str, str], None]:
+        cursor_seq = initial_seq
+        started_at = time.monotonic()
+        max_duration_s = 120.0
+
+        while True:
+            if await request.is_disconnected():
+                break
+
+            events, cur_status = await anyio.to_thread.run_sync(_poll_events, cursor_seq)
+            terminal_emitted = False
+            for seq, payload in events:
+                cursor_seq = seq
+                yield {"id": str(seq), "data": json.dumps(payload)}
+                if (
+                    payload.get("stage") in {"done", "quality_gate", "error"}
+                    and cur_status != ClaimStatus.PROCESSING
+                ):
+                    terminal_emitted = True
+
+            if terminal_emitted:
+                break
+
+            if (
+                not events
+                and cur_status is not None
+                and cur_status not in {ClaimStatus.SUBMITTED, ClaimStatus.PROCESSING}
+            ):
+                if cursor_seq == 0:
+                    stage: AgentStage = (
+                        "quality_gate" if cur_status == ClaimStatus.NEEDS_MANUAL_CORRECTION else "done"
+                    )
+                    snapshot = ProcessingStatusEventOut(
+                        claimId=str(claim_id),
+                        stage=stage,
+                        agents=ProcessingAgentsStatusOut(
+                            validation="pending" if stage == "quality_gate" else "done",
+                            duplicate="pending" if stage == "quality_gate" else "done",
+                            policy_rag="pending" if stage == "quality_gate" else "done",
+                        ),
+                        retryCount=0,
+                        maxRetries=max(1, settings.max_job_retries),
+                        message=f"Claim is in '{cur_status.value}' status.",
+                        claimStatus=cur_status,
+                    ).model_dump(mode="json", exclude_none=True)
+                    yield {"id": "0", "data": json.dumps(snapshot)}
+                break
+
+            if (time.monotonic() - started_at) >= max_duration_s:
+                break
+
+            await asyncio.sleep(0.2)
+
+    return EventSourceResponse(_event_generator(), ping=15)
+
+
 @router.post("/{claim_id}/process", response_model=ClaimProcessingResultOut)
 def process_claim_now(
     claim_id: UUID,
@@ -117,3 +253,43 @@ def process_claim_now(
     if current_user.role == UserRole.EMPLOYEE and claim.status != ClaimStatus.SUBMITTED:
         raise AuthorizationError("Only reviewers or admins may reprocess claims outside 'submitted' status.")
     return orchestrator.run_claim(claim_id)
+
+
+@router.post("/{claim_id}/resume", response_model=ClaimDetailCamelOut)
+def resume_claim_after_correction(
+    claim_id: UUID,
+    payload: ClaimResumeIn,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+    queue: QueueBackend = Depends(get_queue),
+    settings: Settings = Depends(get_app_settings),
+    orchestrator: ClaimWorkflowOrchestrator = Depends(get_orchestrator),
+) -> ClaimDetailCamelOut:
+    """Persist manual field corrections and resume the paused LangGraph workflow from checkpoint."""
+    correction = ManualCorrectionIn(
+        vendor_name=payload.vendorName,
+        invoice_number=payload.invoiceNumber,
+        invoice_date=payload.invoiceDate,
+        currency=payload.currency,
+        subtotal=payload.subtotal,
+        tax_amount=payload.taxAmount,
+        total_amount=payload.totalAmount,
+        category=payload.category,
+        notes=payload.notes,
+        requeue_processing=False,
+    )
+    ReviewService.submit_manual_correction(
+        db,
+        claim_id=claim_id,
+        actor=current_user,
+        payload=correction,
+        queue=queue,
+        settings=settings,
+    )
+
+    if payload.requeueProcessing:
+        orchestrator.resume_after_correction(claim_id)
+
+    db.expire_all()
+    refreshed = ClaimService.get_claim_for_actor(db, claim_id=claim_id, actor=current_user)
+    return build_claim_detail_camel(refreshed)

@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import logging
-import time
+import signal
+import threading
 from collections.abc import Callable
+from datetime import timedelta
 from typing import Any, TypeVar
 from uuid import UUID
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session, sessionmaker
 
 from backend.app.adapters.queue import QueueBackend
@@ -17,12 +20,15 @@ from backend.app.core.exceptions import (
     NotFoundError,
     TransientProcessingError,
 )
+from backend.app.db.base import utcnow
+from backend.app.db.models import Claim
 from backend.app.ingestion.pipeline import PolicyIngestionPipeline
-from backend.app.schemas.common import ActorType
+from backend.app.schemas.common import ActorType, ClaimStatus
 from backend.app.schemas.policy import PolicyIngestionResultOut, PolicyWorkerDrainResultOut
 from backend.app.schemas.workflow import ClaimProcessingResultOut, WorkerDrainResultOut
 from backend.app.services.audit_service import AuditService
 from backend.app.workflow.graph import ClaimWorkflowOrchestrator
+from backend.app.workflow.telemetry import emit_workflow_event
 
 logger = logging.getLogger(__name__)
 TResult = TypeVar("TResult")
@@ -196,26 +202,84 @@ class ClaimWorker:
             results=summary["results"],
         )
 
+    def recover_stuck_claims(self, *, stale_seconds: int | None = None) -> int:
+        """Re-enqueue claims left in `processing` beyond timeout (crash recovery on worker start)."""
+        timeout_s = stale_seconds if stale_seconds is not None else self.settings.stuck_claim_timeout_seconds
+        cutoff = utcnow() - timedelta(seconds=timeout_s)
+        recovered_ids: list[UUID] = []
+        with self.session_factory() as db:
+            stuck_claims = list(
+                db.scalars(
+                    select(Claim).where(
+                        Claim.status == ClaimStatus.PROCESSING,
+                        Claim.updated_at < cutoff,
+                    )
+                ).all()
+            )
+            for claim in stuck_claims:
+                claim.status = ClaimStatus.SUBMITTED
+                job_id = self.queue.enqueue(
+                    self.settings.claim_processing_queue,
+                    {
+                        "claim_id": str(claim.id),
+                        "submitter_id": str(claim.submitter_id),
+                        "crash_recovery": True,
+                    },
+                )
+                AuditService.record_event(
+                    db,
+                    event_type="claim.crash_recovery_requeued",
+                    actor_type=ActorType.WORKER,
+                    claim_id=claim.id,
+                    payload={"job_id": job_id, "stale_seconds": timeout_s},
+                )
+                recovered_ids.append(claim.id)
+            if recovered_ids:
+                db.commit()
+
+        for cid in recovered_ids:
+            emit_workflow_event(
+                self.session_factory,
+                claim_id=cid,
+                stage="reading",
+                agents={"validation": "pending", "duplicate": "pending", "policy_rag": "pending"},
+                max_retries=max(1, self.settings.max_job_retries),
+                message="Recovered stuck processing claim after worker restart.",
+            )
+        return len(recovered_ids)
+
 
 def run_worker_forever(poll_interval_seconds: float = 1.0) -> None:
-    """CLI polling loop servicing claim processing and policy ingestion queues."""
+    """CLI polling loop servicing claim processing and policy ingestion queues with crash recovery."""
     from backend.app.factory import build_worker_components
+
+    stop_event = threading.Event()
+
+    def _request_stop(_signum: int, _frame: Any) -> None:
+        stop_event.set()
+
+    signal.signal(signal.SIGINT, _request_stop)
+    if hasattr(signal, "SIGTERM"):
+        signal.signal(signal.SIGTERM, _request_stop)
 
     settings = get_settings()
     worker = build_worker_components(settings)
+    recovered = worker.recover_stuck_claims()
     logger.info(
-        "Docket worker started on queues %s and %s",
+        "Docket worker started on queues %s and %s (recovered=%d)",
         settings.claim_processing_queue,
         settings.policy_ingestion_queue,
+        recovered,
     )
     try:
-        while True:
+        while not stop_event.is_set():
             claim_outcome, _ = worker.process_next_job()
             policy_outcome, _ = worker.process_next_policy_job()
             if claim_outcome == "empty" and policy_outcome == "empty":
-                time.sleep(poll_interval_seconds)
-    except KeyboardInterrupt:
-        logger.info("Docket worker shutting down cleanly.")
+                stop_event.wait(poll_interval_seconds)
+    finally:
+        worker.orchestrator.close()
+        logger.info("Docket worker shut down cleanly.")
 
 
 if __name__ == "__main__":
