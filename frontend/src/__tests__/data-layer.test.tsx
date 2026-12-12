@@ -1,3 +1,4 @@
+import { HttpResponse, http } from "msw";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { DocketApiError } from "@/api/client";
 import * as features from "@/api/features";
@@ -8,6 +9,8 @@ import {
   mockOpsAdapter,
   mockReviewsAdapter,
 } from "@/api/mock/adapters";
+import { realAuthAdapter } from "@/api/real/auth.real";
+import { realOpsAdapter } from "@/api/real/ops.real";
 import type { ProcessingStatusEvent } from "@/api/schemas";
 import { useAuthStore } from "@/lib/auth";
 import { setMockFaultRates, setMockLatencyRange } from "@/mocks/config";
@@ -188,5 +191,30 @@ describe("MSW seed data and mock adapters", () => {
 
     setMockFaultRates({ errorRate: 1 });
     await expect(docketPorts.ops.getInsights()).rejects.toMatchObject({ status: 500 });
+  });
+
+  it("sends X-CSRF-Token on real logout and clamps real audit events limit to 200", async () => {
+    vi.restoreAllMocks();
+
+    let seenCsrfHeader: string | null = null;
+    let seenAuditLimit: string | null = null;
+    vi.spyOn(document, "cookie", "get").mockReturnValue("docket_csrf_token=csrf-test-token-123");
+
+    mockServer.use(
+      http.post("*/api/v1/auth/logout", ({ request }) => {
+        seenCsrfHeader = request.headers.get("X-CSRF-Token");
+        return HttpResponse.json({ status: "logged_out" });
+      }),
+      http.get("*/api/v1/audit/events", ({ request }) => {
+        seenAuditLimit = new URL(request.url).searchParams.get("limit");
+        return HttpResponse.json([]);
+      }),
+    );
+
+    await realAuthAdapter.logout();
+    await realOpsAdapter.listAuditEvents({ limit: 500 });
+
+    expect(seenCsrfHeader).toBe("csrf-test-token-123");
+    expect(seenAuditLimit).toBe("200");
   });
 });

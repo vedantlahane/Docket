@@ -430,7 +430,10 @@ class GeminiLLMProvider:
             with httpx.Client(timeout=self.timeout_seconds) as client:
                 resp = client.post(
                     url,
-                    params={"key": self.api_key},
+                    headers={
+                        "Content-Type": "application/json",
+                        "X-goog-api-key": self.api_key,
+                    },
                     json={
                         "contents": [
                             {

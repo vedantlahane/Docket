@@ -468,6 +468,33 @@ export const handlers = [
 
   http.post(
     "*/api/v1/auth/register",
+    gateFeature("auth", async () => {
+      const fault = await applyFaultMiddleware();
+      if (fault) return fault;
+      return errorJson(
+        403,
+        "AUTHORIZATION_ERROR",
+        "Public self-registration is disabled; contact an administrator to create an employee account.",
+      );
+    }),
+  ),
+
+  http.get(
+    "*/api/v1/auth/bootstrap-status",
+    gateFeature("auth", async () => {
+      const fault = await applyFaultMiddleware();
+      if (fault) return fault;
+      const existingAdmin = db.user.findFirst({ where: { role: { equals: "admin" } } });
+      const adminExists = Boolean(existingAdmin);
+      return HttpResponse.json({
+        adminExists,
+        bootstrapAvailable: !adminExists,
+      });
+    }),
+  ),
+
+  http.post(
+    "*/api/v1/auth/bootstrap-admin",
     gateFeature("auth", async ({ request }) => {
       const fault = await applyFaultMiddleware();
       if (fault) return fault;
@@ -479,6 +506,14 @@ export const handlers = [
           parsed.error.issues[0]?.message ?? "Invalid input.",
         );
       }
+      const existingAdmin = db.user.findFirst({ where: { role: { equals: "admin" } } });
+      if (existingAdmin) {
+        return errorJson(
+          403,
+          "AUTHORIZATION_ERROR",
+          "An administrator account already exists; use admin user provisioning instead.",
+        );
+      }
       const email = parsed.data.email.trim().toLowerCase();
       if (db.user.findFirst({ where: { email: { equals: email } } })) {
         return errorJson(409, "CONFLICT", "An account with that email already exists.");
@@ -488,7 +523,7 @@ export const handlers = [
         email,
         fullName: parsed.data.fullName,
         password: parsed.data.password,
-        role: "employee",
+        role: "admin",
         isActive: true,
         createdAt: new Date().toISOString(),
       });
@@ -537,13 +572,27 @@ export const handlers = [
       const body = (await request.json()) as {
         email?: string;
         fullName?: string;
+        full_name?: string;
         password?: string;
         role?: string;
       };
+      if (body.role === "admin") {
+        return errorJson(
+          403,
+          "AUTHORIZATION_ERROR",
+          "Additional administrator accounts cannot be created once the initial admin exists.",
+        );
+      }
+      const email = String(body.email ?? "new@docket.local")
+        .trim()
+        .toLowerCase();
+      if (db.user.findFirst({ where: { email: { equals: email } } })) {
+        return errorJson(409, "CONFLICT", `A user with email '${email}' already exists.`);
+      }
       const created = db.user.create({
         id: crypto.randomUUID(),
-        email: String(body.email ?? "new@docket.local").toLowerCase(),
-        fullName: String(body.fullName ?? "New User"),
+        email,
+        fullName: String(body.fullName ?? body.full_name ?? "New User"),
         password: String(body.password ?? "docket123"),
         role: String(body.role ?? "employee"),
         isActive: true,

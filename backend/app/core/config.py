@@ -51,6 +51,7 @@ class Settings(BaseSettings):
     refresh_cookie_name: str = "docket_refresh_token"
     csrf_cookie_name: str = "docket_csrf_token"
     cookie_secure: bool | None = None
+    allow_public_registration: bool | None = None
     login_rate_limit: str = "10/minute"
     login_lockout_threshold: int = Field(default=5, ge=1, le=50)
     login_lockout_seconds: int = Field(default=300, ge=10, le=86400)
@@ -112,6 +113,7 @@ class Settings(BaseSettings):
     llm_model: str = "gpt-4o-mini"
     llm_fallback_provider: Literal["fallback", "openai", "gemini"] = "fallback"
     llm_fallback_model: str = "gpt-4o-mini"
+    llm_fallback_api_key: str | None = None
     llm_base_url: str = "https://api.openai.com/v1"
     llm_timeout_seconds: float = Field(default=30.0, gt=0.0)
     llm_max_concurrent: int = Field(default=4, ge=1, le=64)
@@ -125,6 +127,7 @@ class Settings(BaseSettings):
             "gpt-4o-mini": 0.013,
             "gpt-4o": 0.21,
             "gemini-2.5-flash": 0.008,
+            "gemini-flash-latest": 0.008,
             "gemini-2.5-pro": 0.11,
             "fallback": 0.0,
         }
@@ -134,6 +137,7 @@ class Settings(BaseSettings):
             "gpt-4o-mini": 0.051,
             "gpt-4o": 0.85,
             "gemini-2.5-flash": 0.034,
+            "gemini-flash-latest": 0.034,
             "gemini-2.5-pro": 0.85,
             "fallback": 0.0,
         }
@@ -174,6 +178,19 @@ class Settings(BaseSettings):
         ):
             raise ValueError(f"LLM_API_KEY must be configured when LLM_PROVIDER='{self.llm_provider}'.")
 
+        if (
+            self.llm_fallback_provider in {"openai", "gemini"}
+            and self.app_env != "test"
+            and not (
+                (self.llm_fallback_api_key and self.llm_fallback_api_key.strip())
+                or (self.llm_api_key and self.llm_api_key.strip())
+            )
+        ):
+            raise ValueError(
+                "LLM_FALLBACK_API_KEY or LLM_API_KEY must be configured when "
+                f"LLM_FALLBACK_PROVIDER='{self.llm_fallback_provider}'."
+            )
+
         if self.app_env == "production":
             if len(self.secret_key) < 32 or self.secret_key in _INSECURE_SECRET_DEFAULTS:
                 raise ValueError(
@@ -196,6 +213,13 @@ class Settings(BaseSettings):
         if self.cookie_secure is not None:
             return self.cookie_secure
         return self.app_env == "production"
+
+    @property
+    def resolved_allow_public_registration(self) -> bool:
+        """Return whether public employee self-registration is enabled."""
+        if self.allow_public_registration is not None:
+            return self.allow_public_registration
+        return self.app_env == "test"
 
 
 @lru_cache

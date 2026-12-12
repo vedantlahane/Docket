@@ -12,7 +12,14 @@ from backend.app.core.config import Settings
 from backend.app.core.exceptions import AuthenticationError, AuthorizationError
 from backend.app.core.rate_limit import enforce_login_rate_limit
 from backend.app.db.models import User
-from backend.app.schemas.auth import LogoutOut, TokenOut, UserLoginIn, UserOut, UserRegisterIn
+from backend.app.schemas.auth import (
+    BootstrapStatusOut,
+    LogoutOut,
+    TokenOut,
+    UserLoginIn,
+    UserOut,
+    UserRegisterIn,
+)
 from backend.app.schemas.common import UserRole
 from backend.app.services.auth_service import AuthService
 
@@ -75,8 +82,13 @@ def _enforce_csrf(request: Request, *, settings: Settings) -> None:
 def register_employee(
     payload: UserRegisterIn,
     db: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
 ) -> User:
-    """Register a new employee submitter account."""
+    """Register a new employee submitter account when public self-registration is enabled."""
+    if not settings.resolved_allow_public_registration:
+        raise AuthorizationError(
+            "Public self-registration is disabled; contact an administrator to create an employee account."
+        )
     return AuthService.create_user(db, payload=payload, allow_privileged_roles=False)
 
 
@@ -150,6 +162,12 @@ def read_profile(current_user: User = Depends(get_current_user)) -> User:
     return current_user
 
 
+@router.get("/bootstrap-status", response_model=BootstrapStatusOut)
+def get_bootstrap_status(db: Session = Depends(get_db)) -> BootstrapStatusOut:
+    """Return whether initial administrator creation is still available."""
+    return AuthService.bootstrap_status(db)
+
+
 @router.post("/bootstrap-admin", response_model=UserOut, status_code=status.HTTP_201_CREATED)
 def bootstrap_first_admin(
     payload: UserRegisterIn,
@@ -165,7 +183,11 @@ def admin_create_user(
     db: Session = Depends(get_db),
     admin_user: User = Depends(require_roles(UserRole.ADMIN)),
 ) -> User:
-    """Provision an employee, finance reviewer, or policy admin account (Admin only)."""
+    """Provision an employee or reviewer account (Admin only; additional admins blocked)."""
+    if payload.role == UserRole.ADMIN:
+        raise AuthorizationError(
+            "Additional administrator accounts cannot be created once the initial admin exists."
+        )
     return AuthService.create_user(
         db,
         payload=payload,

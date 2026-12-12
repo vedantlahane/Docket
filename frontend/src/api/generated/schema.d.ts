@@ -95,7 +95,7 @@ export interface paths {
         put?: never;
         /**
          * Register Employee
-         * @description Register a new employee submitter account.
+         * @description Register a new employee submitter account when public self-registration is enabled.
          */
         post: operations["register_employee_api_v1_auth_register_post"];
         delete?: never;
@@ -184,6 +184,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/bootstrap-status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Bootstrap Status
+         * @description Return whether initial administrator creation is still available.
+         */
+        get: operations["get_bootstrap_status_api_v1_auth_bootstrap_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/bootstrap-admin": {
         parameters: {
             query?: never;
@@ -215,7 +235,7 @@ export interface paths {
         put?: never;
         /**
          * Admin Create User
-         * @description Provision an employee, finance reviewer, or policy admin account (Admin only).
+         * @description Provision an employee or reviewer account (Admin only; additional admins blocked).
          */
         post: operations["admin_create_user_api_v1_auth_users_post"];
         delete?: never;
@@ -1171,6 +1191,16 @@ export interface components {
              * Format: binary
              */
             file: string;
+        };
+        /**
+         * BootstrapStatusOut
+         * @description Public check indicating whether initial admin bootstrap is still open.
+         */
+        BootstrapStatusOut: {
+            /** Admin Exists */
+            admin_exists: boolean;
+            /** Bootstrap Available */
+            bootstrap_available: boolean;
         };
         /**
          * ChatHistoryCamelOut
@@ -2791,6 +2821,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["UserOut"];
+                };
+            };
+        };
+    };
+    get_bootstrap_status_api_v1_auth_bootstrap_status_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["BootstrapStatusOut"];
                 };
             };
         };

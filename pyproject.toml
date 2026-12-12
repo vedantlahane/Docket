@@ -51,11 +51,13 @@ dev = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+cache_dir = "backend/.pytest_cache"
 asyncio_default_fixture_loop_scope = "function"
 
 [tool.ruff]
 target-version = "py311"
 line-length = 110
+cache-dir = "backend/.ruff_cache"
 
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
@@ -73,6 +75,7 @@ extend-immutable-calls = [
 
 [tool.mypy]
 python_version = "3.11"
+cache_dir = "backend/.mypy_cache"
 warn_return_any = true
 warn_unused_configs = true
 check_untyped_defs = true

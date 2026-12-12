@@ -71,6 +71,18 @@ export function AccountMenuSheet({ open, onOpenChange, allowDemoSwitch }: Accoun
           <Hairline />
 
           <div className="space-y-2">
+            {user?.role === "admin" ? (
+              <button
+                type="button"
+                onClick={() => {
+                  onOpenChange(false);
+                  void navigate({ to: "/policies", search: { createEmployee: true } });
+                }}
+                className="flex min-h-11 w-full cursor-pointer items-center justify-between px-2 text-body text-ink hover:bg-paper-2"
+              >
+                <span>Create employee</span>
+              </button>
+            ) : null}
             <button
               type="button"
               onClick={() => {

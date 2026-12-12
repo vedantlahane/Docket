@@ -4,10 +4,15 @@ __pycache__/
 *$py.class
 *.egg-info/
 .venv/
+backend/.venv/
 .pytest_cache/
+backend/.pytest_cache/
 .coverage
 .mypy_cache/
+backend/.mypy_cache/
 .ruff_cache/
+backend/.ruff_cache/
+.hypothesis/
 
 # Environment & Local Data
 .env
@@ -33,6 +38,8 @@ frontend/playwright-report/
 frontend/test-results/
 frontend/e2e-artifacts/
 frontend/.lighthouseci/
+frontend/.tanstack/
+frontend/.vitest/
 *.tsbuildinfo
 frontend/vite.config.js
 frontend/vite.config.d.ts

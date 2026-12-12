@@ -14,6 +14,7 @@ import {
   AuditChainVerifySchema,
   AuditEventSchema,
   BatchApproveOutSchema,
+  BootstrapStatusOutSchema,
   ChatMessageSchema,
   ClaimDetailSchema,
   ClaimDocumentSchema,
@@ -57,8 +58,13 @@ export const mockAuthAdapter: AuthPort = {
     return TokenOutSchema.parse(raw);
   },
 
-  async register(input) {
-    const raw = await apiRequest<unknown>("/api/v1/auth/register", {
+  async bootstrapStatus() {
+    const raw = await apiRequest<unknown>("/api/v1/auth/bootstrap-status");
+    return BootstrapStatusOutSchema.parse(raw);
+  },
+
+  async bootstrapAdmin(input) {
+    const raw = await apiRequest<unknown>("/api/v1/auth/bootstrap-admin", {
       method: "POST",
       body: JSON.stringify(input),
     });

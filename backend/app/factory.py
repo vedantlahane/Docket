@@ -99,17 +99,24 @@ def _build_embedder(settings: Settings) -> EmbeddingProvider:
     return LocalHashEmbeddingProvider(dimension=settings.embedding_dimension)
 
 
-def _build_single_llm(provider_name: str, model_name: str, settings: Settings) -> LLMProvider:
-    if provider_name == "openai" and settings.llm_api_key:
+def _build_single_llm(
+    provider_name: str,
+    model_name: str,
+    settings: Settings,
+    *,
+    api_key: str | None = None,
+) -> LLMProvider:
+    resolved_key = (api_key if api_key is not None else settings.llm_api_key or "").strip()
+    if provider_name == "openai" and resolved_key:
         return OpenAICompatibleLLMProvider(
-            api_key=settings.llm_api_key,
+            api_key=resolved_key,
             model=model_name,
             base_url=settings.llm_base_url,
             timeout_seconds=settings.llm_timeout_seconds,
         )
-    if provider_name == "gemini" and settings.llm_api_key:
+    if provider_name == "gemini" and resolved_key:
         return GeminiLLMProvider(
-            api_key=settings.llm_api_key,
+            api_key=resolved_key,
             model=model_name,
             timeout_seconds=settings.llm_timeout_seconds,
         )
@@ -117,7 +124,12 @@ def _build_single_llm(provider_name: str, model_name: str, settings: Settings) -
 
 
 def _build_llm(settings: Settings, *, cache_backend: QueueBackend | None = None) -> LLMProvider:
-    primary = _build_single_llm(settings.llm_provider, settings.llm_model, settings)
+    primary = _build_single_llm(
+        settings.llm_provider,
+        settings.llm_model,
+        settings,
+        api_key=settings.llm_api_key,
+    )
     primary_model = (
         settings.llm_model
         if settings.llm_provider in {"openai", "gemini"} and settings.llm_api_key
@@ -125,16 +137,20 @@ def _build_llm(settings: Settings, *, cache_backend: QueueBackend | None = None)
     )
     fallback_provider: LLMProvider | None = None
     fallback_model = "fallback"
+    fallback_key = (settings.llm_fallback_api_key or settings.llm_api_key or "").strip()
     if (
         settings.llm_fallback_provider in {"openai", "gemini"}
-        and settings.llm_api_key
+        and fallback_key
         and (
             settings.llm_fallback_provider != settings.llm_provider
             or settings.llm_fallback_model != settings.llm_model
         )
     ):
         fallback_provider = _build_single_llm(
-            settings.llm_fallback_provider, settings.llm_fallback_model, settings
+            settings.llm_fallback_provider,
+            settings.llm_fallback_model,
+            settings,
+            api_key=fallback_key,
         )
         fallback_model = settings.llm_fallback_model
 

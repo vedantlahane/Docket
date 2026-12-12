@@ -36,3 +36,9 @@ export const TokenOutSchema = z.object({
   user: UserOutSchema,
 });
 export type TokenOut = z.infer<typeof TokenOutSchema>;
+
+export const BootstrapStatusOutSchema = z.object({
+  adminExists: z.boolean(),
+  bootstrapAvailable: z.boolean(),
+});
+export type BootstrapStatusOut = z.infer<typeof BootstrapStatusOutSchema>;

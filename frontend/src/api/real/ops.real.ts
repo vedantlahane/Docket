@@ -12,12 +12,14 @@ import {
 
 export const realOpsAdapter: OpsPort = {
   async listAuditEvents(params) {
+    const clampedLimit =
+      params?.limit !== undefined ? Math.min(Math.max(1, params.limit), 200) : undefined;
     const { data, response } = await apiClient.GET("/api/v1/audit/events", {
       params: {
         query: {
           claim_id: params?.claimId,
           event_type: params?.eventType,
-          limit: params?.limit,
+          limit: clampedLimit,
           offset: params?.offset,
         },
       },

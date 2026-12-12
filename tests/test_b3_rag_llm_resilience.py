@@ -23,6 +23,8 @@ from backend.app.adapters.embeddings import (
 )
 from backend.app.adapters.llm import (
     AuditSynthesisOutput,
+    GeminiLLMProvider,
+    OpenAICompatibleLLMProvider,
     PolicyAnalysisFinding,
     PolicyAnalysisOutput,
     PolicyCitation,
@@ -40,10 +42,11 @@ from backend.app.agents.policy_rag_agent import run_policy_rag_agent
 from backend.app.agents.tools import RetrievePolicyIn, retrieve_policy
 from backend.app.core.config import Settings
 from backend.app.core.exceptions import DomainValidationError
+from backend.app.core.logging import redact_value
 from backend.app.core.security import hash_password
 from backend.app.db.base import Base
 from backend.app.db.models import AgentRun, Policy, PolicyRule, PolicyVersion, User
-from backend.app.factory import create_app
+from backend.app.factory import _build_llm, create_app
 from backend.app.schemas.common import ClaimStatus, FindingSeverity, PolicyStatus, RiskLevel, UserRole
 from backend.app.schemas.policy import PolicyChunkIn, PolicySearchHitOut
 from backend.app.services.policy_service import PolicyService
@@ -915,3 +918,71 @@ def test_eval_dataset_v1_reproducible_and_complete() -> None:
     red_team = [c for c in b1.cases if c.is_red_team_injection]
     assert len(red_team) >= 18
     assert all(c.expected_route != "compliant" for c in red_team)
+
+
+def test_dual_provider_llm_wiring_gemini_header_and_redaction(monkeypatch: pytest.MonkeyPatch) -> None:
+    cfg = Settings(
+        app_env="development",
+        llm_provider="openai",
+        llm_model="gpt-4o-mini",
+        llm_api_key="sk-test-openai-1234567890",
+        llm_fallback_provider="gemini",
+        llm_fallback_model="gemini-flash-latest",
+        llm_fallback_api_key="AQ.test-gemini-12345678901234567890",
+    )
+    resilient = _build_llm(cfg)
+    assert isinstance(resilient, ResilientLLMProvider)
+    assert isinstance(resilient.primary, OpenAICompatibleLLMProvider)
+    assert resilient.primary.api_key == "sk-test-openai-1234567890"
+    assert isinstance(resilient.fallback, GeminiLLMProvider)
+    assert resilient.fallback.api_key == "AQ.test-gemini-12345678901234567890"
+    assert resilient.fallback.model == "gemini-flash-latest"
+
+    captured: dict[str, Any] = {}
+
+    class _FakeResponse:
+        status_code = 200
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, Any]:
+            return {
+                "candidates": [{"content": {"parts": [{"text": '{"findings": []}'}]}}],
+                "usageMetadata": {"promptTokenCount": 10, "candidatesTokenCount": 5, "totalTokenCount": 15},
+            }
+
+    class _FakeClient:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            del args, kwargs
+
+        def __enter__(self) -> _FakeClient:
+            return self
+
+        def __exit__(self, *args: Any) -> None:
+            del args
+
+        def post(self, url: str, **kwargs: Any) -> _FakeResponse:
+            captured["url"] = url
+            captured["kwargs"] = kwargs
+            return _FakeResponse()
+
+    monkeypatch.setattr(httpx, "Client", _FakeClient)
+    out = resilient.fallback.analyze_policy_compliance(
+        claim_context={"category": "meals"},
+        retrieved_chunks=[],
+        active_rules=[],
+    )
+    assert out.findings == []
+    assert "key=" not in captured["url"]
+    assert "params" not in captured["kwargs"]
+    assert captured["kwargs"]["headers"]["X-goog-api-key"] == "AQ.test-gemini-12345678901234567890"
+
+    redacted = redact_value(
+        {
+            "llm_fallback_api_key": "AQ.Ab8RN6ExampleSecretToken1234567890",
+            "msg": "using AQ.Ab8RN6ExampleSecretToken1234567890 in call",
+        }
+    )
+    assert redacted["llm_fallback_api_key"] == "[REDACTED]"
+    assert redacted["msg"] == "using [REDACTED_KEY] in call"

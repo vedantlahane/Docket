@@ -38,8 +38,10 @@ export interface DocketPorts {
 export const docketPorts: DocketPorts = {
   auth: {
     login: (input) => (isFeatureMocked("auth") ? mockAuthAdapter : realAuthAdapter).login(input),
-    register: (input) =>
-      isFeatureMocked("auth") ? mockAuthAdapter.register(input) : realAuthAdapter.register(input),
+    bootstrapStatus: () =>
+      (isFeatureMocked("auth") ? mockAuthAdapter : realAuthAdapter).bootstrapStatus(),
+    bootstrapAdmin: (input) =>
+      (isFeatureMocked("auth") ? mockAuthAdapter : realAuthAdapter).bootstrapAdmin(input),
     me: () => (isFeatureMocked("auth") ? mockAuthAdapter : realAuthAdapter).me(),
     createUser: (input) =>
       (isFeatureMocked("rbac") ? mockAuthAdapter : realAuthAdapter).createUser(input),

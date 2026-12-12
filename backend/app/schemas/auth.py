@@ -52,3 +52,10 @@ class LogoutOut(BaseModel):
     """Logout confirmation response."""
 
     status: str = "logged_out"
+
+
+class BootstrapStatusOut(BaseModel):
+    """Public check indicating whether initial admin bootstrap is still open."""
+
+    admin_exists: bool
+    bootstrap_available: bool

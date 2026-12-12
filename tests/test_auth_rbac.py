@@ -101,6 +101,10 @@ def test_admin_can_provision_reviewer_and_non_admin_blocked(
 
 
 def test_bootstrap_admin_only_allowed_once(client: TestClient) -> None:
+    status_before = client.get("/api/v1/auth/bootstrap-status")
+    assert status_before.status_code == 200
+    assert status_before.json() == {"admin_exists": False, "bootstrap_available": True}
+
     first = client.post(
         "/api/v1/auth/bootstrap-admin",
         json={
@@ -112,6 +116,10 @@ def test_bootstrap_admin_only_allowed_once(client: TestClient) -> None:
     assert first.status_code == 201
     assert first.json()["role"] == "admin"
 
+    status_after = client.get("/api/v1/auth/bootstrap-status")
+    assert status_after.status_code == 200
+    assert status_after.json() == {"admin_exists": True, "bootstrap_available": False}
+
     second = client.post(
         "/api/v1/auth/bootstrap-admin",
         json={
@@ -121,6 +129,46 @@ def test_bootstrap_admin_only_allowed_once(client: TestClient) -> None:
         },
     )
     assert second.status_code == 403
+
+
+def test_admin_cannot_create_additional_admin(
+    client: TestClient,
+    admin_headers: dict[str, str],
+) -> None:
+    resp = client.post(
+        "/api/v1/auth/users",
+        headers=admin_headers,
+        json={
+            "email": "another.admin@example.com",
+            "full_name": "Another Admin",
+            "password": "Password123!",
+            "role": "admin",
+        },
+    )
+    assert resp.status_code == 403
+    assert resp.json()["error"]["code"] == "forbidden"
+
+
+def test_public_registration_disabled_by_default_outside_test_env(tmp_path) -> None:
+    dev_app = create_app(
+        Settings(
+            app_env="development",
+            database_url=f"sqlite:///{(tmp_path / 'dev_auth.db').as_posix()}",
+            local_storage_dir=tmp_path / "s3",
+            faiss_index_path=tmp_path / "faiss" / "policies.index",
+        )
+    )
+    tc = TestClient(dev_app)
+    resp = tc.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "blocked.emp@example.com",
+            "full_name": "Blocked Employee",
+            "password": "Password123!",
+        },
+    )
+    assert resp.status_code == 403
+    assert resp.json()["error"]["code"] == "forbidden"
 
 
 def test_argon2_hashing_and_legacy_pbkdf2_rehash_on_login(

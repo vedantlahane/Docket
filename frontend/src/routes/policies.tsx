@@ -5,13 +5,14 @@ import { RoleGate, requireAuthenticated } from "@/lib/route-guards";
 
 const policiesSearchSchema = z.object({
   asOfDate: z.string().optional(),
+  createEmployee: z.boolean().optional(),
 });
 
 function PoliciesRoutePage() {
   const search = Route.useSearch();
   return (
     <RoleGate allowedRoles={["admin"]}>
-      <PoliciesPage asOfDate={search.asOfDate} />
+      <PoliciesPage asOfDate={search.asOfDate} openCreateEmployee={search.createEmployee} />
     </RoleGate>
   );
 }

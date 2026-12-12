@@ -112,7 +112,7 @@
           "Auth & RBAC"
         ],
         "summary": "Register Employee",
-        "description": "Register a new employee submitter account.",
+        "description": "Register a new employee submitter account when public self-registration is enabled.",
         "operationId": "register_employee_api_v1_auth_register_post",
         "requestBody": {
           "content": {
@@ -261,6 +261,28 @@
         ]
       }
     },
+    "/api/v1/auth/bootstrap-status": {
+      "get": {
+        "tags": [
+          "Auth & RBAC"
+        ],
+        "summary": "Get Bootstrap Status",
+        "description": "Return whether initial administrator creation is still available.",
+        "operationId": "get_bootstrap_status_api_v1_auth_bootstrap_status_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BootstrapStatusOut"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/auth/bootstrap-admin": {
       "post": {
         "tags": [
@@ -309,7 +331,7 @@
           "Auth & RBAC"
         ],
         "summary": "Admin Create User",
-        "description": "Provision an employee, finance reviewer, or policy admin account (Admin only).",
+        "description": "Provision an employee or reviewer account (Admin only; additional admins blocked).",
         "operationId": "admin_create_user_api_v1_auth_users_post",
         "requestBody": {
           "content": {
@@ -3298,6 +3320,25 @@
           "file"
         ],
         "title": "Body_upload_policy_api_v1_policies_post"
+      },
+      "BootstrapStatusOut": {
+        "properties": {
+          "admin_exists": {
+            "type": "boolean",
+            "title": "Admin Exists"
+          },
+          "bootstrap_available": {
+            "type": "boolean",
+            "title": "Bootstrap Available"
+          }
+        },
+        "type": "object",
+        "required": [
+          "admin_exists",
+          "bootstrap_available"
+        ],
+        "title": "BootstrapStatusOut",
+        "description": "Public check indicating whether initial admin bootstrap is still open."
       },
       "ChatHistoryCamelOut": {
         "properties": {

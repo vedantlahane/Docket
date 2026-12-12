@@ -39,7 +39,7 @@ def _probe_llm_reachability(settings: Settings, custom_probe: Callable[[Settings
             if settings.llm_provider == "gemini":
                 resp = client.get(
                     f"https://generativelanguage.googleapis.com/v1beta/models/{settings.llm_model}",
-                    params={"key": settings.llm_api_key or ""},
+                    headers={"X-goog-api-key": settings.llm_api_key or ""},
                 )
                 return resp.status_code < 500
     except httpx.HTTPError:

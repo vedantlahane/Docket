@@ -27,6 +27,9 @@ export const OPENAPI_PATHS: Record<string, readonly string[]> = {
   "/api/v1/auth/me": [
     "get"
   ],
+  "/api/v1/auth/bootstrap-status": [
+    "get"
+  ],
   "/api/v1/auth/bootstrap-admin": [
     "post"
   ],

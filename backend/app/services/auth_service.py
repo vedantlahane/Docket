@@ -25,7 +25,13 @@ from backend.app.core.security import (
 )
 from backend.app.db.base import ensure_utc, utcnow
 from backend.app.db.models import RefreshToken, User
-from backend.app.schemas.auth import TokenOut, UserLoginIn, UserOut, UserRegisterIn
+from backend.app.schemas.auth import (
+    BootstrapStatusOut,
+    TokenOut,
+    UserLoginIn,
+    UserOut,
+    UserRegisterIn,
+)
 from backend.app.schemas.common import ActorType, UserRole
 from backend.app.services.audit_service import AuditService
 
@@ -231,11 +237,25 @@ class AuthService:
         )
         db.commit()
 
+    @staticmethod
+    def has_admin(db: Session) -> bool:
+        """Return whether at least one administrator account exists."""
+        admin_count = int(db.scalar(select(func.count(User.id)).where(User.role == UserRole.ADMIN)) or 0)
+        return admin_count > 0
+
+    @classmethod
+    def bootstrap_status(cls, db: Session) -> BootstrapStatusOut:
+        """Return public availability status for initial admin bootstrap."""
+        admin_exists = cls.has_admin(db)
+        return BootstrapStatusOut(
+            admin_exists=admin_exists,
+            bootstrap_available=not admin_exists,
+        )
+
     @classmethod
     def bootstrap_first_admin(cls, db: Session, *, payload: UserRegisterIn) -> User:
         """Provision the very first Policy Admin when no admin account exists yet."""
-        admin_count = int(db.scalar(select(func.count(User.id)).where(User.role == UserRole.ADMIN)) or 0)
-        if admin_count > 0:
+        if cls.has_admin(db):
             raise AuthorizationError(
                 "An administrator account already exists; use admin user provisioning instead."
             )

@@ -6,6 +6,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import * as features from "@/api/features";
 import { useAuthStore } from "@/lib/auth";
 import { setMockLatencyRange } from "@/mocks/config";
+import { db } from "@/mocks/db";
 import { ensureMockSeeded } from "@/mocks/seed";
 import { mockServer } from "@/mocks/server";
 import { routeTree } from "@/routeTree.gen";
@@ -216,5 +217,39 @@ describe("Milestone 6: Policies, Ask why chat, Inbox clarification, and fast-lan
     await waitFor(() => {
       expect(screen.queryByRole("button", { name: /Compliant \(/ })).not.toBeInTheDocument();
     });
+  });
+
+  it("allows admin on /policies to create employee credentials without role options", async () => {
+    const user = userEvent.setup();
+    signInAdmin();
+    await renderAppAt("/policies");
+
+    const createEmployeeBtn = await screen.findByRole("button", { name: "Create employee" });
+    await user.click(createEmployeeBtn);
+
+    expect(screen.queryByRole("combobox", { name: /Role/ })).not.toBeInTheDocument();
+
+    await user.type(screen.getByLabelText(/Full name/), "Devika Rao");
+    await user.type(screen.getByLabelText(/Email/), "devika.rao@docket.local");
+    await user.type(screen.getByLabelText(/Password/), "pass12345");
+    await user.click(screen.getByRole("button", { name: "Create credentials" }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+
+    const createdEmployee = db.user.findFirst({
+      where: { email: { equals: "devika.rao@docket.local" } },
+    });
+    expect(createdEmployee?.role).toBe("employee");
+    expect(createdEmployee?.fullName).toBe("Devika Rao");
+
+    await user.click(screen.getByRole("button", { name: "Create employee" }));
+    await user.type(screen.getByLabelText(/Full name/), "Devika Duplicate");
+    await user.type(screen.getByLabelText(/Email/), "devika.rao@docket.local");
+    await user.type(screen.getByLabelText(/Password/), "pass12345");
+    await user.click(screen.getByRole("button", { name: "Create credentials" }));
+
+    expect(await screen.findByText(/Could not create employee account\./)).toBeInTheDocument();
   });
 });

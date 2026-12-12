@@ -30,7 +30,7 @@ export function AuditTab({ claimIdFilter, onClaimIdFilterChange }: AuditTabProps
   const [filterDraft, setFilterDraft] = useState(claimIdFilter ?? "");
   const auditQuery = useAuditEventsQuery({
     claimId: claimIdFilter || undefined,
-    limit: 500,
+    limit: 200,
   });
   const verifyMutation = useVerifyAuditChainMutation();
   const scrollRef = useRef<HTMLDivElement | null>(null);

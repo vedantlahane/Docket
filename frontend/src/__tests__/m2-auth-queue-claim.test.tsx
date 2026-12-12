@@ -147,4 +147,42 @@ describe("Milestone 2: Login, Queue, and Claim flows", () => {
     });
     expect(afterUndo?.status).toBe(initialStatus);
   });
+
+  it("hides Sign up and First admin options on /login when an admin already exists", async () => {
+    await renderAppAt("/login");
+
+    expect(await screen.findByRole("button", { name: /^Sign in$/i })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.queryByRole("tab", { name: "First admin" })).not.toBeInTheDocument();
+    });
+    expect(screen.queryByRole("tab", { name: "Sign up" })).not.toBeInTheDocument();
+  });
+
+  it("shows First admin tab when no admin exists and removes it after first admin creation", async () => {
+    const user = userEvent.setup();
+    db.user.delete({ where: { id: { equals: "00000000-0000-0000-0000-000000000003" } } });
+
+    await renderAppAt("/login");
+
+    const bootstrapTab = await screen.findByRole("tab", { name: "First admin" });
+    expect(screen.queryByRole("tab", { name: "Sign up" })).not.toBeInTheDocument();
+
+    await user.click(bootstrapTab);
+    await user.type(screen.getByLabelText(/Full name/), "Vikram Sen");
+    await user.type(screen.getByLabelText(/Email/), "vikram.sen@docket.local");
+    await user.type(screen.getByLabelText(/Password/), "secret123");
+    await user.click(screen.getByRole("button", { name: "Create admin account" }));
+
+    await waitFor(() => {
+      expect(useAuthStore.getState().user?.role).toBe("admin");
+    });
+    expect(useAuthStore.getState().user?.email).toBe("vikram.sen@docket.local");
+
+    useAuthStore.getState().clearSession();
+    await renderAppAt("/login");
+    expect(await screen.findByRole("button", { name: /^Sign in$/i })).toBeInTheDocument();
+    await waitFor(() => {
+      expect(screen.queryByRole("tab", { name: "First admin" })).not.toBeInTheDocument();
+    });
+  });
 });

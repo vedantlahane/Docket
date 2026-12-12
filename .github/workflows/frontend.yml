@@ -5,12 +5,10 @@ on:
     branches: [master, main]
     paths:
       - "frontend/**"
-      - "deploy/docker/frontend/**"
       - ".github/workflows/frontend.yml"
   pull_request:
     paths:
       - "frontend/**"
-      - "deploy/docker/frontend/**"
       - ".github/workflows/frontend.yml"
 
 jobs:
@@ -61,7 +59,3 @@ jobs:
 
       - name: Playwright E2E and axe checks
         run: pnpm e2e
-
-      - name: Build Docker image
-        working-directory: .
-        run: docker build -f deploy/docker/frontend/Dockerfile -t docket-frontend:ci .
