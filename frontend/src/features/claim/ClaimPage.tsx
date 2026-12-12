@@ -1,18 +1,27 @@
 import { zodResolver } from "@hookform/resolvers/zod";
+import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { m } from "motion/react";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
-import { DocketApiError } from "@/api/client";
-import type { ClaimDetail, Finding, ReviewDecisionIn, RiskLevel } from "@/api/schemas";
+import { DocketApiError, formatApiError } from "@/api/client";
+import type {
+  ClaimDetail,
+  Finding,
+  ReviewDecisionIn,
+  ReviewQueueItem,
+  RiskLevel,
+} from "@/api/schemas";
 import {
+  useClaimDecisionsQuery,
   useClaimDetailQuery,
   useClaimFindingsQuery,
+  useReplyClarificationMutation,
   useSubmitDecisionMutation,
 } from "@/features/claim/useClaim";
 import { getHomeRouteForRole, hasAnyRole, useAuthStore } from "@/lib/auth";
-import { formatConfidence, formatShortDate } from "@/lib/format";
+import { formatAmount, formatConfidence, formatShortDate, formatTimestamp } from "@/lib/format";
 import { usePendingUndoStore } from "@/lib/pending-undo";
 import { Amount } from "@/ui/Amount";
 import { Button } from "@/ui/Button";
@@ -31,6 +40,7 @@ import { Hairline } from "@/ui/Hairline";
 import { Kbd } from "@/ui/Kbd";
 import { MockMarker } from "@/ui/MockMarker";
 import { Skeleton, useDelayedLoading } from "@/ui/Skeleton";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/ui/Table";
 import { Textarea } from "@/ui/Textarea";
 import { TextLink } from "@/ui/TextLink";
 
@@ -107,19 +117,31 @@ function deriveRecommendedAction(claim: ClaimDetail): DecisionAction {
   return "approve";
 }
 
+const DECISION_ACTION_PAST: Record<string, string> = {
+  approve: "Approved",
+  reject: "Rejected",
+  escalate: "Escalated",
+  request_clarification: "Clarification requested",
+  manual_correction: "Manual correction",
+};
+
 export function ClaimPage({ claimId }: { claimId: string }) {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const user = useAuthStore((state) => state.user);
   const canReview = hasAnyRole(user, ["reviewer", "admin"]);
 
   const claimQuery = useClaimDetailQuery(claimId);
   const findingsQuery = useClaimFindingsQuery(claimId);
+  const decisionsQuery = useClaimDecisionsQuery(claimId);
   const submitDecision = useSubmitDecisionMutation(claimId);
+  const replyClarification = useReplyClarificationMutation(claimId);
 
   const pendingUndo = usePendingUndoStore((state) => state.pending);
   const scheduleUndo = usePendingUndoStore((state) => state.schedule);
 
   const [reasonAction, setReasonAction] = useState<DecisionAction | null>(null);
+  const [clarificationReply, setClarificationReply] = useState("");
   const showSkeleton = useDelayedLoading(claimQuery.isLoading, 250);
 
   const reasonForm = useForm<ReasonFormValues>({
@@ -129,6 +151,37 @@ export function ClaimPage({ claimId }: { claimId: string }) {
 
   const claim = claimQuery.data;
   const findings = findingsQuery.data ?? [];
+  const decisions = decisionsQuery.data ?? [];
+
+  const adjacentQueueIds = useMemo(() => {
+    const cached = queryClient.getQueriesData<{
+      pages?: Array<{ items?: ReviewQueueItem[] }>;
+    }>({ queryKey: ["reviews", "queue"] });
+    for (const [, data] of cached) {
+      const items = data?.pages?.flatMap((page) => page.items ?? []) ?? [];
+      const index = items.findIndex((item) => item.id === claimId);
+      if (index !== -1) {
+        return {
+          prevId: index > 0 ? (items[index - 1]?.id ?? null) : null,
+          nextId: index < items.length - 1 ? (items[index + 1]?.id ?? null) : null,
+        };
+      }
+    }
+    return { prevId: null, nextId: null };
+  }, [claimId, queryClient]);
+
+  const approveBlockedReason = useMemo(() => {
+    if (!claim) return null;
+    if (claim.status === "needs_manual_correction") {
+      return "Resolve extracted fields before approving.";
+    }
+    if (claim.status === "escalated" && user?.role !== "admin") {
+      return "Escalated claims require administrator approval.";
+    }
+    return null;
+  }, [claim, user?.role]);
+
+  const clarificationBlocked = claim?.status === "clarification_requested";
 
   const isFlagged = useMemo(() => {
     if (!claim) return false;
@@ -164,6 +217,12 @@ export function ClaimPage({ claimId }: { claimId: string }) {
       if (!canReview || !claim || isTerminal || isPendingForThisClaim) {
         return;
       }
+      if (action === "approve" && approveBlockedReason) {
+        return;
+      }
+      if (action === "request_clarification" && clarificationBlocked) {
+        return;
+      }
       const needsReason = action !== "approve" || isFlagged;
       if (needsReason) {
         reasonForm.reset({ notes: "" });
@@ -172,7 +231,17 @@ export function ClaimPage({ claimId }: { claimId: string }) {
       }
       scheduleAction("approve");
     },
-    [canReview, claim, isFlagged, isPendingForThisClaim, isTerminal, reasonForm, scheduleAction],
+    [
+      approveBlockedReason,
+      canReview,
+      claim,
+      clarificationBlocked,
+      isFlagged,
+      isPendingForThisClaim,
+      isTerminal,
+      reasonForm,
+      scheduleAction,
+    ],
   );
 
   useEffect(() => {
@@ -313,6 +382,30 @@ export function ClaimPage({ claimId }: { claimId: string }) {
       ) : null}
 
       <div className="space-y-4">
+        {adjacentQueueIds.prevId || adjacentQueueIds.nextId ? (
+          <nav
+            aria-label="Queue sequence"
+            className="flex items-center justify-between gap-4 border-b border-line pb-3 font-mono text-meta text-ink-2"
+          >
+            {adjacentQueueIds.prevId ? (
+              <TextLink asChild arrow="left">
+                <Link to="/claims/$claimId" params={{ claimId: adjacentQueueIds.prevId }}>
+                  Previous in queue
+                </Link>
+              </TextLink>
+            ) : (
+              <span />
+            )}
+            {adjacentQueueIds.nextId ? (
+              <TextLink asChild arrow="right">
+                <Link to="/claims/$claimId" params={{ claimId: adjacentQueueIds.nextId }}>
+                  Next in queue
+                </Link>
+              </TextLink>
+            ) : null}
+          </nav>
+        ) : null}
+
         <div className="flex flex-wrap items-baseline justify-between gap-4">
           <h1 className="text-value font-semibold text-ink">
             {claim.vendorName ?? "Unknown vendor"}
@@ -322,22 +415,99 @@ export function ClaimPage({ claimId }: { claimId: string }) {
 
         <div className="flex flex-wrap items-center gap-4 text-body text-ink-2">
           <span>
-            {claim.submitterName} · {formatShortDate(claim.invoiceDate ?? claim.createdAt)} ·{" "}
-            {claim.category}
+            <span className="font-mono text-meta">{claim.claimNumber}</span> · {claim.submitterName}{" "}
+            · {formatShortDate(claim.invoiceDate ?? claim.createdAt)} · {claim.category}
+            {claim.department ? ` · ${claim.department}` : ""}
+            {claim.invoiceNumber ? ` · #${claim.invoiceNumber}` : ""}
           </span>
           {risk ? <Dot tone={risk.tone} label={risk.label} /> : null}
           <MockMarker feature="human_decision" />
         </div>
 
+        {claim.subtotal !== null || claim.taxAmount !== null || claim.documents.length > 0 ? (
+          <p className="font-mono text-meta text-ink-2 tabular-nums">
+            {[
+              claim.subtotal !== null
+                ? `Subtotal ${formatAmount(claim.subtotal, claim.currency)}`
+                : null,
+              claim.taxAmount !== null
+                ? `Tax ${formatAmount(claim.taxAmount, claim.currency)}`
+                : null,
+              claim.documents.length > 0
+                ? `${claim.documents.length} ${claim.documents.length === 1 ? "document" : "documents"}`
+                : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </p>
+        ) : null}
+
         {claim.status === "clarification_requested" ? (
-          <m.p
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ duration: 0.15, ease: "easeOut" }}
-            className="text-body font-semibold text-ink"
-          >
-            Waiting on employee
-          </m.p>
+          <div className="space-y-4">
+            <m.p
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              transition={{ duration: 0.15, ease: "easeOut" }}
+              className="text-body font-semibold text-ink"
+            >
+              Waiting on employee
+            </m.p>
+            {claim.clarificationQuestion ? (
+              <p className="border-l-2 border-ink pl-4 text-body text-ink">
+                {claim.clarificationQuestion}
+              </p>
+            ) : null}
+            {user && (user.id === claim.submitterId || user.role === "employee" || canReview) ? (
+              <form
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  const message = clarificationReply.trim();
+                  if (message.length < 3) return;
+                  void replyClarification
+                    .mutateAsync(message)
+                    .then(() => setClarificationReply(""));
+                }}
+                className="space-y-3 border-t border-line pt-4"
+              >
+                <Field
+                  id="claim-clarification-reply"
+                  label="Reply to clarification"
+                  error={
+                    replyClarification.isError
+                      ? formatApiError(replyClarification.error).message
+                      : undefined
+                  }
+                >
+                  <Textarea
+                    id="claim-clarification-reply"
+                    rows={2}
+                    placeholder="Provide missing context or explanation."
+                    value={clarificationReply}
+                    onChange={(event) => setClarificationReply(event.target.value)}
+                  />
+                </Field>
+                <Button
+                  type="submit"
+                  size="compact"
+                  loading={replyClarification.isPending}
+                  disabled={clarificationReply.trim().length < 3}
+                >
+                  Send reply
+                </Button>
+              </form>
+            ) : null}
+          </div>
+        ) : claim.status === "needs_manual_correction" ? (
+          <div className="flex flex-wrap items-center justify-between gap-4 border-l-2 border-ink pl-4">
+            <p className="text-body text-ink">
+              Extracted invoice fields need verification before audit completion.
+            </p>
+            <TextLink asChild arrow="right">
+              <Link to="/claims/$claimId/fix-fields" params={{ claimId }}>
+                Fix extracted fields
+              </Link>
+            </TextLink>
+          </div>
         ) : isTerminal ? (
           <m.p
             initial={{ opacity: 0 }}
@@ -362,32 +532,95 @@ export function ClaimPage({ claimId }: { claimId: string }) {
       {canReview && !isTerminal ? (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center gap-4">
-            {(["approve", "reject", "escalate"] as const).map((action) => (
-              <Button
-                key={action}
-                variant={recommended === action ? "primary" : "text"}
-                disabled={isPendingForThisClaim}
-                onClick={() => triggerAction(action)}
-              >
-                <span>{ACTION_LABELS[action].button}</span>
-                <Kbd>{action === "approve" ? "A" : action === "reject" ? "R" : "E"}</Kbd>
-              </Button>
-            ))}
+            {(["approve", "reject", "escalate"] as const).map((action) => {
+              const disabled =
+                isPendingForThisClaim || (action === "approve" && Boolean(approveBlockedReason));
+              return (
+                <Button
+                  key={action}
+                  variant={recommended === action ? "primary" : "text"}
+                  disabled={disabled}
+                  onClick={() => triggerAction(action)}
+                >
+                  <span>{ACTION_LABELS[action].button}</span>
+                  <Kbd>{action === "approve" ? "A" : action === "reject" ? "R" : "E"}</Kbd>
+                </Button>
+              );
+            })}
 
             <Button
               variant={recommended === "request_clarification" ? "primary" : "text"}
               size="compact"
-              disabled={isPendingForThisClaim}
+              disabled={isPendingForThisClaim || clarificationBlocked}
               onClick={() => triggerAction("request_clarification")}
             >
               <span>Ask for clarification</span>
               <Kbd>C</Kbd>
             </Button>
           </div>
+          {approveBlockedReason ? (
+            <p className="font-mono text-meta text-ink-2">{approveBlockedReason}</p>
+          ) : null}
         </div>
       ) : null}
 
       <Hairline />
+
+      {claim.lineItems.length > 0 ? (
+        <div className="space-y-4">
+          <h2 className="text-body font-semibold text-ink">Line items</h2>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Description</TableHead>
+                <TableHead className="text-right">Qty</TableHead>
+                <TableHead className="text-right">Unit</TableHead>
+                <TableHead className="text-right">Amount</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {claim.lineItems.map((item, idx) => (
+                <TableRow key={item.id ?? `${item.description}-${idx}`}>
+                  <TableCell>{item.description}</TableCell>
+                  <TableCell className="text-right font-mono tabular-nums">
+                    {item.quantity ?? "—"}
+                  </TableCell>
+                  <TableCell className="text-right font-mono tabular-nums">
+                    {item.unitPrice !== null ? formatAmount(item.unitPrice, claim.currency) : "—"}
+                  </TableCell>
+                  <TableCell className="text-right font-mono tabular-nums">
+                    {formatAmount(item.amount, claim.currency)}
+                  </TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      ) : null}
+
+      {decisions.length > 0 ? (
+        <div className="space-y-4">
+          <h2 className="text-body font-semibold text-ink">Decision history</h2>
+          <ul aria-label="Decision history" className="border-t border-line">
+            {decisions.map((entry) => (
+              <li key={entry.id} className="space-y-1 border-b border-line py-3">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <span className="text-body font-semibold text-ink">
+                    {DECISION_ACTION_PAST[entry.action] ?? entry.action}
+                    {entry.reviewerName ? (
+                      <span className="ml-2 font-normal text-ink-2">by {entry.reviewerName}</span>
+                    ) : null}
+                  </span>
+                  <span className="font-mono text-meta tabular-nums text-ink-2">
+                    {formatTimestamp(entry.createdAt)}
+                  </span>
+                </div>
+                {entry.notes ? <p className="text-body text-ink-2">{entry.notes}</p> : null}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
 
       <nav aria-label="Claim inspection" className="space-y-1">
         <div>

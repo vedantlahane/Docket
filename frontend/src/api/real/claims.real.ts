@@ -46,7 +46,13 @@ export const realClaimsAdapter: ClaimsPort = {
         total_amount: input.totalAmount,
         category: input.category,
         description: input.description ?? null,
-        line_items: [],
+        line_items: (input.lineItems ?? []).map((item) => ({
+          description: item.description,
+          quantity: item.quantity,
+          unit_price: item.unitPrice,
+          amount: item.amount,
+          category: item.category ?? null,
+        })),
         enqueue_processing: input.enqueueProcessing,
       },
     });
@@ -129,7 +135,10 @@ export const realClaimsAdapter: ClaimsPort = {
     if (!data) {
       throw await parseErrorResponse(response);
     }
-    return ClaimDetailSchema.parse(data);
+    if ("claimNumber" in (data as Record<string, unknown>)) {
+      return ClaimDetailSchema.parse(data);
+    }
+    return mapClaimDetail(data as unknown as Parameters<typeof mapClaimDetail>[0]);
   },
 
   async replyClarification(claimId, input) {
@@ -146,7 +155,10 @@ export const realClaimsAdapter: ClaimsPort = {
     if (!data) {
       throw await parseErrorResponse(response);
     }
-    return ClaimDetailSchema.parse(data);
+    if ("claimNumber" in (data as Record<string, unknown>)) {
+      return ClaimDetailSchema.parse(data);
+    }
+    return mapClaimDetail(data as unknown as Parameters<typeof mapClaimDetail>[0]);
   },
 
   streamStatus(claimId, handlers) {

@@ -309,6 +309,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "X-Request-ID",
                 "Last-Event-ID",
             ],
+            expose_headers=[
+                "X-CSRF-Token",
+                "X-Request-ID",
+                "X-Next-Cursor",
+            ],
         )
 
     app.state.settings = container.settings

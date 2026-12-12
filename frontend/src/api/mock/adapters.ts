@@ -32,8 +32,10 @@ import {
   ReviewDecisionOutSchema,
   ReviewQueueListSchema,
   RuleSchema,
+  SystemReadinessSchema,
   TokenOutSchema,
   UserOutSchema,
+  WorkerDrainResultSchema,
 } from "@/api/schemas";
 import { subscribeToClaimStream } from "@/api/sse";
 import { useAuthStore } from "@/lib/auth";
@@ -56,6 +58,25 @@ export const mockAuthAdapter: AuthPort = {
       body: JSON.stringify(input),
     });
     return TokenOutSchema.parse(raw);
+  },
+
+  async register(input) {
+    const raw = await apiRequest<unknown>("/api/v1/auth/register", {
+      method: "POST",
+      body: JSON.stringify(input),
+    });
+    return UserOutSchema.parse(raw);
+  },
+
+  async refresh() {
+    try {
+      const raw = await apiRequest<unknown>("/api/v1/auth/refresh", {
+        method: "POST",
+      });
+      return TokenOutSchema.parse(raw);
+    } catch {
+      return null;
+    }
   },
 
   async bootstrapStatus() {
@@ -309,12 +330,21 @@ export const mockChatAdapter: ChatPort = {
     return z.array(ChatMessageSchema).parse(raw.messages);
   },
 
-  async askWhy(claimId, input) {
+  async askWhy(claimId, input, options) {
     const raw = await apiRequest<unknown>(`/api/v1/claims/${claimId}/chat`, {
       method: "POST",
       body: JSON.stringify(input),
+      signal: options?.signal,
     });
-    return AskWhyResponseSchema.parse(raw);
+    const parsed = AskWhyResponseSchema.parse(raw);
+    if (options?.onDelta) {
+      const words = parsed.message.content.split(" ");
+      for (let i = 0; i < words.length; i += 4) {
+        const piece = words.slice(i, i + 4).join(" ") + (i + 4 < words.length ? " " : "");
+        options.onDelta(piece);
+      }
+    }
+    return parsed;
   },
 };
 
@@ -333,6 +363,21 @@ export const mockOpsAdapter: OpsPort = {
   async verifyAuditChain() {
     const raw = await apiRequest<unknown>("/api/v1/audit/verify");
     return AuditChainVerifySchema.parse(raw);
+  },
+
+  async exportAuditCsv(params) {
+    const qs = toQueryString({
+      claim_id: params?.claimId,
+      event_type: params?.eventType,
+    });
+    const token = useAuthStore.getState().accessToken;
+    const response = await fetch(resolveApiUrl(`/api/v1/audit/export.csv${qs}`), {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!response.ok) {
+      throw await parseErrorResponse(response);
+    }
+    return response.blob();
   },
 
   async getInsights() {
@@ -371,6 +416,21 @@ export const mockOpsAdapter: OpsPort = {
       body: JSON.stringify(config),
     });
     return FailureSimulationConfigSchema.parse(raw);
+  },
+
+  async drainClaims() {
+    const raw = await apiRequest<unknown>("/api/v1/worker/drain", { method: "POST" });
+    return WorkerDrainResultSchema.parse(raw);
+  },
+
+  async drainPolicies() {
+    const raw = await apiRequest<unknown>("/api/v1/worker/drain-policies", { method: "POST" });
+    return WorkerDrainResultSchema.parse(raw);
+  },
+
+  async getReadiness() {
+    const raw = await apiRequest<unknown>("/api/v1/readyz");
+    return SystemReadinessSchema.parse(raw);
   },
 };
 

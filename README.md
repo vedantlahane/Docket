@@ -142,3 +142,15 @@ pnpm dev
 ```
 
 Frontend dev server runs on `http://localhost:5173` and proxies `/api/*` to `http://127.0.0.1:8000`.
+
+## Login Credentials
+
+The following accounts are provisioned in the connected Supabase PostgreSQL database:
+
+| Role | Email | Password |
+| --- | --- | --- |
+| Admin | `admin@docket.com` | `Admin@1234` |
+| Employee | `employee@docket.com` | `Employee@1234` |
+
+- **Additional users**: Sign in as Admin and open **Policies -> Create user** (or open **Create user** from the account menu) to provision more `employee` or `admin` accounts.
+- **Fresh empty database**: When zero admin accounts exist yet, `/login` automatically enables a one-time **First admin** setup tab.

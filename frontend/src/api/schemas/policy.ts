@@ -9,6 +9,8 @@ export const PolicyDocSchema = z.object({
   effectiveDate: z.string(),
   isActive: z.boolean(),
   status: PolicyStatusSchema,
+  ingestionStage: z.string().optional(),
+  ingestionError: z.string().nullable().optional(),
   storageKey: z.string(),
   filename: z.string(),
   sha256Checksum: z.string(),

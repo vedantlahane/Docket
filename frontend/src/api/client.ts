@@ -126,6 +126,7 @@ const authMiddleware: Middleware = {
 
 export const apiClient = createClient<paths>({
   baseUrl: getApiBaseUrl(),
+  fetch: (input: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(input, init),
 });
 
 apiClient.use(authMiddleware);

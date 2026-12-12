@@ -100,3 +100,25 @@ export const NotificationSchema = z.object({
   createdAt: z.string(),
 });
 export type Notification = z.infer<typeof NotificationSchema>;
+
+export const WorkerDrainResultSchema = z.object({
+  processedCount: z.number().int().nonnegative(),
+  requeuedCount: z.number().int().nonnegative(),
+  dlqCount: z.number().int().nonnegative(),
+  skippedCount: z.number().int().nonnegative(),
+});
+export type WorkerDrainResult = z.infer<typeof WorkerDrainResultSchema>;
+
+export const SystemReadinessSchema = z.object({
+  status: z.enum(["ready", "degraded"]),
+  checks: z.record(z.string(), z.boolean()),
+  faissIndexedVectors: z.number().int().nonnegative().optional(),
+  llm: z
+    .object({
+      provider: z.string(),
+      reachable: z.boolean(),
+      cached: z.boolean().optional(),
+    })
+    .optional(),
+});
+export type SystemReadiness = z.infer<typeof SystemReadinessSchema>;

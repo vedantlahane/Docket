@@ -51,6 +51,7 @@ class Settings(BaseSettings):
     refresh_cookie_name: str = "docket_refresh_token"
     csrf_cookie_name: str = "docket_csrf_token"
     cookie_secure: bool | None = None
+    cookie_samesite: Literal["strict", "lax", "none"] | None = None
     allow_public_registration: bool | None = None
     login_rate_limit: str = "10/minute"
     login_lockout_threshold: int = Field(default=5, ge=1, le=50)
@@ -154,6 +155,14 @@ class Settings(BaseSettings):
     stuck_claim_timeout_seconds: int = Field(default=300, ge=30)
     worker_step_retries: int = Field(default=2, ge=0, le=5)
 
+    @field_validator("cookie_samesite", mode="before")
+    @classmethod
+    def _normalize_cookie_samesite(cls, value: object) -> object:
+        if isinstance(value, str):
+            lowered = value.strip().lower()
+            return lowered or None
+        return value
+
     @field_validator("app_env", mode="before")
     @classmethod
     def _normalize_app_env(cls, value: object) -> object:
@@ -191,6 +200,11 @@ class Settings(BaseSettings):
                 f"LLM_FALLBACK_PROVIDER='{self.llm_fallback_provider}'."
             )
 
+        if self.cookie_samesite == "none" and not self.resolved_cookie_secure:
+            raise ValueError(
+                "COOKIE_SAMESITE='none' requires secure cookies (APP_ENV='production' or COOKIE_SECURE=true)."
+            )
+
         if self.app_env == "production":
             if len(self.secret_key) < 32 or self.secret_key in _INSECURE_SECRET_DEFAULTS:
                 raise ValueError(
@@ -213,6 +227,19 @@ class Settings(BaseSettings):
         if self.cookie_secure is not None:
             return self.cookie_secure
         return self.app_env == "production"
+
+    @property
+    def resolved_cookie_samesite(self) -> Literal["strict", "lax", "none"]:
+        """Return SameSite policy for auth cookies ('none' in cross-origin HTTPS production by default)."""
+        if self.cookie_samesite is not None:
+            return self.cookie_samesite
+        if (
+            self.app_env == "production"
+            and self.resolved_cookie_secure
+            and any(origin.strip().lower().startswith("https://") for origin in self.cors_origins)
+        ):
+            return "none"
+        return "strict"
 
     @property
     def resolved_allow_public_registration(self) -> bool:

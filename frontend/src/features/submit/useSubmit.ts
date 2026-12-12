@@ -3,13 +3,20 @@ import { useEffect, useRef, useState } from "react";
 import { z } from "zod";
 import { docketPorts } from "@/api";
 import { isFeatureMocked } from "@/api/features";
-import type { AgentStepStatus, ClaimDetail, ProcessingStatusEvent } from "@/api/schemas";
+import type {
+  AgentStepStatus,
+  ClaimDetail,
+  ClaimLineItemIn,
+  ProcessingStatusEvent,
+} from "@/api/schemas";
 import { formatFileRejectError } from "@/features/submit/validation";
 
 export const EXPENSE_CATEGORIES = [
   { value: "travel", label: "Travel" },
   { value: "lodging", label: "Lodging" },
   { value: "meals", label: "Meals" },
+  { value: "airfare", label: "Airfare" },
+  { value: "ground_transport", label: "Ground transport" },
   { value: "software", label: "Software" },
   { value: "office_supplies", label: "Office supplies" },
   { value: "client_entertainment", label: "Client entertainment" },
@@ -29,11 +36,23 @@ export const SubmitFormSchema = z.object({
       const value = Number(raw);
       return Number.isFinite(value) && value > 0;
     }, "Enter an amount greater than zero."),
+  subtotal: z.string().optional(),
+  taxAmount: z.string().optional(),
+  vendorName: z.string().max(200, "Keep vendor name under 200 characters.").optional(),
+  invoiceNumber: z.string().max(100, "Keep invoice number under 100 characters.").optional(),
+  invoiceDate: z.string().optional(),
   department: z.string().max(80, "Keep department under 80 characters.").optional(),
   description: z.string().max(1000, "Keep note under 1000 characters.").optional(),
 });
 
 export type SubmitFormValues = z.infer<typeof SubmitFormSchema>;
+
+export interface FileMetadataOverride {
+  category?: string;
+  totalAmount?: string;
+  vendorName?: string;
+  invoiceDate?: string;
+}
 
 interface SamplePreset {
   category: string;
@@ -47,6 +66,7 @@ export interface QueuedSubmissionFile {
   localId: string;
   file: File;
   samplePreset?: SamplePreset;
+  override?: FileMetadataOverride;
 }
 
 export function createSampleBatch(): QueuedSubmissionFile[] {
@@ -108,49 +128,144 @@ export { formatFileRejectError };
 interface SubmitBatchPayload {
   items: QueuedSubmissionFile[];
   form: SubmitFormValues;
+  submissionMode?: "separate" | "single_claim";
+  lineItems?: ClaimLineItemIn[];
   onFileProgress: (localId: string, progress: number) => void;
+}
+
+function resolveSubtotalAndTax(
+  totalAmount: number,
+  rawSubtotal?: string,
+  rawTax?: string,
+): { subtotal: number; taxAmount: number } {
+  const parsedSub = rawSubtotal?.trim() ? Number(rawSubtotal) : Number.NaN;
+  const parsedTax = rawTax?.trim() ? Number(rawTax) : Number.NaN;
+  if (
+    Number.isFinite(parsedSub) &&
+    parsedSub >= 0 &&
+    Number.isFinite(parsedTax) &&
+    parsedTax >= 0
+  ) {
+    return {
+      subtotal: Math.round(parsedSub * 100) / 100,
+      taxAmount: Math.round(parsedTax * 100) / 100,
+    };
+  }
+  const subtotal = Math.round((totalAmount / 1.18) * 100) / 100;
+  const taxAmount = Math.round((totalAmount - subtotal) * 100) / 100;
+  return { subtotal, taxAmount };
 }
 
 export function useSubmitBatchMutation() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async ({ items, form, onFileProgress }: SubmitBatchPayload) => {
+    mutationFn: async ({
+      items,
+      form,
+      submissionMode = "separate",
+      lineItems,
+      onFileProgress,
+    }: SubmitBatchPayload) => {
       const formAmount = Number(form.totalAmount);
       const createdClaims: ClaimDetail[] = [];
 
-      for (const item of items) {
-        onFileProgress(item.localId, 5);
-        const totalAmount = item.samplePreset ? item.samplePreset.totalAmount : formAmount;
-        const category = item.samplePreset ? item.samplePreset.category : form.category;
-        const currency = item.samplePreset ? item.samplePreset.currency : form.currency;
-        const department = item.samplePreset
-          ? item.samplePreset.department
-          : form.department?.trim() || undefined;
-        const description = item.samplePreset
-          ? item.samplePreset.description
-          : form.description?.trim() || undefined;
-
-        const subtotal = Math.round((totalAmount / 1.18) * 100) / 100;
-        const taxAmount = Math.round((totalAmount - subtotal) * 100) / 100;
-
+      if (submissionMode === "single_claim" && items.length > 0) {
+        const primary = items[0];
+        if (!primary) {
+          throw new Error("At least one file is required.");
+        }
+        onFileProgress(primary.localId, 5);
+        const { subtotal, taxAmount } = resolveSubtotalAndTax(
+          formAmount,
+          form.subtotal,
+          form.taxAmount,
+        );
         const created = await docketPorts.claims.submit({
-          category,
-          currency,
+          vendorName: form.vendorName?.trim() || undefined,
+          invoiceNumber: form.invoiceNumber?.trim() || undefined,
+          invoiceDate: form.invoiceDate?.trim() || undefined,
+          category: form.category,
+          currency: form.currency,
           subtotal,
           taxAmount,
-          totalAmount,
-          department,
-          description,
+          totalAmount: formAmount,
+          department: form.department?.trim() || undefined,
+          description: form.description?.trim() || undefined,
+          lineItems: lineItems && lineItems.length > 0 ? lineItems : undefined,
           enqueueProcessing: false,
         });
 
-        await docketPorts.claims.uploadDocument(created.id, item.file, "invoice", (pct) => {
-          onFileProgress(item.localId, pct);
-        });
-
-        onFileProgress(item.localId, 100);
+        for (let i = 0; i < items.length; i += 1) {
+          const entry = items[i];
+          if (!entry) continue;
+          const docType = i === 0 ? "invoice" : "supporting";
+          await docketPorts.claims.uploadDocument(created.id, entry.file, docType, (pct) => {
+            onFileProgress(entry.localId, pct);
+          });
+          onFileProgress(entry.localId, 100);
+        }
         createdClaims.push(created);
+      } else {
+        for (const item of items) {
+          onFileProgress(item.localId, 5);
+          const overrideAmount = item.override?.totalAmount?.trim()
+            ? Number(item.override.totalAmount)
+            : Number.NaN;
+          const totalAmount = item.samplePreset
+            ? item.samplePreset.totalAmount
+            : Number.isFinite(overrideAmount) && overrideAmount > 0
+              ? overrideAmount
+              : formAmount;
+          const category = item.samplePreset
+            ? item.samplePreset.category
+            : item.override?.category?.trim() || form.category;
+          const currency = item.samplePreset ? item.samplePreset.currency : form.currency;
+          const department = item.samplePreset
+            ? item.samplePreset.department
+            : form.department?.trim() || undefined;
+          const description = item.samplePreset
+            ? item.samplePreset.description
+            : form.description?.trim() || undefined;
+          const vendorName = item.samplePreset
+            ? undefined
+            : item.override?.vendorName?.trim() || form.vendorName?.trim() || undefined;
+          const invoiceNumber = item.samplePreset
+            ? undefined
+            : form.invoiceNumber?.trim() || undefined;
+          const invoiceDate = item.samplePreset
+            ? undefined
+            : item.override?.invoiceDate?.trim() || form.invoiceDate?.trim() || undefined;
+
+          const { subtotal, taxAmount } = item.samplePreset
+            ? resolveSubtotalAndTax(totalAmount)
+            : items.length === 1
+              ? resolveSubtotalAndTax(totalAmount, form.subtotal, form.taxAmount)
+              : resolveSubtotalAndTax(totalAmount);
+
+          const created = await docketPorts.claims.submit({
+            vendorName,
+            invoiceNumber,
+            invoiceDate,
+            category,
+            currency,
+            subtotal,
+            taxAmount,
+            totalAmount,
+            department,
+            description,
+            lineItems:
+              items.length === 1 && lineItems && lineItems.length > 0 ? lineItems : undefined,
+            enqueueProcessing: false,
+          });
+
+          await docketPorts.claims.uploadDocument(created.id, item.file, "invoice", (pct) => {
+            onFileProgress(item.localId, pct);
+          });
+
+          onFileProgress(item.localId, 100);
+          createdClaims.push(created);
+        }
       }
 
       return {
@@ -227,6 +342,24 @@ export function useClaimProcessingMonitor({
     setState(INITIAL_STREAM_STATE);
     processedInFallbackRef.current = null;
     let settled = false;
+
+    if (!isFeatureMocked("claim_submit") && !isFeatureMocked("sse_stream")) {
+      const triggerKey = `${claimId}-${attemptKey}`;
+      if (processedInFallbackRef.current !== triggerKey) {
+        processedInFallbackRef.current = triggerKey;
+        void docketPorts.claims
+          .get(claimId)
+          .then((current) => {
+            if (current.status === "submitted") {
+              return docketPorts.claims.process(claimId);
+            }
+            return current;
+          })
+          .catch(() => {
+            // SSE error / polling fallback surfaces failures cleanly.
+          });
+      }
+    }
 
     const unsubscribe = docketPorts.claims.streamStatus(claimId, {
       onEvent: (event) => {

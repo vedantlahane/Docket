@@ -169,9 +169,9 @@ export function useResumeClaimMutation(claimId: string) {
   return useMutation({
     mutationFn: (input: ManualCorrectionIn) => docketPorts.claims.manualCorrection(claimId, input),
     onSuccess: async (updated) => {
-      queryClient.setQueryData(["claim", claimId], updated);
+      queryClient.setQueryData(["claims", "detail", claimId], updated);
       await Promise.all([
-        queryClient.invalidateQueries({ queryKey: ["claim", claimId] }),
+        queryClient.invalidateQueries({ queryKey: ["claims", "detail", claimId] }),
         queryClient.invalidateQueries({ queryKey: ["claims"] }),
         queryClient.invalidateQueries({ queryKey: ["reviews", "queue"] }),
         queryClient.invalidateQueries({ queryKey: ["audit"] }),

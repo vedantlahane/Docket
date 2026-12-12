@@ -16,6 +16,28 @@ export function useClaimFindingsQuery(claimId: string) {
   });
 }
 
+export function useClaimDecisionsQuery(claimId: string) {
+  return useQuery({
+    queryKey: ["reviews", "decisions", claimId],
+    queryFn: () => docketPorts.reviews.listDecisions(claimId),
+  });
+}
+
+export function useReplyClarificationMutation(claimId: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (message: string) =>
+      docketPorts.claims.replyClarification(claimId, { message, documentIds: [] }),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(["claims", "detail", claimId], updated);
+      void queryClient.invalidateQueries({ queryKey: ["claims"] });
+      void queryClient.invalidateQueries({ queryKey: ["reviews", "queue"] });
+      void queryClient.invalidateQueries({ queryKey: ["notifications"] });
+    },
+  });
+}
+
 export function useSubmitDecisionMutation(claimId: string) {
   const queryClient = useQueryClient();
 

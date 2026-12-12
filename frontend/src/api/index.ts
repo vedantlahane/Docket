@@ -38,6 +38,9 @@ export interface DocketPorts {
 export const docketPorts: DocketPorts = {
   auth: {
     login: (input) => (isFeatureMocked("auth") ? mockAuthAdapter : realAuthAdapter).login(input),
+    register: (input) =>
+      (isFeatureMocked("auth") ? mockAuthAdapter : realAuthAdapter).register(input),
+    refresh: () => (isFeatureMocked("auth") ? mockAuthAdapter : realAuthAdapter).refresh(),
     bootstrapStatus: () =>
       (isFeatureMocked("auth") ? mockAuthAdapter : realAuthAdapter).bootstrapStatus(),
     bootstrapAdmin: (input) =>
@@ -155,14 +158,20 @@ export const docketPorts: DocketPorts = {
   chat: {
     listMessages: (claimId) =>
       (isFeatureMocked("policy_chat") ? mockChatAdapter : realChatAdapter).listMessages(claimId),
-    askWhy: (claimId, input) =>
-      (isFeatureMocked("policy_chat") ? mockChatAdapter : realChatAdapter).askWhy(claimId, input),
+    askWhy: (claimId, input, options) =>
+      (isFeatureMocked("policy_chat") ? mockChatAdapter : realChatAdapter).askWhy(
+        claimId,
+        input,
+        options,
+      ),
   },
   ops: {
     listAuditEvents: (params) =>
       (isFeatureMocked("audit_events") ? mockOpsAdapter : realOpsAdapter).listAuditEvents(params),
     verifyAuditChain: () =>
       (isFeatureMocked("audit_chain_verify") ? mockOpsAdapter : realOpsAdapter).verifyAuditChain(),
+    exportAuditCsv: (params) =>
+      (isFeatureMocked("audit_events") ? mockOpsAdapter : realOpsAdapter).exportAuditCsv(params),
     getInsights: () =>
       (isFeatureMocked("insights_metrics") ? mockOpsAdapter : realOpsAdapter).getInsights(),
     runEvaluation: (datasetName) =>
@@ -181,6 +190,12 @@ export const docketPorts: DocketPorts = {
         ? mockOpsAdapter
         : realOpsAdapter
       ).setFailureSimulation(config),
+    drainClaims: () =>
+      (isFeatureMocked("failed_jobs_retry") ? mockOpsAdapter : realOpsAdapter).drainClaims(),
+    drainPolicies: () =>
+      (isFeatureMocked("policy_ingestion") ? mockOpsAdapter : realOpsAdapter).drainPolicies(),
+    getReadiness: () =>
+      (isFeatureMocked("failed_jobs_retry") ? mockOpsAdapter : realOpsAdapter).getReadiness(),
   },
   notifications: {
     list: (params) =>

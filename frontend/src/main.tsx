@@ -8,7 +8,9 @@ import { RouterProvider } from "@tanstack/react-router";
 import { LazyMotion, MotionConfig } from "motion/react";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
-import { isAnyMockEnabled } from "@/api/features";
+import { docketPorts } from "@/api";
+import { isAnyMockEnabled, isFeatureMocked } from "@/api/features";
+import { useAuthStore } from "@/lib/auth";
 import { createAppRouter } from "@/router";
 
 const loadMotionFeatures = () => import("motion/react").then((mod) => mod.domAnimation);
@@ -24,11 +26,34 @@ const queryClient = new QueryClient({
 
 const router = createAppRouter(queryClient);
 
+async function restoreSession() {
+  if (isFeatureMocked("auth") || useAuthStore.getState().user) {
+    return;
+  }
+  try {
+    const refreshed = await docketPorts.auth.refresh();
+    if (refreshed) {
+      useAuthStore.getState().setSession(
+        {
+          id: refreshed.user.id,
+          email: refreshed.user.email,
+          fullName: refreshed.user.fullName,
+          role: refreshed.user.role,
+        },
+        refreshed.accessToken,
+      );
+    }
+  } catch {
+    // Stay unauthenticated and let route guards redirect to /login.
+  }
+}
+
 async function bootstrap() {
   if (isAnyMockEnabled()) {
     const { startMockWorker } = await import("@/mocks/browser");
     await startMockWorker();
   }
+  await restoreSession();
 
   const rootElement = document.getElementById("root");
   if (!rootElement) {

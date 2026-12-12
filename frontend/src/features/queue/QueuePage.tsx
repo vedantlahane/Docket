@@ -14,6 +14,7 @@ import { Dot, type DotTone } from "@/ui/Dot";
 import { Empty } from "@/ui/Empty";
 import { ErrorState } from "@/ui/ErrorState";
 import { Hairline } from "@/ui/Hairline";
+import { Input } from "@/ui/Input";
 import { Kbd } from "@/ui/Kbd";
 import { MockMarker } from "@/ui/MockMarker";
 import { PageTitle } from "@/ui/PageTitle";
@@ -58,6 +59,8 @@ export function QueuePage({
   const [fastLaneExpanded, setFastLaneExpanded] = useState(false);
   const [confirmBatchOpen, setConfirmBatchOpen] = useState(false);
   const [confirmActivated, setConfirmActivated] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [deselectedFastLaneIds, setDeselectedFastLaneIds] = useState<Set<string>>(() => new Set());
 
   useEffect(() => {
     if (filterOpen) setFilterActivated(true);
@@ -89,23 +92,38 @@ export function QueuePage({
     return items.filter((item) => item.claimNumber !== pendingUndo?.claimNumber);
   }, [compliantQuery.data, pendingUndo?.claimNumber]);
 
+  const normalizedSearch = searchQuery.trim().toLowerCase();
+
   const flaggedItems = useMemo(() => {
-    if (statusFilter === "compliant") {
-      return allLoadedItems;
-    }
-    return allLoadedItems.filter(
-      (item) => item.status !== "compliant" && item.id !== pendingUndo?.claimId,
-    );
-  }, [allLoadedItems, pendingUndo?.claimId, statusFilter]);
+    const base =
+      statusFilter === "compliant"
+        ? allLoadedItems
+        : allLoadedItems.filter(
+            (item) => item.status !== "compliant" && item.id !== pendingUndo?.claimId,
+          );
+    return base.filter((item) => {
+      if (riskFilter && item.riskLevel !== riskFilter) {
+        return false;
+      }
+      if (!normalizedSearch) {
+        return true;
+      }
+      const haystack =
+        `${item.vendorName ?? ""} ${item.claimNumber} ${item.verdict} ${item.totalAmount}`.toLowerCase();
+      return haystack.includes(normalizedSearch);
+    });
+  }, [allLoadedItems, normalizedSearch, pendingUndo?.claimId, riskFilter, statusFilter]);
 
   const totalQueueRows = queueQuery.data?.pages[0]?.total ?? 0;
   const compliantCount = statusFilter || riskFilter ? 0 : (compliantQuery.data?.total ?? 0);
   const waitingCount =
-    statusFilter === "compliant"
-      ? totalQueueRows
-      : Math.max(0, totalQueueRows - compliantCount - (pendingUndo ? 1 : 0));
+    normalizedSearch || riskFilter
+      ? flaggedItems.length
+      : statusFilter === "compliant"
+        ? totalQueueRows
+        : Math.max(0, totalQueueRows - compliantCount - (pendingUndo ? 1 : 0));
 
-  const showFilterTrigger = totalQueueRows > 50 || Boolean(statusFilter || riskFilter);
+  const showFilterTrigger = true;
 
   useEffect(() => {
     if (selectedIndex >= flaggedItems.length && flaggedItems.length > 0) {
@@ -152,10 +170,38 @@ export function QueuePage({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [confirmBatchOpen, filterOpen, flaggedItems, navigate, selectedIndex]);
 
-  const totalCompliantAmount = useMemo(
-    () => compliantItems.reduce((sum, item) => sum + item.totalAmount, 0),
-    [compliantItems],
+  const selectedCompliantItems = useMemo(
+    () => compliantItems.filter((item) => !deselectedFastLaneIds.has(item.id)),
+    [compliantItems, deselectedFastLaneIds],
   );
+
+  const toggleFastLaneItem = (id: string) => {
+    setDeselectedFastLaneIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) {
+        next.delete(id);
+      } else {
+        next.add(id);
+      }
+      return next;
+    });
+  };
+
+  const totalCompliantAmount = useMemo(
+    () => selectedCompliantItems.reduce((sum, item) => sum + item.totalAmount, 0),
+    [selectedCompliantItems],
+  );
+
+  const compliantCurrencyBreakdown = useMemo(() => {
+    const byCurrency = new Map<string, number>();
+    for (const item of selectedCompliantItems) {
+      byCurrency.set(item.currency, (byCurrency.get(item.currency) ?? 0) + item.totalAmount);
+    }
+    return Array.from(byCurrency.entries()).map(([currency, amount]) => ({
+      currency,
+      amount,
+    }));
+  }, [selectedCompliantItems]);
 
   const updateFilters = (next: { status?: ClaimStatus; risk?: RiskLevel }) => {
     void navigate({
@@ -197,14 +243,27 @@ export function QueuePage({
 
         <div className="flex flex-wrap items-center justify-between gap-4">
           <p className="font-mono text-meta text-ink-2">
-            Sorted by risk, then age · <Kbd>J</Kbd> <Kbd>K</Kbd> move · <Kbd>Enter</Kbd> open
+            Ordered by priority · <Kbd>J</Kbd> <Kbd>K</Kbd> move · <Kbd>Enter</Kbd> open
           </p>
-          {showFilterTrigger ? (
-            <Button variant="text" size="compact" onClick={() => setFilterOpen(true)}>
-              Filter
-              {statusFilter || riskFilter ? " (active)" : ""}
-            </Button>
-          ) : null}
+          <div className="flex flex-wrap items-center gap-3">
+            <Input
+              type="search"
+              aria-label="Search queue"
+              placeholder="Search vendor or claim #"
+              value={searchQuery}
+              onChange={(event) => {
+                setSearchQuery(event.target.value);
+                setSelectedIndex(0);
+              }}
+              className="min-h-11 w-56"
+            />
+            {showFilterTrigger ? (
+              <Button variant="text" size="compact" onClick={() => setFilterOpen(true)}>
+                Filter
+                {statusFilter || riskFilter ? " (active)" : ""}
+              </Button>
+            ) : null}
+          </div>
         </div>
       </div>
 
@@ -234,17 +293,24 @@ export function QueuePage({
           <Row loading />
           <Row loading />
         </div>
-      ) : flaggedItems.length === 0 && compliantItems.length === 0 ? (
+      ) : flaggedItems.length === 0 &&
+        (compliantItems.length === 0 || Boolean(normalizedSearch)) ? (
         <Empty
           message="Nothing waiting."
           detail={
-            statusFilter || riskFilter
+            statusFilter || riskFilter || normalizedSearch
               ? "No claims match the active filters."
               : "All submitted claims have been reviewed."
           }
           action={
-            statusFilter || riskFilter ? (
-              <Button variant="outline" onClick={() => updateFilters({})}>
+            statusFilter || riskFilter || normalizedSearch ? (
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setSearchQuery("");
+                  updateFilters({});
+                }}
+              >
                 Clear filters
               </Button>
             ) : undefined
@@ -331,8 +397,14 @@ export function QueuePage({
                 {fastLaneExpanded ? (
                   <div className="flex items-center gap-3">
                     <MockMarker feature="fast_lane_batch" />
-                    <Button variant="primary" onClick={() => setConfirmBatchOpen(true)}>
-                      Approve all {compliantItems.length}
+                    <Button
+                      variant="primary"
+                      disabled={selectedCompliantItems.length === 0}
+                      onClick={() => setConfirmBatchOpen(true)}
+                    >
+                      {selectedCompliantItems.length === compliantItems.length
+                        ? `Approve all ${compliantItems.length}`
+                        : `Approve ${selectedCompliantItems.length} selected`}
                     </Button>
                   </div>
                 ) : null}
@@ -340,22 +412,36 @@ export function QueuePage({
 
               {fastLaneExpanded ? (
                 <div className="border-t border-line">
-                  {compliantItems.map((item) => (
-                    <Row key={item.id} interactive className="px-2">
-                      <Link
-                        to="/claims/$claimId"
-                        params={{ claimId: item.id }}
-                        className="flex min-h-11 flex-col gap-2 py-1 sm:flex-row sm:items-center sm:justify-between focus-visible:outline-2 focus-visible:outline-ink focus-visible:outline-offset-2"
-                      >
-                        <div className="flex flex-wrap items-center gap-4">
-                          <Dot tone="low" label="Low" />
-                          <span>{item.vendorName ?? "Unknown vendor"}</span>
-                          <span className="font-mono text-meta text-ink-2">{item.claimNumber}</span>
+                  {compliantItems.map((item) => {
+                    const checked = !deselectedFastLaneIds.has(item.id);
+                    return (
+                      <Row key={item.id} interactive className="px-2">
+                        <div className="flex min-h-11 items-center gap-3">
+                          <input
+                            type="checkbox"
+                            aria-label={`Select ${item.claimNumber}`}
+                            checked={checked}
+                            onChange={() => toggleFastLaneItem(item.id)}
+                            className="h-4 w-4 accent-ink"
+                          />
+                          <Link
+                            to="/claims/$claimId"
+                            params={{ claimId: item.id }}
+                            className="flex min-h-11 flex-1 flex-col gap-2 py-1 sm:flex-row sm:items-center sm:justify-between focus-visible:outline-2 focus-visible:outline-ink focus-visible:outline-offset-2"
+                          >
+                            <div className="flex flex-wrap items-center gap-4">
+                              <Dot tone="low" label="Low" />
+                              <span>{item.vendorName ?? "Unknown vendor"}</span>
+                              <span className="font-mono text-meta text-ink-2">
+                                {item.claimNumber}
+                              </span>
+                            </div>
+                            <Amount value={item.totalAmount} currency={item.currency} />
+                          </Link>
                         </div>
-                        <Amount value={item.totalAmount} currency={item.currency} />
-                      </Link>
-                    </Row>
-                  ))}
+                      </Row>
+                    );
+                  })}
                 </div>
               ) : null}
             </div>
@@ -384,8 +470,9 @@ export function QueuePage({
           <LazyFastLaneApproveDialog
             open={confirmBatchOpen}
             onOpenChange={setConfirmBatchOpen}
-            count={compliantItems.length}
+            count={selectedCompliantItems.length}
             totalAmount={totalCompliantAmount}
+            currencyBreakdown={compliantCurrencyBreakdown}
             isPending={batchApproveMutation.isPending}
             errorMessage={
               batchApproveMutation.isError
@@ -397,8 +484,9 @@ export function QueuePage({
             onConfirm={async () => {
               try {
                 await batchApproveMutation.mutateAsync({
-                  claimIds: compliantItems.map((item) => item.id),
+                  claimIds: selectedCompliantItems.map((item) => item.id),
                 });
+                setDeselectedFastLaneIds(new Set());
                 setConfirmBatchOpen(false);
                 setFastLaneExpanded(false);
               } catch {

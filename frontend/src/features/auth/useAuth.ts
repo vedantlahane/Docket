@@ -45,6 +45,13 @@ export function useLoginMutation() {
   return useSessionMutation<LoginIn>((input) => docketPorts.auth.login(input));
 }
 
+export function useRegisterEmployeeMutation() {
+  return useSessionMutation<RegisterIn>(async (input) => {
+    await docketPorts.auth.register(input);
+    return docketPorts.auth.login({ email: input.email, password: input.password });
+  });
+}
+
 export function useBootstrapAdminMutation() {
   return useSessionMutation<RegisterIn>(
     async (input) => {

@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { docketPorts } from "@/api";
 import type { PolicyUploadInput, RulesListParams } from "@/api/ports";
-import type { Rule, RuleCreateIn } from "@/api/schemas";
+import type { PolicySearchIn, Rule, RuleCreateIn } from "@/api/schemas";
 
 export function usePoliciesListQuery() {
   return useQuery({
@@ -86,6 +86,37 @@ export function useDeactivatePolicyMutation() {
     mutationFn: (policyId: string) => docketPorts.policies.deactivate(policyId),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["policies"] });
+    },
+  });
+}
+
+export function useRetryPolicyIngestMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (policyId: string) => docketPorts.policies.ingest(policyId),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["policies"] }),
+        queryClient.invalidateQueries({ queryKey: ["rules"] }),
+      ]);
+    },
+  });
+}
+
+export function usePolicySearchMutation() {
+  return useMutation({
+    mutationFn: (input: PolicySearchIn) => docketPorts.policies.search(input),
+  });
+}
+
+export function useCreateRuleMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (input: RuleCreateIn) => docketPorts.policies.createRule(input),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["rules"] });
     },
   });
 }

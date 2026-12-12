@@ -53,7 +53,7 @@ export function useGlobalShortcuts(): void {
       }
 
       const pressedAt = gPressedAtRef.current;
-      if (pressedAt !== null && now - pressedAt <= 800) {
+      if (pressedAt !== null && now - pressedAt <= 800 && user) {
         gPressedAtRef.current = null;
         if (key === "q" && hasAnyRole(user, ["reviewer", "admin"])) {
           event.preventDefault();
@@ -64,6 +64,18 @@ export function useGlobalShortcuts(): void {
         } else if (key === "l" && hasAnyRole(user, ["reviewer", "admin"])) {
           event.preventDefault();
           void navigate({ to: "/log" });
+        } else if (key === "c") {
+          event.preventDefault();
+          void navigate({ to: "/claims" });
+        } else if (key === "s") {
+          event.preventDefault();
+          void navigate({ to: "/submit" });
+        } else if (key === "b") {
+          event.preventDefault();
+          void navigate({ to: "/inbox" });
+        } else if (key === "p" && hasAnyRole(user, ["admin"])) {
+          event.preventDefault();
+          void navigate({ to: "/policies" });
         }
         return;
       }

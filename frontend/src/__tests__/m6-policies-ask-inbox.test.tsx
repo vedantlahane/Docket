@@ -219,7 +219,7 @@ describe("Milestone 6: Policies, Ask why chat, Inbox clarification, and fast-lan
     });
   });
 
-  it("allows admin on /policies to create employee and admin credentials without reviewer option", async () => {
+  it("allows admin on /policies to create employee, reviewer, and admin credentials", async () => {
     const user = userEvent.setup();
     signInAdmin();
     await renderAppAt("/policies");
@@ -243,11 +243,28 @@ describe("Milestone 6: Policies, Ask why chat, Inbox clarification, and fast-lan
     expect(createdEmployee?.fullName).toBe("Devika Rao");
 
     await user.click(screen.getByRole("button", { name: "Create user" }));
+    await user.type(screen.getByLabelText(/Full name/), "Asha Menon");
+    await user.type(screen.getByLabelText(/Email/), "asha.menon@docket.local");
+    await user.type(screen.getByLabelText(/Password/), "pass12345");
+    await user.click(screen.getByRole("combobox", { name: /Role/ }));
+    expect(screen.getByRole("option", { name: "Reviewer" })).toBeInTheDocument();
+    await user.click(screen.getByRole("option", { name: "Reviewer" }));
+    await user.click(screen.getByRole("button", { name: "Create credentials" }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+
+    const createdReviewer = db.user.findFirst({
+      where: { email: { equals: "asha.menon@docket.local" } },
+    });
+    expect(createdReviewer?.role).toBe("reviewer");
+
+    await user.click(screen.getByRole("button", { name: "Create user" }));
     await user.type(screen.getByLabelText(/Full name/), "Kiran Joshi");
     await user.type(screen.getByLabelText(/Email/), "kiran.joshi@docket.local");
     await user.type(screen.getByLabelText(/Password/), "pass12345");
     await user.click(screen.getByRole("combobox", { name: /Role/ }));
-    expect(screen.queryByRole("option", { name: /reviewer/i })).not.toBeInTheDocument();
     await user.click(screen.getByRole("option", { name: "Admin" }));
     await user.click(screen.getByRole("button", { name: "Create credentials" }));
 

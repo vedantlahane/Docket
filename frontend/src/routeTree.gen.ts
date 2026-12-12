@@ -17,6 +17,7 @@ import { Route as LoginRouteImport } from './routes/login'
 import { Route as PoliciesRouteImport } from './routes/policies'
 import { Route as QueueRouteImport } from './routes/queue'
 import { Route as SubmitRouteImport } from './routes/submit'
+import { Route as ClaimsIndexRouteImport } from './routes/claims/index'
 import { Route as ClaimsClaimIdIndexRouteImport } from './routes/claims/$claimId/index'
 import { Route as ClaimsClaimIdAskRouteImport } from './routes/claims/$claimId/ask'
 import { Route as ClaimsClaimIdDocumentRouteImport } from './routes/claims/$claimId/document'
@@ -64,6 +65,11 @@ const SubmitRoute = SubmitRouteImport.update({
   path: '/submit',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ClaimsIndexRoute = ClaimsIndexRouteImport.update({
+  id: '/claims/',
+  path: '/claims/',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const ClaimsClaimIdIndexRoute = ClaimsClaimIdIndexRouteImport.update({
   id: '/claims/$claimId/',
   path: '/claims/$claimId/',
@@ -104,6 +110,7 @@ export interface FileRoutesByFullPath {
   '/policies': typeof PoliciesRoute
   '/queue': typeof QueueRoute
   '/submit': typeof SubmitRoute
+  '/claims/': typeof ClaimsIndexRoute
   '/claims/$claimId/ask': typeof ClaimsClaimIdAskRoute
   '/claims/$claimId/document': typeof ClaimsClaimIdDocumentRoute
   '/claims/$claimId/evidence': typeof ClaimsClaimIdEvidenceRoute
@@ -120,6 +127,7 @@ export interface FileRoutesByTo {
   '/policies': typeof PoliciesRoute
   '/queue': typeof QueueRoute
   '/submit': typeof SubmitRoute
+  '/claims': typeof ClaimsIndexRoute
   '/claims/$claimId/ask': typeof ClaimsClaimIdAskRoute
   '/claims/$claimId/document': typeof ClaimsClaimIdDocumentRoute
   '/claims/$claimId/evidence': typeof ClaimsClaimIdEvidenceRoute
@@ -137,6 +145,7 @@ export interface FileRoutesById {
   '/policies': typeof PoliciesRoute
   '/queue': typeof QueueRoute
   '/submit': typeof SubmitRoute
+  '/claims/': typeof ClaimsIndexRoute
   '/claims/$claimId/ask': typeof ClaimsClaimIdAskRoute
   '/claims/$claimId/document': typeof ClaimsClaimIdDocumentRoute
   '/claims/$claimId/evidence': typeof ClaimsClaimIdEvidenceRoute
@@ -155,6 +164,7 @@ export interface FileRouteTypes {
     | '/policies'
     | '/queue'
     | '/submit'
+    | '/claims/'
     | '/claims/$claimId/ask'
     | '/claims/$claimId/document'
     | '/claims/$claimId/evidence'
@@ -171,6 +181,7 @@ export interface FileRouteTypes {
     | '/policies'
     | '/queue'
     | '/submit'
+    | '/claims'
     | '/claims/$claimId/ask'
     | '/claims/$claimId/document'
     | '/claims/$claimId/evidence'
@@ -187,6 +198,7 @@ export interface FileRouteTypes {
     | '/policies'
     | '/queue'
     | '/submit'
+    | '/claims/'
     | '/claims/$claimId/ask'
     | '/claims/$claimId/document'
     | '/claims/$claimId/evidence'
@@ -204,6 +216,7 @@ export interface RootRouteChildren {
   PoliciesRoute: typeof PoliciesRoute
   QueueRoute: typeof QueueRoute
   SubmitRoute: typeof SubmitRoute
+  ClaimsIndexRoute: typeof ClaimsIndexRoute
   ClaimsClaimIdAskRoute: typeof ClaimsClaimIdAskRoute
   ClaimsClaimIdDocumentRoute: typeof ClaimsClaimIdDocumentRoute
   ClaimsClaimIdEvidenceRoute: typeof ClaimsClaimIdEvidenceRoute
@@ -270,6 +283,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof SubmitRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/claims/': {
+      id: '/claims/'
+      path: '/claims'
+      fullPath: '/claims/'
+      preLoaderRoute: typeof ClaimsIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/claims/$claimId/': {
       id: '/claims/$claimId/'
       path: '/claims/$claimId'
@@ -324,6 +344,7 @@ const rootRouteChildren: RootRouteChildren = {
   PoliciesRoute: PoliciesRoute,
   QueueRoute: QueueRoute,
   SubmitRoute: SubmitRoute,
+  ClaimsIndexRoute: ClaimsIndexRoute,
   ClaimsClaimIdAskRoute: ClaimsClaimIdAskRoute,
   ClaimsClaimIdDocumentRoute: ClaimsClaimIdDocumentRoute,
   ClaimsClaimIdEvidenceRoute: ClaimsClaimIdEvidenceRoute,

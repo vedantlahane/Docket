@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { DocketApiError } from "@/api/client";
 import { isFeatureMocked } from "@/api/features";
 import { useAskWhyMutation, useClaimChatMessagesQuery } from "@/features/chat/useAskWhy";
@@ -24,11 +24,26 @@ export interface AskWhyPageProps {
 }
 
 const SUGGESTED_QUESTION = "Why was this flagged?";
+const QUICK_QUESTIONS = [
+  SUGGESTED_QUESTION,
+  "Which policy version applies?",
+  "Break down the numbers",
+] as const;
 
 export function AskWhyPage({ claimId }: AskWhyPageProps) {
   const inputId = useId();
   const [draft, setDraft] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
+  const [pendingQuestion, setPendingQuestion] = useState<string | null>(null);
+  const [streamingReply, setStreamingReply] = useState("");
+  const [expandedExcerpts, setExpandedExcerpts] = useState<Record<string, boolean>>({});
+  const abortControllerRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
 
   const claimQuery = useClaimDetailQuery(claimId);
   const messagesQuery = useClaimChatMessagesQuery(claimId);
@@ -45,11 +60,37 @@ export function AskWhyPage({ claimId }: AskWhyPageProps) {
     }
     setFormError(null);
     setDraft("");
+    setPendingQuestion(trimmed);
+    setStreamingReply("");
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
     try {
-      await askMutation.mutateAsync(trimmed);
+      await askMutation.mutateAsync({
+        question: trimmed,
+        signal: controller.signal,
+        onDelta: (partial) => {
+          setStreamingReply(partial);
+        },
+      });
+      setPendingQuestion(null);
+      setStreamingReply("");
     } catch {
-      setDraft(trimmed);
+      setPendingQuestion(null);
+      setStreamingReply("");
+      if (!controller.signal.aborted) {
+        setDraft(trimmed);
+      }
+    } finally {
+      if (abortControllerRef.current === controller) {
+        abortControllerRef.current = null;
+      }
     }
+  };
+
+  const toggleExcerpt = (key: string) => {
+    setExpandedExcerpts((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
   const handleSubmit = async (event: React.FormEvent) => {
@@ -114,18 +155,57 @@ export function AskWhyPage({ claimId }: AskWhyPageProps) {
                   <SafeMarkdown content={msg.content} />
 
                   {msg.role === "assistant" && msg.citations.length > 0 ? (
-                    <div className="flex flex-wrap gap-4 pt-1">
-                      {msg.citations.map((citation, idx) => (
-                        <Link
-                          key={`${citation.policyId}-${idx}`}
-                          to="/claims/$claimId/evidence"
-                          params={{ claimId }}
-                          search={{ anchor: `citation-${citation.policyId}` }}
-                          className="font-mono text-meta text-ink-2 underline underline-offset-4 hover:text-ink focus-visible:outline-2 focus-visible:outline-ink focus-visible:outline-offset-2"
-                        >
-                          {citation.document} · {citation.section} · p.{citation.page} →
-                        </Link>
-                      ))}
+                    <div className="space-y-3 pt-1">
+                      <div className="flex flex-wrap gap-4">
+                        {msg.citations.map((citation, idx) => {
+                          const citationKey = `${msg.id}-${citation.policyId}-${idx}`;
+                          const isExpanded = Boolean(expandedExcerpts[citationKey]);
+                          return (
+                            <div
+                              key={citationKey}
+                              className="inline-flex flex-wrap items-center gap-2"
+                            >
+                              <Link
+                                to="/claims/$claimId/evidence"
+                                params={{ claimId }}
+                                search={{ anchor: `citation-${citation.policyId}` }}
+                                className="font-mono text-meta text-ink-2 underline underline-offset-4 hover:text-ink focus-visible:outline-2 focus-visible:outline-ink focus-visible:outline-offset-2"
+                              >
+                                {citation.document} · {citation.section} · p.{citation.page} →
+                              </Link>
+                              {citation.excerpt ? (
+                                <Button
+                                  type="button"
+                                  variant="text"
+                                  size="compact"
+                                  aria-expanded={isExpanded}
+                                  onClick={() => toggleExcerpt(citationKey)}
+                                >
+                                  {isExpanded ? "Hide excerpt" : "Excerpt"}
+                                </Button>
+                              ) : null}
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      {msg.citations.map((citation, idx) => {
+                        const citationKey = `${msg.id}-${citation.policyId}-${idx}`;
+                        if (!citation.excerpt || !expandedExcerpts[citationKey]) {
+                          return null;
+                        }
+                        return (
+                          <blockquote
+                            key={`excerpt-${citationKey}`}
+                            className="border-l-2 border-ink bg-paper-2 px-4 py-2 text-body text-ink"
+                          >
+                            <p className="mb-1 font-mono text-meta text-ink-2">
+                              {citation.document} · {citation.section} · p.{citation.page}
+                            </p>
+                            <p>{citation.excerpt}</p>
+                          </blockquote>
+                        );
+                      })}
                     </div>
                   ) : null}
                 </li>
@@ -133,24 +213,46 @@ export function AskWhyPage({ claimId }: AskWhyPageProps) {
             </ol>
           )}
 
-          {!messages.some((msg) => msg.role === "user") ? (
-            <div>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={askMutation.isPending}
-                onClick={() => void submitQuestion(SUGGESTED_QUESTION)}
-              >
-                {SUGGESTED_QUESTION}
-              </Button>
+          {askMutation.isPending ? (
+            <div aria-live="polite" className="space-y-4 border-b border-line py-4">
+              {pendingQuestion ? (
+                <div className="space-y-1 border-b border-line pb-3">
+                  <span className="font-mono text-meta text-ink-2">Question</span>
+                  <p className="text-body text-ink">{pendingQuestion}</p>
+                </div>
+              ) : null}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono text-meta text-ink-2">
+                    {streamingReply ? "Explanation" : "Reading claim evidence..."}
+                  </span>
+                  <Button
+                    type="button"
+                    variant="text"
+                    size="compact"
+                    onClick={() => abortControllerRef.current?.abort()}
+                  >
+                    Stop
+                  </Button>
+                </div>
+                {streamingReply ? <SafeMarkdown content={streamingReply} /> : null}
+              </div>
             </div>
           ) : null}
 
-          {askMutation.isPending ? (
-            <div aria-live="polite" className="space-y-2 border-b border-line py-4">
-              <p className="font-mono text-meta text-ink-2">Reading claim evidence...</p>
-            </div>
-          ) : null}
+          <div className="flex flex-wrap gap-3">
+            {QUICK_QUESTIONS.map((q) => (
+              <Button
+                key={q}
+                type="button"
+                variant="outline"
+                disabled={askMutation.isPending}
+                onClick={() => void submitQuestion(q)}
+              >
+                {q}
+              </Button>
+            ))}
+          </div>
 
           <Hairline />
 

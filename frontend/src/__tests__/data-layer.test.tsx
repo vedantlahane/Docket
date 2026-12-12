@@ -217,4 +217,82 @@ describe("MSW seed data and mock adapters", () => {
     expect(seenCsrfHeader).toBe("csrf-test-token-123");
     expect(seenAuditLimit).toBe("200");
   });
+
+  it("restores session via real refresh using X-CSRF-Token and clears stored CSRF on 401", async () => {
+    vi.restoreAllMocks();
+    window.localStorage.clear();
+    window.sessionStorage.clear();
+
+    const seenRefreshHeaders: Array<string | null> = [];
+    let refreshAttempt = 0;
+
+    mockServer.use(
+      http.post("*/api/v1/auth/login", () =>
+        HttpResponse.json(
+          {
+            access_token: "jwt-1",
+            token_type: "bearer",
+            expires_in_seconds: 3600,
+            user: {
+              id: "11111111-1111-1111-1111-111111111111",
+              email: "admin@docket.com",
+              full_name: "Docket Admin",
+              role: "admin",
+              is_active: true,
+              created_at: "2026-12-12T10:00:00Z",
+            },
+          },
+          { headers: { "X-CSRF-Token": "csrf-from-login" } },
+        ),
+      ),
+      http.post("*/api/v1/auth/refresh", ({ request }) => {
+        refreshAttempt += 1;
+        seenRefreshHeaders.push(request.headers.get("X-CSRF-Token"));
+        if (refreshAttempt === 1) {
+          return HttpResponse.json(
+            {
+              access_token: "jwt-2",
+              token_type: "bearer",
+              expires_in_seconds: 3600,
+              user: {
+                id: "11111111-1111-1111-1111-111111111111",
+                email: "admin@docket.com",
+                full_name: "Docket Admin",
+                role: "admin",
+                is_active: true,
+                created_at: "2026-12-12T10:00:00Z",
+              },
+            },
+            { headers: { "X-CSRF-Token": "csrf-rotated" } },
+          );
+        }
+        return HttpResponse.json(
+          { error: { code: "authentication_error", message: "Expired refresh token" } },
+          { status: 401 },
+        );
+      }),
+    );
+
+    const loggedIn = await realAuthAdapter.login({
+      email: "admin@docket.com",
+      password: "Password123!",
+    });
+    expect(loggedIn.accessToken).toBe("jwt-1");
+    expect(window.sessionStorage.getItem("docket.csrf_token")).toBe("csrf-from-login");
+    expect(window.localStorage.length).toBe(0);
+
+    const refreshed = await realAuthAdapter.refresh();
+    expect(seenRefreshHeaders).toEqual(["csrf-from-login"]);
+    expect(refreshed?.accessToken).toBe("jwt-2");
+
+    const failed = await realAuthAdapter.refresh();
+    expect(failed).toBeNull();
+    expect(seenRefreshHeaders[1]).toBe("csrf-rotated");
+
+    // Stored CSRF token is cleared on 401 so subsequent refresh short-circuits
+    const skipped = await realAuthAdapter.refresh();
+    expect(skipped).toBeNull();
+    expect(seenRefreshHeaders).toHaveLength(2);
+    expect(window.localStorage.length).toBe(0);
+  });
 });

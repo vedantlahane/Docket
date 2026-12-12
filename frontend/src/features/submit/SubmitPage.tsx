@@ -5,11 +5,12 @@ import { type FileRejection, useDropzone } from "react-dropzone";
 import { Controller, useForm } from "react-hook-form";
 import { DocketApiError } from "@/api/client";
 import { isFeatureMocked } from "@/api/features";
-import type { AgentStepStatus, ClaimDetail } from "@/api/schemas";
+import type { AgentStepStatus, ClaimDetail, ClaimLineItemIn } from "@/api/schemas";
 import {
   CURRENCIES,
   createSampleBatch,
   EXPENSE_CATEGORIES,
+  type FileMetadataOverride,
   formatFileRejectError,
   type QueuedSubmissionFile,
   SubmitFormSchema,
@@ -50,6 +51,27 @@ export interface SubmitPageProps {
 }
 
 type SubmitPhase = "draft" | "processing" | "done";
+
+interface DraftLineItem {
+  id: string;
+  description: string;
+  quantity: string;
+  unitPrice: string;
+  amount: string;
+}
+
+const DEFAULT_FORM_VALUES: SubmitFormValues = {
+  category: "lodging",
+  currency: "INR",
+  totalAmount: "",
+  subtotal: "",
+  taxAmount: "",
+  vendorName: "",
+  invoiceNumber: "",
+  invoiceDate: "",
+  department: "",
+  description: "",
+};
 
 function parseBatchIds(batchIdsParam?: string, resumeClaimId?: string): string[] {
   const parts = (batchIdsParam ?? "")
@@ -146,12 +168,21 @@ export function SubmitPage({ resumeClaimId, batchIdsParam }: SubmitPageProps) {
   const amountId = useId();
   const departmentId = useId();
   const noteId = useId();
+  const vendorId = useId();
+  const invoiceNumberId = useId();
+  const invoiceDateId = useId();
+  const subtotalId = useId();
+  const taxId = useId();
 
   const initialAllIds = parseBatchIds(batchIdsParam, resumeClaimId);
   const initialQueueIds = buildPendingQueue(initialAllIds, resumeClaimId);
 
   const [phase, setPhase] = useState<SubmitPhase>(resumeClaimId ? "processing" : "draft");
   const [files, setFiles] = useState<QueuedSubmissionFile[]>([]);
+  const [submissionMode, setSubmissionMode] = useState<"separate" | "single_claim">("separate");
+  const [showInvoiceDetails, setShowInvoiceDetails] = useState(false);
+  const [expandedOverrideId, setExpandedOverrideId] = useState<string | null>(null);
+  const [lineItems, setLineItems] = useState<DraftLineItem[]>([]);
   const [progressMap, setProgressMap] = useState<Record<string, number>>({});
   const [dropError, setDropError] = useState<string | null>(null);
   const [allBatchIds, setAllBatchIds] = useState<string[]>(initialAllIds);
@@ -172,13 +203,7 @@ export function SubmitPage({ resumeClaimId, batchIdsParam }: SubmitPageProps) {
 
   const form = useForm<SubmitFormValues>({
     resolver: zodResolver(SubmitFormSchema),
-    defaultValues: {
-      category: "lodging",
-      currency: "INR",
-      totalAmount: "",
-      department: "",
-      description: "",
-    },
+    defaultValues: DEFAULT_FORM_VALUES,
   });
 
   const submitBatchMutation = useSubmitBatchMutation();
@@ -216,8 +241,12 @@ export function SubmitPage({ resumeClaimId, batchIdsParam }: SubmitPageProps) {
   const handleLoadSampleBatch = () => {
     setDropError(null);
     setProgressMap({});
+    setSubmissionMode("separate");
+    setExpandedOverrideId(null);
+    setLineItems([]);
     setFiles(createSampleBatch());
     form.reset({
+      ...DEFAULT_FORM_VALUES,
       category: "lodging",
       currency: "INR",
       totalAmount: "9200",
@@ -228,6 +257,9 @@ export function SubmitPage({ resumeClaimId, batchIdsParam }: SubmitPageProps) {
 
   const handleRemoveFile = (localId: string) => {
     setFiles((prev) => prev.filter((item) => item.localId !== localId));
+    if (expandedOverrideId === localId) {
+      setExpandedOverrideId(null);
+    }
     setProgressMap((prev) => {
       const next = { ...prev };
       delete next[localId];
@@ -235,16 +267,96 @@ export function SubmitPage({ resumeClaimId, batchIdsParam }: SubmitPageProps) {
     });
   };
 
+  const updateFileOverride = (localId: string, patch: Partial<FileMetadataOverride>) => {
+    setFiles((prev) =>
+      prev.map((entry) =>
+        entry.localId === localId ? { ...entry, override: { ...entry.override, ...patch } } : entry,
+      ),
+    );
+  };
+
+  const handleAddLineItem = () => {
+    setLineItems((prev) => [
+      ...prev,
+      {
+        id: `li-${Date.now()}-${prev.length}`,
+        description: "",
+        quantity: "1",
+        unitPrice: "",
+        amount: "",
+      },
+    ]);
+  };
+
+  const handleUpdateLineItem = (
+    id: string,
+    field: keyof Omit<DraftLineItem, "id">,
+    value: string,
+  ) => {
+    setLineItems((prev) =>
+      prev.map((item) => {
+        if (item.id !== id) return item;
+        const next = { ...item, [field]: value };
+        if (field === "quantity" || field === "unitPrice") {
+          const qty = Number(next.quantity);
+          const unit = Number(next.unitPrice);
+          if (
+            Number.isFinite(qty) &&
+            qty > 0 &&
+            Number.isFinite(unit) &&
+            unit >= 0 &&
+            next.unitPrice.trim() !== ""
+          ) {
+            next.amount = (Math.round(qty * unit * 100) / 100).toString();
+          }
+        }
+        return next;
+      }),
+    );
+  };
+
+  const handleRemoveLineItem = (id: string) => {
+    setLineItems((prev) => prev.filter((item) => item.id !== id));
+  };
+
+  const parsedLineItems: ClaimLineItemIn[] = lineItems
+    .map((item) => {
+      const description = item.description.trim();
+      const amount = Number(item.amount);
+      if (!description || !Number.isFinite(amount) || amount < 0) {
+        return null;
+      }
+      const qty = Number(item.quantity);
+      const safeQty = Number.isFinite(qty) && qty > 0 ? qty : 1;
+      const unitPrice = Number(item.unitPrice);
+      const safeUnitPrice =
+        Number.isFinite(unitPrice) && unitPrice >= 0
+          ? unitPrice
+          : Math.round((amount / safeQty) * 100) / 100;
+      return {
+        description,
+        quantity: safeQty,
+        unitPrice: safeUnitPrice,
+        amount,
+      };
+    })
+    .filter((item): item is ClaimLineItemIn => item !== null);
+
   const handleSubmitForm = form.handleSubmit(async (values) => {
     if (files.length === 0) {
       setDropError("Add at least one invoice file first.");
       return;
     }
     setDropError(null);
+    const hasSamplePreset = files.some((entry) => Boolean(entry.samplePreset));
+    const effectiveMode = files.length > 1 && !hasSamplePreset ? submissionMode : "separate";
     try {
       const result = await submitBatchMutation.mutateAsync({
         items: files,
         form: values,
+        submissionMode: effectiveMode,
+        lineItems:
+          files.length === 1 || effectiveMode === "single_claim" ? parsedLineItems : undefined,
         onFileProgress: (localId, pct) => {
           setProgressMap((prev) => ({ ...prev, [localId]: pct }));
         },
@@ -284,21 +396,39 @@ export function SubmitPage({ resumeClaimId, batchIdsParam }: SubmitPageProps) {
 
   const resetSubmissionFlow = () => {
     setFiles([]);
+    setSubmissionMode("separate");
+    setShowInvoiceDetails(false);
+    setExpandedOverrideId(null);
+    setLineItems([]);
     setProgressMap({});
     setDropError(null);
     setAllBatchIds([]);
     setQueueIds([]);
     setActiveQueueIndex(0);
     setPhase("draft");
-    form.reset({
-      category: "lodging",
-      currency: "INR",
-      totalAmount: "",
-      department: "",
-      description: "",
-    });
+    form.reset(DEFAULT_FORM_VALUES);
     void navigate({ to: "/submit", search: {} });
   };
+
+  const hasSampleBatch = files.some((entry) => Boolean(entry.samplePreset));
+  const supportsSingleClaimDetails =
+    files.length === 1 ||
+    (files.length > 1 && !hasSampleBatch && submissionMode === "single_claim");
+  const watchedCurrency = form.watch("currency");
+  const watchedTotal = Number(form.watch("totalAmount"));
+  const watchedSubtotal = Number(form.watch("subtotal"));
+  const watchedTax = Number(form.watch("taxAmount"));
+  const hasSubtotalOrTax =
+    (form.watch("subtotal") ?? "").trim() !== "" || (form.watch("taxAmount") ?? "").trim() !== "";
+  const arithmeticSum =
+    (Number.isFinite(watchedSubtotal) ? watchedSubtotal : 0) +
+    (Number.isFinite(watchedTax) ? watchedTax : 0);
+  const arithmeticMismatch =
+    supportsSingleClaimDetails &&
+    hasSubtotalOrTax &&
+    Number.isFinite(watchedTotal) &&
+    watchedTotal > 0 &&
+    Math.abs(arithmeticSum - watchedTotal) > 0.01;
 
   const flaggedClaims = (batchResultsQuery.data ?? []).filter(isFlaggedClaim);
   const firstFlagged = flaggedClaims[0];
@@ -350,37 +480,161 @@ export function SubmitPage({ resumeClaimId, batchIdsParam }: SubmitPageProps) {
           {files.length > 0 ? (
             <div className="space-y-8">
               <div className="space-y-3">
-                <p className="font-mono text-meta text-ink-2">
-                  {files.length} {files.length === 1 ? "file selected" : "files selected"}
-                </p>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <p className="font-mono text-meta text-ink-2">
+                    {files.length} {files.length === 1 ? "file selected" : "files selected"}
+                  </p>
+                  {files.length > 1 && !hasSampleBatch ? (
+                    <fieldset className="inline-flex border border-line p-0">
+                      <legend className="sr-only">Multi-file submission mode</legend>
+                      <button
+                        type="button"
+                        onClick={() => setSubmissionMode("separate")}
+                        aria-pressed={submissionMode === "separate"}
+                        className={`min-h-11 px-3 font-mono text-meta transition-colors focus-visible:outline-2 focus-visible:outline-ink ${
+                          submissionMode === "separate"
+                            ? "bg-ink text-paper"
+                            : "bg-paper text-ink-2 hover:text-ink"
+                        }`}
+                      >
+                        Separate claims
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setSubmissionMode("single_claim")}
+                        aria-pressed={submissionMode === "single_claim"}
+                        className={`min-h-11 border-l border-line px-3 font-mono text-meta transition-colors focus-visible:outline-2 focus-visible:outline-ink ${
+                          submissionMode === "single_claim"
+                            ? "bg-ink text-paper"
+                            : "bg-paper text-ink-2 hover:text-ink"
+                        }`}
+                      >
+                        One claim + supporting docs
+                      </button>
+                    </fieldset>
+                  ) : null}
+                </div>
                 <ul aria-label="Selected files" className="border-t border-line">
-                  {files.map((entry) => {
+                  {files.map((entry, idx) => {
                     const safeName = sanitizeFilename(entry.file.name);
                     const pct = progressMap[entry.localId];
+                    const canOverride =
+                      !entry.samplePreset && files.length > 1 && submissionMode === "separate";
+                    const isOverrideOpen = canOverride && expandedOverrideId === entry.localId;
                     return (
-                      <li
-                        key={entry.localId}
-                        className="flex items-center justify-between gap-4 border-b border-line py-3"
-                      >
-                        <div className="min-w-0">
-                          <p className="truncate text-body text-ink">{safeName}</p>
-                          <p className="font-mono text-meta text-ink-2">
-                            {formatFileSize(entry.file.size)}
-                            {entry.samplePreset
-                              ? ` · ${entry.samplePreset.category} · ${formatAmount(entry.samplePreset.totalAmount, entry.samplePreset.currency)}`
-                              : ""}
-                            {pct !== undefined ? ` · ${pct}%` : ""}
-                          </p>
+                      <li key={entry.localId} className="border-b border-line py-3">
+                        <div className="flex items-center justify-between gap-4">
+                          <div className="min-w-0">
+                            <p className="truncate text-body text-ink">{safeName}</p>
+                            <p className="font-mono text-meta text-ink-2">
+                              {formatFileSize(entry.file.size)}
+                              {submissionMode === "single_claim" && files.length > 1
+                                ? idx === 0
+                                  ? " · primary invoice"
+                                  : " · supporting doc"
+                                : ""}
+                              {entry.samplePreset
+                                ? ` · ${entry.samplePreset.category} · ${formatAmount(entry.samplePreset.totalAmount, entry.samplePreset.currency)}`
+                                : ""}
+                              {!entry.samplePreset && entry.override?.category
+                                ? ` · ${entry.override.category}`
+                                : ""}
+                              {!entry.samplePreset && entry.override?.totalAmount
+                                ? ` · ${entry.override.totalAmount} ${watchedCurrency}`
+                                : ""}
+                              {pct !== undefined ? ` · ${pct}%` : ""}
+                            </p>
+                          </div>
+                          <div className="flex shrink-0 items-center gap-2">
+                            {canOverride ? (
+                              <Button
+                                type="button"
+                                variant="text"
+                                size="compact"
+                                onClick={() =>
+                                  setExpandedOverrideId((prev) =>
+                                    prev === entry.localId ? null : entry.localId,
+                                  )
+                                }
+                              >
+                                {isOverrideOpen ? "Hide details" : "Per-file details"}
+                              </Button>
+                            ) : null}
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveFile(entry.localId)}
+                              disabled={submitBatchMutation.isPending}
+                              aria-label={`Remove ${safeName}`}
+                              className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center font-mono text-body text-ink-2 hover:text-ink focus-visible:outline-2 focus-visible:outline-ink focus-visible:outline-offset-2 disabled:text-ink-3"
+                            >
+                              ×
+                            </button>
+                          </div>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => handleRemoveFile(entry.localId)}
-                          disabled={submitBatchMutation.isPending}
-                          aria-label={`Remove ${safeName}`}
-                          className="inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center font-mono text-body text-ink-2 hover:text-ink focus-visible:outline-2 focus-visible:outline-ink focus-visible:outline-offset-2 disabled:text-ink-3"
-                        >
-                          ×
-                        </button>
+                        {isOverrideOpen ? (
+                          <div className="mt-3 grid gap-3 border-t border-line pt-3 sm:grid-cols-2">
+                            <Field id={`override-cat-${entry.localId}`} label="File category">
+                              <Select
+                                value={entry.override?.category ?? ""}
+                                onValueChange={(value) =>
+                                  updateFileOverride(entry.localId, { category: value })
+                                }
+                              >
+                                <SelectTrigger id={`override-cat-${entry.localId}`}>
+                                  <SelectValue placeholder="Use form category" />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  {EXPENSE_CATEGORIES.map((item) => (
+                                    <SelectItem key={item.value} value={item.value}>
+                                      {item.label}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            </Field>
+                            <Field id={`override-amt-${entry.localId}`} label="File amount">
+                              <Input
+                                id={`override-amt-${entry.localId}`}
+                                type="number"
+                                step="0.01"
+                                min="1"
+                                placeholder="Use form total"
+                                className="font-mono tabular-nums"
+                                value={entry.override?.totalAmount ?? ""}
+                                onChange={(e) =>
+                                  updateFileOverride(entry.localId, {
+                                    totalAmount: e.target.value,
+                                  })
+                                }
+                              />
+                            </Field>
+                            <Field id={`override-vendor-${entry.localId}`} label="Vendor">
+                              <Input
+                                id={`override-vendor-${entry.localId}`}
+                                type="text"
+                                placeholder="Optional vendor override"
+                                value={entry.override?.vendorName ?? ""}
+                                onChange={(e) =>
+                                  updateFileOverride(entry.localId, {
+                                    vendorName: e.target.value,
+                                  })
+                                }
+                              />
+                            </Field>
+                            <Field id={`override-date-${entry.localId}`} label="Invoice date">
+                              <Input
+                                id={`override-date-${entry.localId}`}
+                                type="date"
+                                value={entry.override?.invoiceDate ?? ""}
+                                onChange={(e) =>
+                                  updateFileOverride(entry.localId, {
+                                    invoiceDate: e.target.value,
+                                  })
+                                }
+                              />
+                            </Field>
+                          </div>
+                        ) : null}
                       </li>
                     );
                   })}
@@ -490,6 +744,219 @@ export function SubmitPage({ resumeClaimId, batchIdsParam }: SubmitPageProps) {
                     {...form.register("description")}
                   />
                 </Field>
+
+                <div className="space-y-4">
+                  <Button
+                    type="button"
+                    variant="text"
+                    size="compact"
+                    onClick={() => setShowInvoiceDetails((prev) => !prev)}
+                  >
+                    {showInvoiceDetails
+                      ? "Hide invoice details & line items"
+                      : "Add invoice details & line items"}
+                  </Button>
+
+                  {showInvoiceDetails ? (
+                    <div className="space-y-6 border-t border-line pt-6">
+                      <div className="grid gap-6 sm:grid-cols-3">
+                        <Field
+                          id={vendorId}
+                          label="Vendor name"
+                          error={form.formState.errors.vendorName?.message}
+                        >
+                          <Input
+                            id={vendorId}
+                            type="text"
+                            placeholder="Oberoi Hotels"
+                            {...form.register("vendorName")}
+                          />
+                        </Field>
+                        <Field
+                          id={invoiceNumberId}
+                          label="Invoice number"
+                          error={form.formState.errors.invoiceNumber?.message}
+                        >
+                          <Input
+                            id={invoiceNumberId}
+                            type="text"
+                            placeholder="INV-2026-104"
+                            className="font-mono"
+                            {...form.register("invoiceNumber")}
+                          />
+                        </Field>
+                        <Field
+                          id={invoiceDateId}
+                          label="Invoice date"
+                          error={form.formState.errors.invoiceDate?.message}
+                        >
+                          <Input id={invoiceDateId} type="date" {...form.register("invoiceDate")} />
+                        </Field>
+                      </div>
+
+                      {supportsSingleClaimDetails ? (
+                        <>
+                          <div className="grid gap-6 sm:grid-cols-2">
+                            <Field
+                              id={subtotalId}
+                              label="Subtotal"
+                              hint="Optional — defaults from total"
+                            >
+                              <Input
+                                id={subtotalId}
+                                type="number"
+                                step="0.01"
+                                min="0"
+                                inputMode="decimal"
+                                placeholder="5400"
+                                className="font-mono tabular-nums"
+                                {...form.register("subtotal")}
+                              />
+                            </Field>
+                            <Field id={taxId} label="Tax amount" hint="Optional">
+                              <Input
+                                id={taxId}
+                                type="number"
+                                step="0.01"
+                                min="0"
+                                inputMode="decimal"
+                                placeholder="600"
+                                className="font-mono tabular-nums"
+                                {...form.register("taxAmount")}
+                              />
+                            </Field>
+                          </div>
+
+                          {arithmeticMismatch ? (
+                            <p
+                              role="status"
+                              className="border-l-2 border-ink bg-highlighter px-3 py-2 font-mono text-meta text-ink"
+                            >
+                              Subtotal + tax ({formatAmount(arithmeticSum, watchedCurrency)})
+                              differs from claimed amount (
+                              {formatAmount(watchedTotal, watchedCurrency)}).
+                            </p>
+                          ) : null}
+
+                          <div className="space-y-3">
+                            <div className="flex items-center justify-between gap-4">
+                              <span className="font-mono text-meta text-ink-2">
+                                Line items ({lineItems.length})
+                              </span>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="compact"
+                                onClick={handleAddLineItem}
+                              >
+                                Add line item
+                              </Button>
+                            </div>
+                            {lineItems.length > 0 ? (
+                              <ul className="space-y-3 border-t border-line pt-3">
+                                {lineItems.map((item, idx) => (
+                                  <li
+                                    key={item.id}
+                                    className="grid gap-3 border-b border-line pb-3 sm:grid-cols-12 sm:items-end"
+                                  >
+                                    <div className="sm:col-span-5">
+                                      <Field
+                                        id={`li-desc-${item.id}`}
+                                        label={`Item ${idx + 1} description`}
+                                      >
+                                        <Input
+                                          id={`li-desc-${item.id}`}
+                                          type="text"
+                                          placeholder="Room charge"
+                                          value={item.description}
+                                          onChange={(e) =>
+                                            handleUpdateLineItem(
+                                              item.id,
+                                              "description",
+                                              e.target.value,
+                                            )
+                                          }
+                                        />
+                                      </Field>
+                                    </div>
+                                    <div className="sm:col-span-2">
+                                      <Field id={`li-qty-${item.id}`} label="Qty">
+                                        <Input
+                                          id={`li-qty-${item.id}`}
+                                          type="number"
+                                          min="1"
+                                          step="1"
+                                          className="font-mono tabular-nums"
+                                          value={item.quantity}
+                                          onChange={(e) =>
+                                            handleUpdateLineItem(
+                                              item.id,
+                                              "quantity",
+                                              e.target.value,
+                                            )
+                                          }
+                                        />
+                                      </Field>
+                                    </div>
+                                    <div className="sm:col-span-2">
+                                      <Field id={`li-unit-${item.id}`} label="Unit">
+                                        <Input
+                                          id={`li-unit-${item.id}`}
+                                          type="number"
+                                          min="0"
+                                          step="0.01"
+                                          className="font-mono tabular-nums"
+                                          value={item.unitPrice}
+                                          onChange={(e) =>
+                                            handleUpdateLineItem(
+                                              item.id,
+                                              "unitPrice",
+                                              e.target.value,
+                                            )
+                                          }
+                                        />
+                                      </Field>
+                                    </div>
+                                    <div className="sm:col-span-2">
+                                      <Field id={`li-amt-${item.id}`} label="Amount">
+                                        <Input
+                                          id={`li-amt-${item.id}`}
+                                          type="number"
+                                          min="0"
+                                          step="0.01"
+                                          className="font-mono tabular-nums"
+                                          value={item.amount}
+                                          onChange={(e) =>
+                                            handleUpdateLineItem(item.id, "amount", e.target.value)
+                                          }
+                                        />
+                                      </Field>
+                                    </div>
+                                    <div className="flex justify-end sm:col-span-1">
+                                      <button
+                                        type="button"
+                                        onClick={() => handleRemoveLineItem(item.id)}
+                                        aria-label={`Remove line item ${idx + 1}`}
+                                        className="inline-flex min-h-11 min-w-11 items-center justify-center font-mono text-body text-ink-2 hover:text-ink focus-visible:outline-2 focus-visible:outline-ink"
+                                      >
+                                        ×
+                                      </button>
+                                    </div>
+                                  </li>
+                                ))}
+                              </ul>
+                            ) : null}
+                          </div>
+                        </>
+                      ) : (
+                        <p className="font-mono text-meta text-ink-2">
+                          Subtotal, tax, and line items apply when submitting a single claim. Use
+                          &ldquo;Per-file details&rdquo; above to override individual claims.
+                        </p>
+                      )}
+                    </div>
+                  ) : null}
+                </div>
 
                 {submitBatchMutation.isError ? (
                   <ErrorState
@@ -617,6 +1084,9 @@ export function SubmitPage({ resumeClaimId, batchIdsParam }: SubmitPageProps) {
                 {(batchResultsQuery.data ?? []).map((claim) => claim.claimNumber).join(" · ")}
               </p>
               <div className="flex flex-wrap items-center gap-6">
+                <TextLink asChild arrow="right">
+                  <Link to="/claims">View my claims</Link>
+                </TextLink>
                 <TextLink asChild arrow="right">
                   <Link to="/inbox">Open inbox</Link>
                 </TextLink>

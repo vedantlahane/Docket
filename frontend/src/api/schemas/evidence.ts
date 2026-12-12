@@ -165,6 +165,7 @@ export const TraceStepSchema = z.object({
   error: z.string().nullable(),
   model: z.string().nullable(),
   usedFallback: z.boolean(),
+  injectedFailure: z.boolean().optional(),
   parallelGroup: z.string().nullable().optional(),
   inputPreview: z.string().nullable().optional(),
   outputPreview: z.string().nullable().optional(),

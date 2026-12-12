@@ -358,3 +358,44 @@ def test_login_lockout_and_rate_limit(tmp_path) -> None:
     assert rate_limited.status_code == 429
     assert rate_limited.json()["error"]["code"] == "rate_limit_exceeded"
     assert "retry-after" in rate_limited.headers
+
+
+def test_cross_origin_https_settings_resolve_samesite_none_and_expose_csrf(tmp_path) -> None:
+    prod_cfg = Settings(
+        app_env="production",
+        debug=False,
+        secret_key="prod-secret-key-at-least-32-bytes-long",
+        database_url="postgresql+psycopg://u:p@localhost:5432/docket",
+        cors_origins=["https://docket.vercel.app"],
+    )
+    assert prod_cfg.resolved_cookie_secure is True
+    assert prod_cfg.resolved_cookie_samesite == "none"
+
+    app = create_app(
+        Settings(
+            app_env="test",
+            cookie_secure=True,
+            cookie_samesite="none",
+            cors_origins=["https://docket.vercel.app"],
+            database_url=f"sqlite:///{(tmp_path / 'cors_auth.db').as_posix()}",
+            local_storage_dir=tmp_path / "s3",
+            faiss_index_path=tmp_path / "faiss" / "policies.index",
+        )
+    )
+    tc = TestClient(app)
+    tc.post(
+        "/api/v1/auth/register",
+        json={"email": "cors@example.com", "full_name": "Cors User", "password": "Password123!"},
+    )
+    login_resp = tc.post(
+        "/api/v1/auth/login",
+        headers={"Origin": "https://docket.vercel.app"},
+        json={"email": "cors@example.com", "password": "Password123!"},
+    )
+    assert login_resp.status_code == 200
+    assert login_resp.headers.get("X-CSRF-Token")
+    assert "X-CSRF-Token" in login_resp.headers.get("access-control-expose-headers", "")
+    set_cookies = login_resp.headers.get_list("set-cookie")
+    refresh_hdr = next(h for h in set_cookies if "docket_refresh_token=" in h)
+    assert "samesite=none" in refresh_hdr.lower()
+    assert "secure" in refresh_hdr.lower()

@@ -16,11 +16,12 @@ import {
   TextLink,
   useDelayedLoading,
 } from "@/ui";
-import { SafeMarkdown } from "@/ui/SafeMarkdown";
 
 export interface TracePageProps {
   claimId: string;
 }
+
+type TraceStepFilter = "all" | "errors_retries" | "fallback";
 
 type TimelineBlock =
   | { kind: "single"; step: TraceStep }
@@ -142,13 +143,6 @@ function TraceStepCard({
   const totalTokens = step.tokensIn + step.tokensOut;
   const hasRawPayload = Boolean(step.inputPreview || step.outputPreview);
 
-  const payloadMarkdown = [
-    step.inputPreview ? `**Input**\n\n\`${step.inputPreview}\`` : null,
-    step.outputPreview ? `**Output**\n\n${step.outputPreview}` : null,
-  ]
-    .filter(Boolean)
-    .join("\n\n");
-
   return (
     <div className={compact ? "space-y-2 border-l border-line pl-3" : "space-y-3"}>
       <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -170,6 +164,9 @@ function TraceStepCard({
         ) : null}
         {step.model ? <span>{step.model}</span> : null}
         {step.usedFallback ? <span className="text-ink-2">fallback model used</span> : null}
+        {step.injectedFailure ? (
+          <Dot tone="high" label={`Injected: ${step.injectedFailure}`} className="text-meta" />
+        ) : null}
         {step.retries > 0 ? (
           <Dot tone="medium" label={`${step.retries} retries`} className="text-meta" />
         ) : null}
@@ -194,8 +191,23 @@ function TraceStepCard({
             {expanded ? "Hide" : "Show"}
           </Button>
           {expanded ? (
-            <div className="border-l border-line pl-3">
-              <SafeMarkdown content={payloadMarkdown} />
+            <div className="space-y-3 border-l border-line pl-3">
+              {step.inputPreview ? (
+                <div className="space-y-1">
+                  <p className="font-mono text-meta font-semibold text-ink-2">Input</p>
+                  <pre className="overflow-x-auto bg-paper-2 p-2 font-mono text-meta text-ink whitespace-pre-wrap">
+                    {step.inputPreview}
+                  </pre>
+                </div>
+              ) : null}
+              {step.outputPreview ? (
+                <div className="space-y-1">
+                  <p className="font-mono text-meta font-semibold text-ink-2">Output</p>
+                  <pre className="overflow-x-auto bg-paper-2 p-2 font-mono text-meta text-ink whitespace-pre-wrap">
+                    {step.outputPreview}
+                  </pre>
+                </div>
+              ) : null}
             </div>
           ) : null}
         </div>
@@ -207,12 +219,34 @@ function TraceStepCard({
 export function TracePage({ claimId }: TracePageProps) {
   const claimQuery = useClaimDetailQuery(claimId);
   const traceQuery = useClaimTraceQuery(claimId);
+  const [stepFilter, setStepFilter] = useState<TraceStepFilter>("all");
+  const [copiedThread, setCopiedThread] = useState(false);
+
   const isLoading = traceQuery.isLoading;
   const showSkeleton = useDelayedLoading(isLoading);
 
   const trace = traceQuery.data;
-  const blocks = trace ? groupTimelineSteps(trace.steps) : [];
+  const filteredSteps = (trace?.steps ?? []).filter((step) => {
+    if (stepFilter === "errors_retries") {
+      return Boolean(step.error) || step.retries > 0 || Boolean(step.injectedFailure);
+    }
+    if (stepFilter === "fallback") {
+      return step.usedFallback;
+    }
+    return true;
+  });
+  const blocks = trace ? groupTimelineSteps(filteredSteps) : [];
   const axis = trace ? computeAxisBounds(trace) : { originMs: 0, totalSpanMs: 1 };
+
+  const handleCopyThread = () => {
+    if (!trace?.threadId || !navigator.clipboard?.writeText) {
+      return;
+    }
+    void navigator.clipboard.writeText(trace.threadId).then(() => {
+      setCopiedThread(true);
+      window.setTimeout(() => setCopiedThread(false), 1800);
+    });
+  };
 
   return (
     <section className="space-y-12">
@@ -281,9 +315,37 @@ export function TracePage({ claimId }: TracePageProps) {
               </div>
               <div>
                 <dt className="font-mono text-meta text-ink-2">Thread</dt>
-                <dd className="font-mono text-body text-ink-2">{trace.threadId || "—"}</dd>
+                <dd className="flex items-center gap-2 font-mono text-body text-ink-2">
+                  <span>{trace.threadId || "—"}</span>
+                  {trace.threadId ? (
+                    <Button type="button" variant="text" size="compact" onClick={handleCopyThread}>
+                      {copiedThread ? "Copied" : "Copy"}
+                    </Button>
+                  ) : null}
+                </dd>
               </div>
             </dl>
+
+            <fieldset className="flex flex-wrap gap-2 border-0 p-0">
+              <legend className="sr-only">Filter trace steps</legend>
+              {(
+                [
+                  { value: "all", label: "All steps" },
+                  { value: "errors_retries", label: "Errors & retries" },
+                  { value: "fallback", label: "Fallback only" },
+                ] as const
+              ).map((option) => (
+                <Button
+                  key={option.value}
+                  type="button"
+                  size="compact"
+                  variant={stepFilter === option.value ? "primary" : "outline"}
+                  onClick={() => setStepFilter(option.value)}
+                >
+                  {option.label}
+                </Button>
+              ))}
+            </fieldset>
 
             <div className="space-y-2">
               <div className="flex items-center justify-between font-mono text-meta text-ink-2 tabular-nums">
@@ -311,44 +373,51 @@ export function TracePage({ claimId }: TracePageProps) {
               </svg>
             </div>
 
-            <ol aria-label="Workflow execution timeline" className="border-t border-line">
-              {blocks.map((block, index) => {
-                if (block.kind === "single") {
-                  return (
-                    <li key={block.step.id} className="border-b border-line py-5">
-                      <TraceStepCard
-                        step={block.step}
-                        originMs={axis.originMs}
-                        totalSpanMs={axis.totalSpanMs}
-                      />
-                    </li>
-                  );
-                }
-
-                return (
-                  <li
-                    key={`${block.groupName}-${index}`}
-                    aria-label="Parallel agent steps"
-                    className="space-y-4 border-b border-line py-5"
-                  >
-                    <p className="font-mono text-meta text-ink-2">
-                      Parallel execution · {block.steps.length} agents on shared axis
-                    </p>
-                    <div className="grid gap-6 md:grid-cols-3">
-                      {block.steps.map((step) => (
+            {blocks.length === 0 ? (
+              <Empty
+                message="No execution steps match the active filter."
+                detail="Switch back to All steps to view the full timeline."
+              />
+            ) : (
+              <ol aria-label="Workflow execution timeline" className="border-t border-line">
+                {blocks.map((block, index) => {
+                  if (block.kind === "single") {
+                    return (
+                      <li key={block.step.id} className="border-b border-line py-5">
                         <TraceStepCard
-                          key={step.id}
-                          step={step}
+                          step={block.step}
                           originMs={axis.originMs}
                           totalSpanMs={axis.totalSpanMs}
-                          compact
                         />
-                      ))}
-                    </div>
-                  </li>
-                );
-              })}
-            </ol>
+                      </li>
+                    );
+                  }
+
+                  return (
+                    <li
+                      key={`${block.groupName}-${index}`}
+                      aria-label="Parallel agent steps"
+                      className="space-y-4 border-b border-line py-5"
+                    >
+                      <p className="font-mono text-meta text-ink-2">
+                        Parallel execution · {block.steps.length} agents on shared axis
+                      </p>
+                      <div className="grid gap-6 md:grid-cols-3">
+                        {block.steps.map((step) => (
+                          <TraceStepCard
+                            key={step.id}
+                            step={step}
+                            originMs={axis.originMs}
+                            totalSpanMs={axis.totalSpanMs}
+                            compact
+                          />
+                        ))}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ol>
+            )}
           </div>
         )
       ) : null}

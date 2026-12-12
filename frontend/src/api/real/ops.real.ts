@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { apiClient, parseErrorResponse } from "@/api/client";
+import { apiClient, parseErrorResponse, resolveApiUrl } from "@/api/client";
 import type { OpsPort } from "@/api/ports";
 import { mapAuditEvent } from "@/api/real/mappers";
 import {
@@ -8,7 +8,11 @@ import {
   FailureSimulationConfigSchema,
   InsightsSnapshotSchema,
   JobSchema,
+  type SystemReadiness,
+  SystemReadinessSchema,
+  WorkerDrainResultSchema,
 } from "@/api/schemas";
+import { useAuthStore } from "@/lib/auth";
 
 export const realOpsAdapter: OpsPort = {
   async listAuditEvents(params) {
@@ -36,6 +40,21 @@ export const realOpsAdapter: OpsPort = {
       throw await parseErrorResponse(response);
     }
     return AuditChainVerifySchema.parse(data);
+  },
+
+  async exportAuditCsv(params) {
+    const search = new URLSearchParams();
+    if (params?.claimId) search.set("claim_id", params.claimId);
+    if (params?.eventType) search.set("event_type", params.eventType);
+    const qs = search.toString();
+    const token = useAuthStore.getState().accessToken;
+    const response = await fetch(resolveApiUrl(`/api/v1/audit/export.csv${qs ? `?${qs}` : ""}`), {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    if (!response.ok) {
+      throw await parseErrorResponse(response);
+    }
+    return response.blob();
   },
 
   async getInsights() {
@@ -90,5 +109,46 @@ export const realOpsAdapter: OpsPort = {
       throw await parseErrorResponse(response);
     }
     return FailureSimulationConfigSchema.parse(data);
+  },
+
+  async drainClaims() {
+    const { data, response } = await apiClient.POST("/api/v1/worker/drain");
+    if (!data) {
+      throw await parseErrorResponse(response);
+    }
+    return WorkerDrainResultSchema.parse({
+      processedCount: data.processed_count,
+      requeuedCount: data.requeued_count,
+      dlqCount: data.dlq_count,
+      skippedCount: data.skipped_count,
+    });
+  },
+
+  async drainPolicies() {
+    const { data, response } = await apiClient.POST("/api/v1/worker/drain-policies");
+    if (!data) {
+      throw await parseErrorResponse(response);
+    }
+    return WorkerDrainResultSchema.parse({
+      processedCount: data.processed_count,
+      requeuedCount: data.requeued_count,
+      dlqCount: data.dlq_count,
+      skippedCount: data.skipped_count,
+    });
+  },
+
+  async getReadiness() {
+    const { data, response } = await apiClient.GET("/api/v1/readyz");
+    if (!data) {
+      throw await parseErrorResponse(response);
+    }
+    const raw = data as Record<string, unknown>;
+    return SystemReadinessSchema.parse({
+      status: raw.status === "ready" ? "ready" : "degraded",
+      checks: (raw.checks as Record<string, boolean>) ?? {},
+      faissIndexedVectors:
+        typeof raw.faiss_indexed_vectors === "number" ? raw.faiss_indexed_vectors : undefined,
+      llm: raw.llm as SystemReadiness["llm"] | undefined,
+    });
   },
 };

@@ -34,6 +34,7 @@ def _set_auth_cookies(
     settings: Settings,
 ) -> None:
     max_age = settings.refresh_token_expire_days * 86400
+    samesite = settings.resolved_cookie_samesite
     response.set_cookie(
         key=settings.refresh_cookie_name,
         value=refresh_token,
@@ -41,7 +42,7 @@ def _set_auth_cookies(
         path="/api/v1/auth",
         httponly=True,
         secure=settings.resolved_cookie_secure,
-        samesite="strict",
+        samesite=samesite,
     )
     response.set_cookie(
         key=settings.csrf_cookie_name,
@@ -50,24 +51,26 @@ def _set_auth_cookies(
         path="/",
         httponly=False,
         secure=settings.resolved_cookie_secure,
-        samesite="strict",
+        samesite=samesite,
     )
+    response.headers["X-CSRF-Token"] = csrf_token
 
 
 def _clear_auth_cookies(response: Response, *, settings: Settings) -> None:
+    samesite = settings.resolved_cookie_samesite
     response.delete_cookie(
         key=settings.refresh_cookie_name,
         path="/api/v1/auth",
         httponly=True,
         secure=settings.resolved_cookie_secure,
-        samesite="strict",
+        samesite=samesite,
     )
     response.delete_cookie(
         key=settings.csrf_cookie_name,
         path="/",
         httponly=False,
         secure=settings.resolved_cookie_secure,
-        samesite="strict",
+        samesite=samesite,
     )
 
 

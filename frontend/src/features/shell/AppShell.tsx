@@ -26,7 +26,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
   const notificationsQuery = useQuery({
     queryKey: ["notifications", "unread-count", user?.id],
-    enabled: Boolean(user && user.role === "employee" && accessToken),
+    enabled: Boolean(user && accessToken),
     queryFn: () => docketPorts.notifications.list({ unreadOnly: true, limit: 50 }),
     staleTime: 15_000,
   });
@@ -74,6 +74,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             ) : null}
 
             {user ? (
+              <TextLink asChild active={pathname.startsWith("/claims")}>
+                <Link to="/claims">Claims</Link>
+              </TextLink>
+            ) : null}
+
+            {user ? (
               <TextLink asChild active={pathname.startsWith("/submit")}>
                 <Link to="/submit">Submit</Link>
               </TextLink>
@@ -97,7 +103,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               </TextLink>
             ) : null}
 
-            {hasAnyRole(user, ["employee"]) ? (
+            {user ? (
               <TextLink asChild active={pathname.startsWith("/inbox")}>
                 <Link to="/inbox">
                   Inbox

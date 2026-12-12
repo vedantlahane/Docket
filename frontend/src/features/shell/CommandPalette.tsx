@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useRouterState } from "@tanstack/react-router";
 import { useMemo } from "react";
 import { docketPorts } from "@/api";
 import { useLogoutMutation } from "@/features/auth/useAuth";
@@ -20,22 +20,26 @@ import {
 
 interface NavDestination {
   label: string;
-  to: "/queue" | "/submit" | "/insights" | "/log" | "/policies" | "/inbox";
+  to: "/queue" | "/claims" | "/submit" | "/insights" | "/log" | "/policies" | "/inbox";
   shortcut?: string;
   roles: readonly UserRole[];
 }
 
 const NAV_DESTINATIONS: readonly NavDestination[] = [
   { label: "Queue", to: "/queue", shortcut: "G Q", roles: ["reviewer", "admin"] },
-  { label: "Submit", to: "/submit", roles: ["employee", "reviewer", "admin"] },
+  { label: "Claims", to: "/claims", shortcut: "G C", roles: ["employee", "reviewer", "admin"] },
+  { label: "Submit", to: "/submit", shortcut: "G S", roles: ["employee", "reviewer", "admin"] },
   { label: "Insights", to: "/insights", shortcut: "G I", roles: ["reviewer", "admin"] },
   { label: "Log", to: "/log", shortcut: "G L", roles: ["reviewer", "admin"] },
-  { label: "Policies", to: "/policies", roles: ["admin"] },
-  { label: "Inbox", to: "/inbox", roles: ["employee"] },
+  { label: "Policies", to: "/policies", shortcut: "G P", roles: ["admin"] },
+  { label: "Inbox", to: "/inbox", shortcut: "G B", roles: ["employee", "reviewer", "admin"] },
 ];
 
 export function CommandPalette() {
   const navigate = useNavigate();
+  const pathname = useRouterState({ select: (state) => state.location.pathname });
+  const claimMatch = /^\/claims\/([^/]+)/.exec(pathname);
+  const activeClaimId = claimMatch?.[1];
   const open = useUiStore((state) => state.commandPaletteOpen);
   const setOpen = useUiStore((state) => state.setCommandPaletteOpen);
   const setShortcutsOpen = useUiStore((state) => state.setShortcutsOpen);
@@ -96,6 +100,98 @@ export function CommandPalette() {
             </CommandItem>
           </CommandGroup>
         )}
+
+        {activeClaimId && user ? (
+          <>
+            <CommandSeparator />
+            <CommandGroup heading="Current claim">
+              <CommandItem
+                value="Claim overview"
+                onSelect={() =>
+                  runAndClose(
+                    () =>
+                      void navigate({
+                        to: "/claims/$claimId",
+                        params: { claimId: activeClaimId },
+                      }),
+                  )
+                }
+              >
+                <span>Overview</span>
+              </CommandItem>
+              <CommandItem
+                value="Claim evidence"
+                onSelect={() =>
+                  runAndClose(
+                    () =>
+                      void navigate({
+                        to: "/claims/$claimId/evidence",
+                        params: { claimId: activeClaimId },
+                      }),
+                  )
+                }
+              >
+                <span>Evidence</span>
+              </CommandItem>
+              <CommandItem
+                value="Claim document"
+                onSelect={() =>
+                  runAndClose(
+                    () =>
+                      void navigate({
+                        to: "/claims/$claimId/document",
+                        params: { claimId: activeClaimId },
+                      }),
+                  )
+                }
+              >
+                <span>Document</span>
+              </CommandItem>
+              <CommandItem
+                value="Fix extracted fields"
+                onSelect={() =>
+                  runAndClose(
+                    () =>
+                      void navigate({
+                        to: "/claims/$claimId/fix-fields",
+                        params: { claimId: activeClaimId },
+                      }),
+                  )
+                }
+              >
+                <span>Fix fields</span>
+              </CommandItem>
+              <CommandItem
+                value="Workflow trace"
+                onSelect={() =>
+                  runAndClose(
+                    () =>
+                      void navigate({
+                        to: "/claims/$claimId/trace",
+                        params: { claimId: activeClaimId },
+                      }),
+                  )
+                }
+              >
+                <span>Trace</span>
+              </CommandItem>
+              <CommandItem
+                value="Ask why explanation"
+                onSelect={() =>
+                  runAndClose(
+                    () =>
+                      void navigate({
+                        to: "/claims/$claimId/ask",
+                        params: { claimId: activeClaimId },
+                      }),
+                  )
+                }
+              >
+                <span>Ask why</span>
+              </CommandItem>
+            </CommandGroup>
+          </>
+        ) : null}
 
         {claims.length > 0 ? (
           <>

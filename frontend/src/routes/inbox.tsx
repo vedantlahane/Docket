@@ -4,7 +4,7 @@ import { RoleGate, requireAuthenticated } from "@/lib/route-guards";
 
 function InboxRoutePage() {
   return (
-    <RoleGate allowedRoles={["employee"]}>
+    <RoleGate allowedRoles={["employee", "reviewer", "admin"]}>
       <InboxPage />
     </RoleGate>
   );

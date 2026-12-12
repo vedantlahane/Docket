@@ -14,14 +14,18 @@ import {
 } from "@/api/schemas";
 import { useAdminCreateUserMutation } from "@/features/auth/useAuth";
 import {
+  useCreateRuleMutation,
   useDeactivatePolicyMutation,
   usePoliciesListQuery,
   usePolicyIngestionPollQuery,
+  usePolicySearchMutation,
+  useRetryPolicyIngestMutation,
   useRulesListQuery,
   useSaveRuleVersionMutation,
   useUploadPolicyMutation,
   useVerifyRuleMutation,
 } from "@/features/policies/usePolicies";
+import { CURRENCIES } from "@/features/submit/useSubmit";
 import { formatAmount, formatShortDate, sanitizeFilename } from "@/lib/format";
 import {
   Button,
@@ -155,7 +159,7 @@ function CreateUserDialog({
         <DialogHeader>
           <DialogTitle>Create user account</DialogTitle>
           <DialogDescription>
-            Create login credentials for an employee or administrator.
+            Create login credentials for an employee, reviewer, or administrator.
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={onSubmit} noValidate className="space-y-4">
@@ -216,6 +220,7 @@ function CreateUserDialog({
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="employee">Employee</SelectItem>
+                  <SelectItem value="reviewer">Reviewer</SelectItem>
                   <SelectItem value="admin">Admin</SelectItem>
                 </SelectContent>
               </Select>
@@ -267,10 +272,39 @@ export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageP
   const editReceiptId = useId();
   const editRoleId = useId();
   const editDateId = useId();
+  const searchQueryId = useId();
+  const searchCatId = useId();
+  const newRuleCodeId = useId();
+  const newRuleNameId = useId();
+  const newRuleCatId = useId();
+  const newRulePolicyId = useId();
+  const newRuleMaxId = useId();
+  const newRuleReceiptId = useId();
+  const newRuleRoleId = useId();
+  const newRuleDateId = useId();
 
   const [pollingPolicyId, setPollingPolicyId] = useState<string | null>(null);
   const [createUserOpen, setCreateUserOpen] = useState(openCreateUser);
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [createRuleOpen, setCreateRuleOpen] = useState(false);
+
+  const [searchQueryText, setSearchQueryText] = useState("");
+  const [searchCategory, setSearchCategory] = useState("all");
+  const [searchError, setSearchError] = useState<string | null>(null);
+
+  const [ruleVerifyFilter, setRuleVerifyFilter] = useState<"all" | "verified" | "draft">("all");
+  const [includeInactiveRules, setIncludeInactiveRules] = useState(false);
+
+  const [newRuleCode, setNewRuleCode] = useState("");
+  const [newRuleName, setNewRuleName] = useState("");
+  const [newRuleCategory, setNewRuleCategory] = useState("lodging");
+  const [newRuleCurrency, setNewRuleCurrency] = useState("INR");
+  const [newRulePolicy, setNewRulePolicy] = useState("none");
+  const [newRuleMaxAmount, setNewRuleMaxAmount] = useState("");
+  const [newRuleReceiptOver, setNewRuleReceiptOver] = useState("");
+  const [newRuleRole, setNewRuleRole] = useState<UserRole>("reviewer");
+  const [newRuleEffectiveDate, setNewRuleEffectiveDate] = useState("2026-12-10");
+  const [newRuleError, setNewRuleError] = useState<string | null>(null);
 
   useEffect(() => {
     if (openCreateUser) {
@@ -293,7 +327,12 @@ export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageP
   const [editError, setEditError] = useState<string | null>(null);
 
   const policiesQuery = usePoliciesListQuery();
-  const rulesQuery = useRulesListQuery({ asOfDate: asOfDate || undefined });
+  const rulesQuery = useRulesListQuery({
+    asOfDate: asOfDate || undefined,
+    isVerified:
+      ruleVerifyFilter === "verified" ? true : ruleVerifyFilter === "draft" ? false : undefined,
+    includeInactive: includeInactiveRules || undefined,
+  });
 
   const clearPolling = useCallback(() => {
     setPollingPolicyId(null);
@@ -302,6 +341,9 @@ export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageP
 
   const uploadMutation = useUploadPolicyMutation();
   const deactivateMutation = useDeactivatePolicyMutation();
+  const retryIngestMutation = useRetryPolicyIngestMutation();
+  const searchMutation = usePolicySearchMutation();
+  const createRuleMutation = useCreateRuleMutation();
   const verifyRuleMutation = useVerifyRuleMutation();
   const saveRuleVersionMutation = useSaveRuleVersionMutation();
 
@@ -401,6 +443,84 @@ export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageP
       setEditingRule(null);
     } catch {
       // Inline ErrorState displays saveRuleVersionMutation.error
+    }
+  };
+
+  const handleSearchPolicies = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const trimmed = searchQueryText.trim();
+    if (trimmed.length < 2) {
+      setSearchError("Enter at least 2 characters to search policies.");
+      return;
+    }
+    setSearchError(null);
+    try {
+      await searchMutation.mutateAsync({
+        query: trimmed,
+        topK: 5,
+        category: searchCategory !== "all" ? searchCategory : undefined,
+        effectiveOn: asOfDate || undefined,
+      });
+    } catch {
+      // Displayed inline via searchMutation.error
+    }
+  };
+
+  const handleCreateRuleSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    setNewRuleError(null);
+    const trimmedCode = newRuleCode.trim();
+    const trimmedName = newRuleName.trim();
+    if (trimmedCode.length < 2) {
+      setNewRuleError("Rule code must be at least 2 characters.");
+      return;
+    }
+    if (trimmedName.length < 2) {
+      setNewRuleError("Rule name must be at least 2 characters.");
+      return;
+    }
+    const parsedMax = newRuleMaxAmount.trim() === "" ? null : Number(newRuleMaxAmount);
+    if (parsedMax !== null && (!Number.isFinite(parsedMax) || parsedMax < 0)) {
+      setNewRuleError("Enter a valid non-negative cap amount.");
+      return;
+    }
+    const parsedReceipt = newRuleReceiptOver.trim() === "" ? null : Number(newRuleReceiptOver);
+    if (parsedReceipt !== null && (!Number.isFinite(parsedReceipt) || parsedReceipt < 0)) {
+      setNewRuleError("Enter a valid receipt threshold.");
+      return;
+    }
+
+    try {
+      await createRuleMutation.mutateAsync({
+        policyId: newRulePolicy !== "none" ? newRulePolicy : null,
+        ruleCode: trimmedCode,
+        name: trimmedName,
+        category: newRuleCategory,
+        currency: newRuleCurrency,
+        maxAmount: parsedMax,
+        requiresReceiptOver: parsedReceipt,
+        approvalRoleRequired: newRuleRole,
+        effectiveDate: newRuleEffectiveDate,
+        isActive: true,
+        conditionsJson: {},
+      });
+      setCreateRuleOpen(false);
+      setNewRuleCode("");
+      setNewRuleName("");
+      setNewRuleMaxAmount("");
+      setNewRuleReceiptOver("");
+      toast.success(`Rule ${trimmedCode} created.`);
+    } catch {
+      // Displayed inline via createRuleMutation.error
+    }
+  };
+
+  const handleRetryIngest = async (policyId: string) => {
+    setPollingPolicyId(policyId);
+    try {
+      await retryIngestMutation.mutateAsync(policyId);
+    } catch {
+      setPollingPolicyId(null);
     }
   };
 
@@ -512,6 +632,33 @@ export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageP
                             ? "scheduled"
                             : "superseded"}
                       </p>
+                      {policy.status === "failed" && policy.ingestionError ? (
+                        <p className="text-body text-ink-2">{policy.ingestionError}</p>
+                      ) : null}
+                      <div className="flex flex-wrap items-center gap-4">
+                        {policy.status === "failed" ? (
+                          <Button
+                            type="button"
+                            variant="text"
+                            size="compact"
+                            disabled={retryIngestMutation.isPending}
+                            onClick={() => void handleRetryIngest(policy.id)}
+                          >
+                            Retry ingestion
+                          </Button>
+                        ) : null}
+                        {policy.isActive ? (
+                          <Button
+                            type="button"
+                            variant="text"
+                            size="compact"
+                            disabled={deactivateMutation.isPending}
+                            onClick={() => deactivateMutation.mutate(policy.id)}
+                          >
+                            Deactivate
+                          </Button>
+                        ) : null}
+                      </div>
                     </li>
                   );
                 })}
@@ -556,27 +703,47 @@ export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageP
                                 : "superseded"}
                         </TableCell>
                         <TableCell>
-                          <Dot
-                            tone={statusInfo.tone}
-                            state={statusInfo.state}
-                            label={statusInfo.label}
-                            className="font-mono text-meta"
-                          />
+                          <div className="space-y-1">
+                            <Dot
+                              tone={statusInfo.tone}
+                              state={statusInfo.state}
+                              label={statusInfo.label}
+                              className="font-mono text-meta"
+                            />
+                            {policy.status === "failed" && policy.ingestionError ? (
+                              <p className="font-mono text-meta text-ink-2">
+                                {policy.ingestionError}
+                              </p>
+                            ) : null}
+                          </div>
                         </TableCell>
                         <TableCell>
-                          {policy.isActive ? (
-                            <Button
-                              type="button"
-                              variant="text"
-                              size="compact"
-                              disabled={deactivateMutation.isPending}
-                              onClick={() => deactivateMutation.mutate(policy.id)}
-                            >
-                              Deactivate
-                            </Button>
-                          ) : (
-                            <span className="font-mono text-meta text-ink-2">—</span>
-                          )}
+                          <div className="flex flex-wrap items-center gap-3">
+                            {policy.status === "failed" ? (
+                              <Button
+                                type="button"
+                                variant="text"
+                                size="compact"
+                                disabled={retryIngestMutation.isPending}
+                                onClick={() => void handleRetryIngest(policy.id)}
+                              >
+                                Retry ingestion
+                              </Button>
+                            ) : null}
+                            {policy.isActive ? (
+                              <Button
+                                type="button"
+                                variant="text"
+                                size="compact"
+                                disabled={deactivateMutation.isPending}
+                                onClick={() => deactivateMutation.mutate(policy.id)}
+                              >
+                                Deactivate
+                              </Button>
+                            ) : policy.status !== "failed" ? (
+                              <span className="font-mono text-meta text-ink-2">—</span>
+                            ) : null}
+                          </div>
                         </TableCell>
                       </TableRow>
                     );
@@ -590,16 +757,157 @@ export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageP
 
       <Hairline />
 
+      {/* Semantic policy search section */}
+      <section aria-labelledby="policies-search-heading" className="space-y-4">
+        <h2
+          id="policies-search-heading"
+          className="font-mono text-meta uppercase tracking-wider text-ink-2"
+        >
+          Policy search
+        </h2>
+
+        <form
+          onSubmit={handleSearchPolicies}
+          noValidate
+          className="grid gap-4 sm:grid-cols-12 sm:items-end"
+        >
+          <div className="sm:col-span-6">
+            <Field id={searchQueryId} label="Search clauses">
+              <Input
+                id={searchQueryId}
+                type="search"
+                value={searchQueryText}
+                placeholder="e.g. domestic lodging cap or receipt threshold"
+                onChange={(e) => {
+                  setSearchError(null);
+                  setSearchQueryText(e.target.value);
+                }}
+              />
+            </Field>
+          </div>
+          <div className="sm:col-span-3">
+            <Field id={searchCatId} label="Category">
+              <Select value={searchCategory} onValueChange={setSearchCategory}>
+                <SelectTrigger id={searchCatId}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All categories</SelectItem>
+                  {POLICY_CATEGORIES.map((cat) => (
+                    <SelectItem key={cat} value={cat}>
+                      {cat}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+          </div>
+          <div className="flex items-center gap-2 sm:col-span-3">
+            <Button type="submit" variant="outline" disabled={searchMutation.isPending}>
+              {searchMutation.isPending ? "Searching..." : "Search"}
+            </Button>
+            {searchMutation.data ? (
+              <Button
+                type="button"
+                variant="text"
+                size="compact"
+                onClick={() => {
+                  setSearchQueryText("");
+                  searchMutation.reset();
+                }}
+              >
+                Clear
+              </Button>
+            ) : null}
+          </div>
+        </form>
+
+        {searchError ? (
+          <p role="alert" className="text-body text-ink">
+            {searchError}
+          </p>
+        ) : null}
+
+        {searchMutation.isError ? (
+          <ErrorState
+            message="Policy search failed."
+            cause={searchMutation.error instanceof Error ? searchMutation.error.message : undefined}
+            requestId={
+              searchMutation.error instanceof DocketApiError
+                ? searchMutation.error.requestId
+                : undefined
+            }
+          />
+        ) : null}
+
+        {searchMutation.data ? (
+          searchMutation.data.hits.length === 0 ? (
+            <Empty
+              message="No matching policy clauses."
+              detail="Try a broader phrase or clear the category or effective-date filter."
+            />
+          ) : (
+            <ul aria-label="Policy search results" className="border-t border-line">
+              {searchMutation.data.hits.map((hit) => (
+                <li key={hit.chunkId} className="space-y-1 border-b border-line py-4">
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <span className="text-body font-semibold text-ink">
+                      {hit.policyTitle} (v{hit.version}) · {hit.section} · p.{hit.pageNumber}
+                    </span>
+                    <span className="font-mono text-meta tabular-nums text-ink-2">
+                      {Math.round(hit.score * 100)}% match · {hit.category}
+                    </span>
+                  </div>
+                  <p className="text-body text-ink-2">{hit.content}</p>
+                </li>
+              ))}
+            </ul>
+          )
+        ) : null}
+      </section>
+
+      <Hairline />
+
       {/* Extracted rules section */}
       <section aria-labelledby="policies-rules-heading" className="space-y-6">
-        <div className="flex flex-wrap items-baseline justify-between gap-4">
-          <h2
-            id="policies-rules-heading"
-            className="font-mono text-meta uppercase tracking-wider text-ink-2"
-          >
-            Extracted rules
-          </h2>
-          <MockMarker feature="structured_rules" />
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-baseline gap-3">
+            <h2
+              id="policies-rules-heading"
+              className="font-mono text-meta uppercase tracking-wider text-ink-2"
+            >
+              Extracted rules
+            </h2>
+            <MockMarker feature="structured_rules" />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <Select
+              value={ruleVerifyFilter}
+              onValueChange={(v) => setRuleVerifyFilter(v as "all" | "verified" | "draft")}
+            >
+              <SelectTrigger aria-label="Rule verification filter" className="w-40">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All states</SelectItem>
+                <SelectItem value="verified">Verified only</SelectItem>
+                <SelectItem value="draft">Needs verify</SelectItem>
+              </SelectContent>
+            </Select>
+            <label className="inline-flex min-h-11 cursor-pointer items-center gap-2 font-mono text-meta text-ink-2">
+              <input
+                type="checkbox"
+                checked={includeInactiveRules}
+                onChange={(e) => setIncludeInactiveRules(e.target.checked)}
+                className="h-4 w-4 accent-ink"
+              />
+              Include inactive
+            </label>
+            <Button type="button" variant="outline" onClick={() => setCreateRuleOpen(true)}>
+              New rule
+            </Button>
+          </div>
         </div>
 
         {rulesQuery.isError ? (
@@ -649,7 +957,12 @@ export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageP
                       {rule.maxAmount !== null
                         ? formatAmount(rule.maxAmount, rule.currency)
                         : "None"}{" "}
-                      · Effective {formatShortDate(rule.effectiveDate)}
+                      · Receipt over{" "}
+                      {rule.requiresReceiptOver !== null
+                        ? formatAmount(rule.requiresReceiptOver, rule.currency)
+                        : "Any"}{" "}
+                      · Role {rule.approvalRoleRequired} · Effective{" "}
+                      {formatShortDate(rule.effectiveDate)}
                     </p>
                     <div className="flex items-center gap-4">
                       {!rule.isVerified ? (
@@ -682,6 +995,8 @@ export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageP
                     <TableHead>Rule</TableHead>
                     <TableHead>Category</TableHead>
                     <TableHead>Limit</TableHead>
+                    <TableHead>Receipt over</TableHead>
+                    <TableHead>Approval</TableHead>
                     <TableHead>Effective</TableHead>
                     <TableHead>State</TableHead>
                     <TableHead>Actions</TableHead>
@@ -701,6 +1016,14 @@ export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageP
                         {rule.maxAmount !== null
                           ? formatAmount(rule.maxAmount, rule.currency)
                           : "—"}
+                      </TableCell>
+                      <TableCell className="font-mono text-meta tabular-nums">
+                        {rule.requiresReceiptOver !== null
+                          ? formatAmount(rule.requiresReceiptOver, rule.currency)
+                          : "—"}
+                      </TableCell>
+                      <TableCell className="font-mono text-meta">
+                        {rule.approvalRoleRequired}
                       </TableCell>
                       <TableCell className="font-mono text-meta">
                         {formatShortDate(rule.effectiveDate)}
@@ -927,6 +1250,159 @@ export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageP
               </Button>
               <Button type="submit" disabled={saveRuleVersionMutation.isPending}>
                 {saveRuleVersionMutation.isPending ? "Saving..." : "Save version"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Create new rule dialog */}
+      <Dialog open={createRuleOpen} onOpenChange={setCreateRuleOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Create policy rule</DialogTitle>
+            <DialogDescription>
+              Define a deterministic rule threshold evaluated alongside RAG policy evidence.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleCreateRuleSubmit} noValidate className="space-y-4">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field id={newRuleCodeId} label="Rule code" required>
+                <Input
+                  id={newRuleCodeId}
+                  type="text"
+                  value={newRuleCode}
+                  placeholder="LODGING_CAP_IN"
+                  className="font-mono"
+                  onChange={(e) => setNewRuleCode(e.target.value)}
+                />
+              </Field>
+              <Field id={newRuleCatId} label="Category" required>
+                <Select value={newRuleCategory} onValueChange={setNewRuleCategory}>
+                  <SelectTrigger id={newRuleCatId}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {POLICY_CATEGORIES.map((cat) => (
+                      <SelectItem key={cat} value={cat}>
+                        {cat}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+            </div>
+            <Field id={newRuleNameId} label="Rule name" required>
+              <Input
+                id={newRuleNameId}
+                type="text"
+                value={newRuleName}
+                placeholder="Domestic hotel cap"
+                onChange={(e) => setNewRuleName(e.target.value)}
+              />
+            </Field>
+            <div className="grid gap-4 sm:grid-cols-3">
+              <Field id={newRuleMaxId} label="Max amount">
+                <Input
+                  id={newRuleMaxId}
+                  type="number"
+                  step="1"
+                  value={newRuleMaxAmount}
+                  className="font-mono tabular-nums"
+                  onChange={(e) => setNewRuleMaxAmount(e.target.value)}
+                />
+              </Field>
+              <Field id={newRuleReceiptId} label="Receipt over">
+                <Input
+                  id={newRuleReceiptId}
+                  type="number"
+                  step="1"
+                  value={newRuleReceiptOver}
+                  className="font-mono tabular-nums"
+                  onChange={(e) => setNewRuleReceiptOver(e.target.value)}
+                />
+              </Field>
+              <Field id="new-rule-currency" label="Currency">
+                <Select value={newRuleCurrency} onValueChange={setNewRuleCurrency}>
+                  <SelectTrigger id="new-rule-currency">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {CURRENCIES.map((code) => (
+                      <SelectItem key={code} value={code}>
+                        {code}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+            </div>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field id={newRuleRoleId} label="Approval role">
+                <Select value={newRuleRole} onValueChange={(v) => setNewRuleRole(v as UserRole)}>
+                  <SelectTrigger id={newRuleRoleId}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="reviewer">reviewer</SelectItem>
+                    <SelectItem value="admin">admin</SelectItem>
+                    <SelectItem value="employee">employee</SelectItem>
+                  </SelectContent>
+                </Select>
+              </Field>
+              <Field id={newRuleDateId} label="Effective date">
+                <Input
+                  id={newRuleDateId}
+                  type="date"
+                  value={newRuleEffectiveDate}
+                  onChange={(e) => setNewRuleEffectiveDate(e.target.value)}
+                />
+              </Field>
+            </div>
+            <Field id={newRulePolicyId} label="Source policy document">
+              <Select value={newRulePolicy} onValueChange={setNewRulePolicy}>
+                <SelectTrigger id={newRulePolicyId}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="none">Standalone rule</SelectItem>
+                  {policies.map((p) => (
+                    <SelectItem key={p.id} value={p.id}>
+                      {p.title} (v{p.version})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+
+            {newRuleError ? (
+              <p role="alert" className="text-body text-ink">
+                {newRuleError}
+              </p>
+            ) : null}
+
+            {createRuleMutation.isError ? (
+              <ErrorState
+                message="Could not create rule."
+                cause={
+                  createRuleMutation.error instanceof Error
+                    ? createRuleMutation.error.message
+                    : undefined
+                }
+                requestId={
+                  createRuleMutation.error instanceof DocketApiError
+                    ? createRuleMutation.error.requestId
+                    : undefined
+                }
+              />
+            ) : null}
+
+            <DialogFooter>
+              <Button type="button" variant="text" onClick={() => setCreateRuleOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={createRuleMutation.isPending}>
+                {createRuleMutation.isPending ? "Creating..." : "Create rule"}
               </Button>
             </DialogFooter>
           </form>

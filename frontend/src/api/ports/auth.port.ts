@@ -9,6 +9,8 @@ import type {
 
 export interface AuthPort {
   login(input: LoginIn): Promise<TokenOut>;
+  register(input: RegisterIn): Promise<UserOut>;
+  refresh(): Promise<TokenOut | null>;
   bootstrapStatus(): Promise<BootstrapStatusOut>;
   bootstrapAdmin(input: RegisterIn): Promise<UserOut>;
   me(): Promise<UserOut>;

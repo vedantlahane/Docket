@@ -2,7 +2,8 @@ import { Link } from "@tanstack/react-router";
 import { createColumnHelper, flexRender, tableFeatures, useTable } from "@tanstack/react-table";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import Papa from "papaparse";
-import { useMemo, useRef, useState } from "react";
+import { Fragment, useMemo, useRef, useState } from "react";
+import { docketPorts } from "@/api";
 import { DocketApiError } from "@/api/client";
 import type { AuditEvent } from "@/api/schemas";
 import { useAuditEventsQuery, useVerifyAuditChainMutation } from "@/features/log/useLog";
@@ -28,9 +29,16 @@ const columnHelper = createColumnHelper<typeof auditFeatures, AuditEvent>();
 
 export function AuditTab({ claimIdFilter, onClaimIdFilterChange }: AuditTabProps) {
   const [filterDraft, setFilterDraft] = useState(claimIdFilter ?? "");
+  const [eventTypeDraft, setEventTypeDraft] = useState("");
+  const [eventTypeFilter, setEventTypeFilter] = useState<string | undefined>(undefined);
+  const [limit, setLimit] = useState(200);
+  const [expandedEventId, setExpandedEventId] = useState<string | null>(null);
+  const [exportingCsv, setExportingCsv] = useState(false);
+
   const auditQuery = useAuditEventsQuery({
     claimId: claimIdFilter || undefined,
-    limit: 200,
+    eventType: eventTypeFilter,
+    limit,
   });
   const verifyMutation = useVerifyAuditChainMutation();
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -89,8 +97,26 @@ export function AuditTab({ claimIdFilter, onClaimIdFilterChange }: AuditTabProps
             return <span title={hash}>{hash.slice(0, 12)}</span>;
           },
         }),
+        columnHelper.display({
+          id: "details",
+          header: "",
+          cell: (info) => {
+            const ev = info.row.original;
+            const isOpen = expandedEventId === ev.id;
+            return (
+              <button
+                type="button"
+                aria-expanded={isOpen}
+                onClick={() => setExpandedEventId((prev) => (prev === ev.id ? null : ev.id))}
+                className="underline underline-offset-4 hover:text-ink-2 focus-visible:outline-2 focus-visible:outline-ink"
+              >
+                {isOpen ? "Hide" : "Payload"}
+              </button>
+            );
+          },
+        }),
       ]),
-    [],
+    [expandedEventId],
   );
 
   const table = useTable({
@@ -123,30 +149,45 @@ export function AuditTab({ claimIdFilter, onClaimIdFilterChange }: AuditTabProps
         )
       : 0;
 
-  const handleExportCsv = () => {
-    const csvRows = events.map((ev) => ({
-      time: formatTimestamp(ev.createdAt, { includeZone: true }),
-      actor: ev.actorName ?? ev.actorType,
-      action: ev.eventType,
-      claim: ev.claimNumber ?? ev.claimId ?? "",
-      hash: ev.hash,
-      prev_hash: ev.prevHash,
-    }));
-    const csv = Papa.unparse(csvRows);
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = "docket-audit-log.csv";
-    document.body.appendChild(anchor);
-    anchor.click();
-    anchor.remove();
-    URL.revokeObjectURL(url);
+  const handleExportCsv = async () => {
+    setExportingCsv(true);
+    try {
+      let blob: Blob;
+      try {
+        blob = await docketPorts.ops.exportAuditCsv({
+          claimId: claimIdFilter || undefined,
+          eventType: eventTypeFilter,
+        });
+      } catch {
+        const csvRows = events.map((ev) => ({
+          time: formatTimestamp(ev.createdAt, { includeZone: true }),
+          actor: ev.actorName ?? ev.actorType,
+          action: ev.eventType,
+          claim: ev.claimNumber ?? ev.claimId ?? "",
+          hash: ev.hash,
+          prev_hash: ev.prevHash,
+        }));
+        const csv = Papa.unparse(csvRows);
+        blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+      }
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = "docket-audit-log.csv";
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      URL.revokeObjectURL(url);
+    } finally {
+      setExportingCsv(false);
+    }
   };
 
   const handleApplyFilter = (event: React.FormEvent) => {
     event.preventDefault();
     onClaimIdFilterChange(filterDraft.trim() || undefined);
+    setEventTypeFilter(eventTypeDraft.trim() || undefined);
+    setLimit(200);
   };
 
   const verifyResult = verifyMutation.data;
@@ -164,18 +205,32 @@ export function AuditTab({ claimIdFilter, onClaimIdFilterChange }: AuditTabProps
             placeholder="Filter claim ID"
             value={filterDraft}
             onChange={(e) => setFilterDraft(e.target.value)}
-            className="w-56 font-mono text-meta"
+            className="w-48 font-mono text-meta"
+          />
+          <label htmlFor="audit-event-filter" className="sr-only">
+            Filter by event type
+          </label>
+          <Input
+            id="audit-event-filter"
+            type="text"
+            placeholder="Event type"
+            value={eventTypeDraft}
+            onChange={(e) => setEventTypeDraft(e.target.value)}
+            className="w-40 font-mono text-meta"
           />
           <Button type="submit" variant="text" size="compact">
             Filter
           </Button>
-          {claimIdFilter ? (
+          {claimIdFilter || eventTypeFilter ? (
             <Button
               type="button"
               variant="text"
               size="compact"
               onClick={() => {
                 setFilterDraft("");
+                setEventTypeDraft("");
+                setEventTypeFilter(undefined);
+                setLimit(200);
                 onClaimIdFilterChange(undefined);
               }}
             >
@@ -201,11 +256,11 @@ export function AuditTab({ claimIdFilter, onClaimIdFilterChange }: AuditTabProps
           <Button
             type="button"
             variant="text"
-            disabled={events.length === 0}
-            onClick={handleExportCsv}
+            disabled={events.length === 0 || exportingCsv}
+            onClick={() => void handleExportCsv()}
             className="underline underline-offset-4"
           >
-            Export CSV
+            {exportingCsv ? "Exporting..." : "Export CSV"}
           </Button>
         </div>
       </div>
@@ -272,56 +327,83 @@ export function AuditTab({ claimIdFilter, onClaimIdFilterChange }: AuditTabProps
             detail={claimIdFilter ? "No events match this claim ID filter." : undefined}
           />
         ) : (
-          <div ref={scrollRef} className="max-h-96 overflow-auto border-t border-b border-line">
-            <table
-              aria-label="Audit events log"
-              className="w-full border-collapse text-left font-mono text-meta text-ink"
-            >
-              <thead className="sticky top-0 bg-paper">
-                {table.getHeaderGroups().map((headerGroup) => (
-                  <tr key={headerGroup.id} className="border-b border-line text-ink-2">
-                    {headerGroup.headers.map((header) => (
-                      <th key={header.id} scope="col" className="py-2.5 pr-4 font-normal">
-                        {flexRender(header.column.columnDef.header, header.getContext())}
-                      </th>
-                    ))}
-                  </tr>
-                ))}
-              </thead>
-              <tbody>
-                {paddingTop > 0 ? (
-                  <tr>
-                    <td colSpan={columns.length} className="p-0" height={paddingTop} />
-                  </tr>
-                ) : null}
-
-                {visibleRowIndexes.map((rowIndex) => {
-                  const row = rows[rowIndex];
-                  if (!row) {
-                    return null;
-                  }
-                  return (
-                    <tr
-                      key={row.id}
-                      className="border-b border-line transition-colors duration-150 hover:bg-paper-2"
-                    >
-                      {row.getAllCells().map((cell) => (
-                        <td key={cell.id} className="py-2.5 pr-4 align-top tabular-nums">
-                          {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                        </td>
+          <>
+            <div ref={scrollRef} className="max-h-96 overflow-auto border-t border-b border-line">
+              <table
+                aria-label="Audit events log"
+                className="w-full border-collapse text-left font-mono text-meta text-ink"
+              >
+                <thead className="sticky top-0 bg-paper">
+                  {table.getHeaderGroups().map((headerGroup) => (
+                    <tr key={headerGroup.id} className="border-b border-line text-ink-2">
+                      {headerGroup.headers.map((header) => (
+                        <th key={header.id} scope="col" className="py-2.5 pr-4 font-normal">
+                          {flexRender(header.column.columnDef.header, header.getContext())}
+                        </th>
                       ))}
                     </tr>
-                  );
-                })}
+                  ))}
+                </thead>
+                <tbody>
+                  {paddingTop > 0 ? (
+                    <tr>
+                      <td colSpan={columns.length} className="p-0" height={paddingTop} />
+                    </tr>
+                  ) : null}
 
-                {paddingBottom > 0 ? (
-                  <tr>
-                    <td colSpan={columns.length} className="p-0" height={paddingBottom} />
-                  </tr>
-                ) : null}
-              </tbody>
-            </table>
-          </div>
+                  {visibleRowIndexes.map((rowIndex) => {
+                    const row = rows[rowIndex];
+                    if (!row) {
+                      return null;
+                    }
+                    const ev = row.original;
+                    const isExpanded = expandedEventId === ev.id;
+                    return (
+                      <Fragment key={row.id}>
+                        <tr className="border-b border-line transition-colors duration-150 hover:bg-paper-2">
+                          {row.getAllCells().map((cell) => (
+                            <td key={cell.id} className="py-2.5 pr-4 align-top tabular-nums">
+                              {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                            </td>
+                          ))}
+                        </tr>
+                        {isExpanded ? (
+                          <tr className="border-b border-line bg-paper-2">
+                            <td colSpan={columns.length} className="space-y-2 p-3">
+                              <p className="font-mono text-meta text-ink-2">
+                                hash: {ev.hash} · prev: {ev.prevHash}
+                              </p>
+                              <pre className="overflow-x-auto font-mono text-meta text-ink">
+                                {JSON.stringify(ev.payload, null, 2)}
+                              </pre>
+                            </td>
+                          </tr>
+                        ) : null}
+                      </Fragment>
+                    );
+                  })}
+
+                  {paddingBottom > 0 ? (
+                    <tr>
+                      <td colSpan={columns.length} className="p-0" height={paddingBottom} />
+                    </tr>
+                  ) : null}
+                </tbody>
+              </table>
+            </div>
+            {events.length >= limit ? (
+              <div>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="compact"
+                  onClick={() => setLimit((prev) => prev + 200)}
+                >
+                  Load more events
+                </Button>
+              </div>
+            ) : null}
+          </>
         )
       ) : null}
     </div>

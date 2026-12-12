@@ -9,11 +9,24 @@ export function useClaimChatMessagesQuery(claimId: string) {
   });
 }
 
+export interface AskWhyVariables {
+  question: string;
+  onDelta?: (partialText: string) => void;
+  signal?: AbortSignal;
+}
+
 export function useAskWhyMutation(claimId: string) {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: (question: string) => docketPorts.chat.askWhy(claimId, { question }),
+    mutationFn: (input: string | AskWhyVariables) => {
+      const payload = typeof input === "string" ? { question: input } : input;
+      return docketPorts.chat.askWhy(
+        claimId,
+        { question: payload.question },
+        { onDelta: payload.onDelta, signal: payload.signal },
+      );
+    },
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["claim-chat", claimId] });
     },

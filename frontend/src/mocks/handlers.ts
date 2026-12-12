@@ -468,13 +468,40 @@ export const handlers = [
 
   http.post(
     "*/api/v1/auth/register",
-    gateFeature("auth", async () => {
+    gateFeature("auth", async ({ request }) => {
       const fault = await applyFaultMiddleware();
       if (fault) return fault;
-      return errorJson(
-        403,
-        "AUTHORIZATION_ERROR",
-        "Public self-registration is disabled; contact an administrator to create an employee account.",
+      const parsed = RegisterInSchema.safeParse(await request.json());
+      if (!parsed.success) {
+        return errorJson(
+          422,
+          "VALIDATION_ERROR",
+          parsed.error.issues[0]?.message ?? "Invalid registration input.",
+        );
+      }
+      const email = parsed.data.email.trim().toLowerCase();
+      if (db.user.findFirst({ where: { email: { equals: email } } })) {
+        return errorJson(409, "CONFLICT", `A user with email '${email}' already exists.`);
+      }
+      const created = db.user.create({
+        id: crypto.randomUUID(),
+        email,
+        fullName: parsed.data.fullName.trim(),
+        password: parsed.data.password,
+        role: "employee",
+        isActive: true,
+        createdAt: new Date().toISOString(),
+      });
+      return HttpResponse.json(
+        {
+          id: created.id,
+          email: created.email,
+          fullName: created.fullName,
+          role: created.role,
+          isActive: created.isActive,
+          createdAt: created.createdAt,
+        },
+        { status: 201 },
       );
     }),
   ),
@@ -606,6 +633,29 @@ export const handlers = [
   ),
 
   http.post(
+    "*/api/v1/auth/refresh",
+    gateFeature("auth", async ({ request }) => {
+      const fault = await applyFaultMiddleware();
+      if (fault) return fault;
+      const user = getRequestUser(request);
+      if (!user) return errorJson(401, "AUTHENTICATION_ERROR", "Refresh token cookie is missing.");
+      return HttpResponse.json({
+        accessToken: `mock-jwt:${user.id}`,
+        tokenType: "bearer",
+        expiresInSeconds: 3600,
+        user: {
+          id: user.id,
+          email: user.email,
+          fullName: user.fullName,
+          role: user.role,
+          isActive: user.isActive,
+          createdAt: user.createdAt,
+        },
+      });
+    }),
+  ),
+
+  http.post(
     "*/api/v1/auth/logout",
     gateFeature("auth", async () => {
       await waitMockDelay();
@@ -726,7 +776,16 @@ export const handlers = [
         aiConfidence: null,
         recommendedAction: null,
         verdict: null,
-        lineItemsJson: "[]",
+        lineItemsJson: JSON.stringify(
+          (parsed.data.lineItems ?? []).map((item) => ({
+            id: crypto.randomUUID(),
+            description: item.description,
+            quantity: item.quantity,
+            unitPrice: item.unitPrice,
+            amount: item.amount,
+            category: item.category ?? null,
+          })),
+        ),
         extractedFieldsJson: JSON.stringify(initialFields),
         scenario: "clean",
         createdAt: now,
@@ -1228,6 +1287,21 @@ export const handlers = [
       });
       for (const note of pendingNotes) {
         db.notification.update({ where: { id: { equals: note.id } }, data: { isRead: true } });
+      }
+
+      const reviewers = db.user.findMany({ where: { role: { equals: "reviewer" } } });
+      for (const rev of reviewers) {
+        db.notification.create({
+          id: crypto.randomUUID(),
+          recipientId: rev.id,
+          claimId,
+          claimNumber: existing.claimNumber,
+          eventType: "claim.clarification_replied",
+          message: `Clarification reply received on claim ${existing.claimNumber}: ${parsed.data.message.slice(0, 120)}`,
+          question: existing.clarificationQuestion,
+          isRead: false,
+          createdAt: new Date().toISOString(),
+        });
       }
 
       appendMockAudit({
@@ -1844,6 +1918,32 @@ export const handlers = [
       const findings = db.finding.findMany({ where: { claimId: { equals: claimId } } });
       const policyFinding = findings.find((f) => f.agentType === "policy_rag");
       const citations = policyFinding ? parseJson<unknown[]>(policyFinding.citationsJson, []) : [];
+      const qLower = parsed.data.question.toLowerCase();
+
+      let replyText =
+        claim?.aiSummary ??
+        "The parallel audit agents evaluated arithmetic, duplicate fingerprints, and retrieved policy chunks.";
+      if (qLower.includes("version") || qLower.includes("effective")) {
+        const firstCitation = citations[0] as
+          | { document?: string; version?: string; effectiveDate?: string; section?: string }
+          | undefined;
+        replyText = firstCitation
+          ? `Active policy version ${firstCitation.version ?? "1.0"} of ${firstCitation.document ?? "expense policy"} (${firstCitation.section ?? "General"}, effective ${firstCitation.effectiveDate ?? "claim date"}) applies to this invoice date.`
+          : "Only policy versions active on the invoice date are evaluated.";
+      } else if (
+        qLower.includes("calc") ||
+        qLower.includes("number") ||
+        qLower.includes("subtotal") ||
+        qLower.includes("tax") ||
+        qLower.includes("break")
+      ) {
+        replyText = claim
+          ? `Stated subtotal ${claim.subtotal} + tax ${claim.taxAmount} = ${Math.round((claim.subtotal + claim.taxAmount) * 100) / 100} vs claimed total ${claim.totalAmount} ${claim.currency}.`
+          : "Subtotal and tax figures are reconciled deterministically against the stated total.";
+      } else if (qLower.includes("duplicate") || qLower.includes("match")) {
+        const dup = findings.find((f) => f.agentType === "duplicate");
+        replyText = dup?.explanation ?? "No duplicate claim matches were detected.";
+      }
 
       db.chatMessage.create({
         id: crypto.randomUUID(),
@@ -1858,9 +1958,7 @@ export const handlers = [
         id: crypto.randomUUID(),
         claimId,
         role: "assistant",
-        content:
-          claim?.aiSummary ??
-          "The parallel audit agents evaluated arithmetic, duplicate fingerprints, and retrieved policy chunks.",
+        content: replyText,
         citationsJson: JSON.stringify(citations.slice(0, 1)),
         createdAt: new Date().toISOString(),
       });
@@ -1891,11 +1989,13 @@ export const handlers = [
 
       const url = new URL(request.url);
       const claimId = url.searchParams.get("claim_id");
+      const eventType = url.searchParams.get("event_type");
       const limit = Number(url.searchParams.get("limit") ?? "100");
       const offset = Number(url.searchParams.get("offset") ?? "0");
 
       let events = db.auditEvent.getAll().sort((a, b) => b.seq - a.seq);
       if (claimId) events = events.filter((e) => e.claimId === claimId);
+      if (eventType) events = events.filter((e) => e.eventType === eventType);
 
       return HttpResponse.json(
         events.slice(offset, offset + limit).map((e) => ({
@@ -1945,6 +2045,121 @@ export const handlers = [
         checkedCount: events.length,
         brokenEventId: null,
         brokenReason: null,
+      });
+    }),
+  ),
+
+  http.get(
+    "*/api/v1/audit/export.csv",
+    gateFeature("audit_events", async ({ request }) => {
+      const fault = await applyFaultMiddleware();
+      if (fault) return fault;
+      const user = getRequestUser(request);
+      if (!user) return errorJson(401, "AUTHENTICATION_ERROR", "Authentication required.");
+      if (user.role === "employee") {
+        return errorJson(403, "AUTHORIZATION_ERROR", "Reviewer or admin role required.");
+      }
+      const url = new URL(request.url);
+      const claimId = url.searchParams.get("claim_id");
+      const eventType = url.searchParams.get("event_type");
+      let events = db.auditEvent.getAll().sort((a, b) => a.seq - b.seq);
+      if (claimId) events = events.filter((e) => e.claimId === claimId);
+      if (eventType) events = events.filter((e) => e.eventType === eventType);
+
+      const safeCell = (val: string) => {
+        const sanitized = /^[=+\-@\t\r]/.test(val) ? `'${val}` : val;
+        return `"${sanitized.replaceAll('"', '""')}"`;
+      };
+      const header =
+        "seq,id,created_at,event_type,actor_type,actor_name,claim_number,prev_hash,hash,payload_json";
+      const rows = events.map((e) =>
+        [
+          String(e.seq),
+          safeCell(e.id),
+          safeCell(e.createdAt),
+          safeCell(e.eventType),
+          safeCell(e.actorType),
+          safeCell(e.actorName ?? ""),
+          safeCell(e.claimNumber ?? ""),
+          safeCell(e.prevHash),
+          safeCell(e.hash),
+          safeCell(e.payloadJson),
+        ].join(","),
+      );
+      return new HttpResponse([header, ...rows].join("\n"), {
+        status: 200,
+        headers: {
+          "Content-Type": "text/csv; charset=utf-8",
+          "Content-Disposition": 'attachment; filename="audit-events.csv"',
+        },
+      });
+    }),
+  ),
+
+  http.post(
+    "*/api/v1/worker/drain",
+    gateFeature("failed_jobs_retry", async ({ request }) => {
+      const fault = await applyFaultMiddleware();
+      if (fault) return fault;
+      const user = getRequestUser(request);
+      if (!user) return errorJson(401, "AUTHENTICATION_ERROR", "Authentication required.");
+      if (user.role === "employee") {
+        return errorJson(403, "AUTHORIZATION_ERROR", "Reviewer or admin role required.");
+      }
+      const queued = db.claim.findMany({ where: { status: { equals: "submitted" } } });
+      for (const c of queued) {
+        evaluateAndRecordClaimAudit(c.id);
+      }
+      return HttpResponse.json({
+        processedCount: queued.length,
+        requeuedCount: 0,
+        dlqCount: 0,
+        skippedCount: 0,
+      });
+    }),
+  ),
+
+  http.post(
+    "*/api/v1/worker/drain-policies",
+    gateFeature("policy_ingestion", async ({ request }) => {
+      const fault = await applyFaultMiddleware();
+      if (fault) return fault;
+      const user = getRequestUser(request);
+      if (!user) return errorJson(401, "AUTHENTICATION_ERROR", "Authentication required.");
+      if (user.role !== "admin") {
+        return errorJson(403, "AUTHORIZATION_ERROR", "Admin role required.");
+      }
+      const pending = db.policy.findMany({ where: { status: { equals: "uploaded" } } });
+      for (const p of pending) {
+        db.policy.update({ where: { id: { equals: p.id } }, data: { status: "indexed" } });
+      }
+      return HttpResponse.json({
+        processedCount: pending.length,
+        requeuedCount: 0,
+        dlqCount: 0,
+        skippedCount: 0,
+      });
+    }),
+  ),
+
+  http.get(
+    "*/api/v1/readyz",
+    gateFeature("failed_jobs_retry", async () => {
+      return HttpResponse.json({
+        status: "ready",
+        checks: {
+          database: true,
+          storage: true,
+          queue: true,
+          faiss_vector_store: true,
+          llm: true,
+        },
+        faissIndexedVectors: db.policy.count() * 12,
+        llm: {
+          provider: "fallback",
+          reachable: true,
+          cached: false,
+        },
       });
     }),
   ),

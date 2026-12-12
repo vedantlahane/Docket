@@ -9,6 +9,7 @@ import {
   useBootstrapAdminMutation,
   useBootstrapStatusQuery,
   useLoginMutation,
+  useRegisterEmployeeMutation,
 } from "@/features/auth/useAuth";
 import { getHomeRouteForRole, type UserRole } from "@/lib/auth";
 import { env, isFlagEnabled } from "@/lib/env";
@@ -56,12 +57,24 @@ function AuthErrorAlert({ error }: { error: Error | null }) {
   );
 }
 
-function BootstrapAdminForm({
-  mutation,
-  onSuccess,
+function RegisterAccountForm({
+  idPrefix,
+  description,
+  namePlaceholder,
+  emailPlaceholder,
+  submitLabel,
+  isPending,
+  error,
+  onSubmitAccount,
 }: {
-  mutation: ReturnType<typeof useBootstrapAdminMutation>;
-  onSuccess: (role: UserRole) => void;
+  idPrefix: string;
+  description: string;
+  namePlaceholder: string;
+  emailPlaceholder: string;
+  submitLabel: string;
+  isPending: boolean;
+  error: Error | null;
+  onSubmitAccount: (values: RegisterIn) => Promise<void>;
 }) {
   const form = useForm<RegisterIn>({
     resolver: zodResolver(RegisterInSchema),
@@ -74,61 +87,57 @@ function BootstrapAdminForm({
 
   const onSubmit = form.handleSubmit(async (values) => {
     try {
-      const res = await mutation.mutateAsync(values);
-      onSuccess(res.user.role);
+      await onSubmitAccount(values);
     } catch {
-      // Displayed inline via mutation.error
+      // Displayed inline via error
     }
   });
 
   return (
     <form onSubmit={onSubmit} noValidate className="space-y-6">
-      <p className="text-body text-ink-2">
-        Create the initial administrator account. Once created, this option is disabled and new
-        employee credentials can only be provisioned by the administrator.
-      </p>
+      <p className="text-body text-ink-2">{description}</p>
 
       <Field
-        id="bootstrap-full-name"
+        id={`${idPrefix}-full-name`}
         label="Full name"
         error={form.formState.errors.fullName?.message}
         required
       >
         <Input
-          id="bootstrap-full-name"
+          id={`${idPrefix}-full-name`}
           type="text"
           autoComplete="name"
-          placeholder="Meera Iyer"
+          placeholder={namePlaceholder}
           hasError={Boolean(form.formState.errors.fullName)}
           {...form.register("fullName")}
         />
       </Field>
 
       <Field
-        id="bootstrap-email"
+        id={`${idPrefix}-email`}
         label="Email"
         error={form.formState.errors.email?.message}
         required
       >
         <Input
-          id="bootstrap-email"
+          id={`${idPrefix}-email`}
           type="email"
           autoComplete="email"
-          placeholder="admin@company.com"
+          placeholder={emailPlaceholder}
           hasError={Boolean(form.formState.errors.email)}
           {...form.register("email")}
         />
       </Field>
 
       <Field
-        id="bootstrap-password"
+        id={`${idPrefix}-password`}
         label="Password"
         hint="Minimum 8 characters."
         error={form.formState.errors.password?.message}
         required
       >
         <Input
-          id="bootstrap-password"
+          id={`${idPrefix}-password`}
           type="password"
           autoComplete="new-password"
           placeholder="••••••••"
@@ -137,10 +146,10 @@ function BootstrapAdminForm({
         />
       </Field>
 
-      <AuthErrorAlert error={mutation.error} />
+      <AuthErrorAlert error={error} />
 
-      <Button type="submit" loading={mutation.isPending}>
-        Create admin account
+      <Button type="submit" loading={isPending}>
+        {submitLabel}
       </Button>
     </form>
   );
@@ -149,9 +158,11 @@ function BootstrapAdminForm({
 export function LoginPage({ redirectTo }: { redirectTo?: string }) {
   const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState<AuthTab>("signin");
+  const [registerOpen, setRegisterOpen] = useState(false);
   const bootstrapStatusQuery = useBootstrapStatusQuery();
   const loginMutation = useLoginMutation();
   const bootstrapAdminMutation = useBootstrapAdminMutation();
+  const registerEmployeeMutation = useRegisterEmployeeMutation();
   useRuntimeMockMode();
   const authMocked = isFeatureMocked("auth");
   const allowDemo = isFlagEnabled(env.VITE_DEMO_MODE) || isFlagEnabled(env.VITE_MOCK_MODE);
@@ -184,6 +195,7 @@ export function LoginPage({ redirectTo }: { redirectTo?: string }) {
 
   const signInWithDemo = async (role: UserRole) => {
     setActiveTab("signin");
+    setRegisterOpen(false);
     const creds = DEMO_CREDENTIALS[role];
     form.setValue("email", creds.email);
     form.setValue("password", creds.password);
@@ -201,10 +213,12 @@ export function LoginPage({ redirectTo }: { redirectTo?: string }) {
   const resetMutations = () => {
     loginMutation.reset();
     bootstrapAdminMutation.reset();
+    registerEmployeeMutation.reset();
   };
 
   const handleTabChange = (nextTab: AuthTab) => {
     setActiveTab(nextTab);
+    setRegisterOpen(false);
     resetMutations();
   };
 
@@ -217,40 +231,90 @@ export function LoginPage({ redirectTo }: { redirectTo?: string }) {
   };
 
   const signInForm = (
-    <form onSubmit={onSubmit} noValidate className="space-y-6">
-      <Field id="login-email" label="Email" error={form.formState.errors.email?.message} required>
-        <Input
-          id="login-email"
-          type="email"
-          autoComplete="email"
-          placeholder="name@company.com"
-          hasError={Boolean(form.formState.errors.email)}
-          {...form.register("email")}
-        />
-      </Field>
+    <div className="space-y-6">
+      {registerOpen ? (
+        <div className="space-y-4">
+          <RegisterAccountForm
+            idPrefix="register"
+            description="Create an employee account to submit expense claims and track reviews. If self-registration is disabled in this environment, ask your administrator."
+            namePlaceholder="Ananya Mehta"
+            emailPlaceholder="name@company.com"
+            submitLabel="Create employee account"
+            isPending={registerEmployeeMutation.isPending}
+            error={registerEmployeeMutation.error}
+            onSubmitAccount={async (values) => {
+              const res = await registerEmployeeMutation.mutateAsync(values);
+              navigateAfterLogin(res.user.role);
+            }}
+          />
+          <Button
+            type="button"
+            variant="text"
+            size="compact"
+            onClick={() => {
+              resetMutations();
+              setRegisterOpen(false);
+            }}
+          >
+            Back to sign in
+          </Button>
+        </div>
+      ) : (
+        <>
+          <form onSubmit={onSubmit} noValidate className="space-y-6">
+            <Field
+              id="login-email"
+              label="Email"
+              error={form.formState.errors.email?.message}
+              required
+            >
+              <Input
+                id="login-email"
+                type="email"
+                autoComplete="email"
+                placeholder="name@company.com"
+                hasError={Boolean(form.formState.errors.email)}
+                {...form.register("email")}
+              />
+            </Field>
 
-      <Field
-        id="login-password"
-        label="Password"
-        error={form.formState.errors.password?.message}
-        required
-      >
-        <Input
-          id="login-password"
-          type="password"
-          autoComplete="current-password"
-          placeholder="••••••••"
-          hasError={Boolean(form.formState.errors.password)}
-          {...form.register("password")}
-        />
-      </Field>
+            <Field
+              id="login-password"
+              label="Password"
+              error={form.formState.errors.password?.message}
+              required
+            >
+              <Input
+                id="login-password"
+                type="password"
+                autoComplete="current-password"
+                placeholder="••••••••"
+                hasError={Boolean(form.formState.errors.password)}
+                {...form.register("password")}
+              />
+            </Field>
 
-      <AuthErrorAlert error={loginMutation.error} />
+            <AuthErrorAlert error={loginMutation.error} />
 
-      <Button type="submit" loading={loginMutation.isPending}>
-        Sign in
-      </Button>
-    </form>
+            <Button type="submit" loading={loginMutation.isPending}>
+              Sign in
+            </Button>
+          </form>
+
+          <Button
+            type="button"
+            variant="text"
+            size="compact"
+            onClick={() => {
+              resetMutations();
+              setRegisterOpen(true);
+            }}
+          >
+            Need an employee account? Register
+          </Button>
+        </>
+      )}
+    </div>
   );
 
   return (
@@ -298,9 +362,18 @@ export function LoginPage({ redirectTo }: { redirectTo?: string }) {
             {currentTab === "signin" ? (
               signInForm
             ) : (
-              <BootstrapAdminForm
-                mutation={bootstrapAdminMutation}
-                onSuccess={navigateAfterLogin}
+              <RegisterAccountForm
+                idPrefix="bootstrap"
+                description="Create the initial administrator account. Once created, this option is disabled and new employee credentials can only be provisioned by the administrator."
+                namePlaceholder="Meera Iyer"
+                emailPlaceholder="admin@company.com"
+                submitLabel="Create admin account"
+                isPending={bootstrapAdminMutation.isPending}
+                error={bootstrapAdminMutation.error}
+                onSubmitAccount={async (values) => {
+                  const res = await bootstrapAdminMutation.mutateAsync(values);
+                  navigateAfterLogin(res.user.role);
+                }}
               />
             )}
           </div>

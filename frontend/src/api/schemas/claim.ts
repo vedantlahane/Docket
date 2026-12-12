@@ -92,6 +92,15 @@ export const ClaimListSchema = z.object({
 });
 export type ClaimList = z.infer<typeof ClaimListSchema>;
 
+export const ClaimLineItemInSchema = z.object({
+  description: z.string().min(1).max(300),
+  quantity: z.number().positive().default(1),
+  unitPrice: z.number().nonnegative(),
+  amount: z.number().nonnegative(),
+  category: z.string().max(64).nullable().optional(),
+});
+export type ClaimLineItemIn = z.infer<typeof ClaimLineItemInSchema>;
+
 export const ClaimCreateInSchema = z.object({
   vendorName: z.string().max(200).optional(),
   invoiceNumber: z.string().max(100).optional(),
@@ -103,6 +112,7 @@ export const ClaimCreateInSchema = z.object({
   category: z.string().min(1, "Category is required.").max(64),
   department: z.string().max(80).optional(),
   description: z.string().max(1000).optional(),
+  lineItems: z.array(ClaimLineItemInSchema).optional(),
   enqueueProcessing: z.boolean().default(true),
   idempotencyKey: z.string().optional(),
 });

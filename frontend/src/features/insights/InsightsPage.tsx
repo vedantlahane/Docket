@@ -1,12 +1,14 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useId, useState } from "react";
 import { DocketApiError } from "@/api/client";
 import { useInsightsQuery, useRunEvaluationMutation } from "@/features/insights/useInsights";
 import { hasAnyRole, useAuthStore } from "@/lib/auth";
-import { formatConfidence, formatShortDate } from "@/lib/format";
+import { formatAmount, formatConfidence, formatShortDate } from "@/lib/format";
 import {
   Button,
   ErrorState,
+  Field,
   Hairline,
+  Input,
   MockMarker,
   PageTitle,
   Skeleton,
@@ -15,36 +17,28 @@ import {
 
 const LazyFlaggedRateChart = lazy(() => import("@/features/insights/FlaggedRateChart"));
 
+const DEFAULT_DATASET = "docket-golden-q4-2026 (120 claims)";
+
 export function InsightsPage() {
   const user = useAuthStore((state) => state.user);
   const isAdmin = hasAnyRole(user, ["admin"]);
+  const datasetInputId = useId();
 
   const insightsQuery = useInsightsQuery();
   const runEvalMutation = useRunEvaluationMutation();
-  const [evalProgress, setEvalProgress] = useState<number | null>(null);
+  const [datasetName, setDatasetName] = useState(DEFAULT_DATASET);
+  const [evalCompleted, setEvalCompleted] = useState(false);
 
   const isLoading = insightsQuery.isLoading;
   const showSkeleton = useDelayedLoading(isLoading);
 
-  useEffect(() => {
-    if (!runEvalMutation.isPending) {
-      return;
-    }
-    setEvalProgress(20);
-    const t1 = window.setTimeout(() => setEvalProgress(55), 180);
-    const t2 = window.setTimeout(() => setEvalProgress(85), 420);
-    return () => {
-      window.clearTimeout(t1);
-      window.clearTimeout(t2);
-    };
-  }, [runEvalMutation.isPending]);
-
   const handleRunEvaluation = async () => {
+    setEvalCompleted(false);
     try {
-      await runEvalMutation.mutateAsync("docket-golden-q4-2026 (120 claims)");
-      setEvalProgress(100);
+      await runEvalMutation.mutateAsync(datasetName.trim() || DEFAULT_DATASET);
+      setEvalCompleted(true);
     } catch {
-      setEvalProgress(null);
+      setEvalCompleted(false);
     }
   };
 
@@ -106,6 +100,18 @@ export function InsightsPage() {
               </dd>
               <dt className="text-body text-ink-2">agreement with humans</dt>
             </div>
+            <div className="space-y-1">
+              <dd className="font-mono text-value font-semibold tracking-tight text-ink tabular-nums">
+                {data.metrics.medianLatencySec.toFixed(1)}s
+              </dd>
+              <dt className="text-body text-ink-2">median latency</dt>
+            </div>
+            <div className="space-y-1">
+              <dd className="font-mono text-value font-semibold tracking-tight text-ink tabular-nums">
+                {formatAmount(data.metrics.costPerClaimInr, "INR")}
+              </dd>
+              <dt className="text-body text-ink-2">avg cost per claim</dt>
+            </div>
           </dl>
 
           <Hairline />
@@ -131,7 +137,8 @@ export function InsightsPage() {
               Duplicate detection: {formatConfidence(data.latestEval.duplicatePrecision)} precision,{" "}
               {formatConfidence(data.latestEval.duplicateRecall)} recall. Routing accuracy:{" "}
               {formatConfidence(data.latestEval.routingAccuracy)}. Median latency:{" "}
-              {data.latestEval.medianLatencySec}s. Cost per claim: {data.latestEval.costPerClaimInr}
+              {data.latestEval.medianLatencySec}s. Cost per claim:{" "}
+              {formatAmount(data.latestEval.costPerClaimInr, "INR")}
             </p>
 
             <p className="font-mono text-meta text-ink-2">
@@ -139,7 +146,18 @@ export function InsightsPage() {
             </p>
 
             {isAdmin ? (
-              <div className="space-y-3 pt-2">
+              <div className="space-y-4 pt-2">
+                <div className="max-w-md">
+                  <Field id={datasetInputId} label="Evaluation dataset">
+                    <Input
+                      id={datasetInputId}
+                      type="text"
+                      value={datasetName}
+                      onChange={(e) => setDatasetName(e.target.value)}
+                      className="font-mono text-meta"
+                    />
+                  </Field>
+                </div>
                 <div className="flex flex-wrap items-center gap-4">
                   <Button
                     type="button"
@@ -150,15 +168,15 @@ export function InsightsPage() {
                   >
                     {runEvalMutation.isPending ? "Running evaluation..." : "Run evaluation"}
                   </Button>
-                  {evalProgress !== null ? (
+                  {runEvalMutation.isPending || evalCompleted ? (
                     <span
                       role="status"
                       aria-live="polite"
                       className="font-mono text-meta text-ink-2 tabular-nums"
                     >
                       {runEvalMutation.isPending
-                        ? `${evalProgress}%`
-                        : `Completed (${evalProgress}%)`}
+                        ? "Evaluating..."
+                        : `Completed (${data.latestEval.progressPercent}%)`}
                     </span>
                   ) : null}
                 </div>

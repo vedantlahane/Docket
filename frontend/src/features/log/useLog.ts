@@ -21,6 +21,53 @@ export function useOpsJobsQuery(enabled: boolean) {
     queryKey: ["ops-jobs"],
     queryFn: () => docketPorts.ops.listJobs(),
     enabled,
+    refetchInterval: (query) => {
+      const hasInFlight = (query.state.data ?? []).some(
+        (job) => job.status === "queued" || job.status === "running" || job.status === "retrying",
+      );
+      return hasInFlight ? 3000 : false;
+    },
+  });
+}
+
+export function useReadinessQuery(enabled: boolean) {
+  return useQuery({
+    queryKey: ["ops-readiness"],
+    queryFn: () => docketPorts.ops.getReadiness(),
+    enabled,
+  });
+}
+
+export function useDrainClaimsMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: () => docketPorts.ops.drainClaims(),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["ops-jobs"] }),
+        queryClient.invalidateQueries({ queryKey: ["claims"] }),
+        queryClient.invalidateQueries({ queryKey: ["reviews", "queue"] }),
+        queryClient.invalidateQueries({ queryKey: ["insights"] }),
+        queryClient.invalidateQueries({ queryKey: ["audit"] }),
+      ]);
+    },
+  });
+}
+
+export function useDrainPoliciesMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: () => docketPorts.ops.drainPolicies(),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["ops-jobs"] }),
+        queryClient.invalidateQueries({ queryKey: ["policies"] }),
+        queryClient.invalidateQueries({ queryKey: ["rules"] }),
+        queryClient.invalidateQueries({ queryKey: ["audit"] }),
+      ]);
+    },
   });
 }
 
@@ -33,7 +80,7 @@ export function useRetryJobMutation() {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["ops-jobs"] }),
         queryClient.invalidateQueries({ queryKey: ["claims"] }),
-        queryClient.invalidateQueries({ queryKey: ["queue"] }),
+        queryClient.invalidateQueries({ queryKey: ["reviews", "queue"] }),
         queryClient.invalidateQueries({ queryKey: ["insights"] }),
         queryClient.invalidateQueries({ queryKey: ["audit"] }),
       ]);

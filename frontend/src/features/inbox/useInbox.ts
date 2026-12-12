@@ -49,8 +49,8 @@ export function useReplyClarificationMutation() {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ["notifications"] }),
         queryClient.invalidateQueries({ queryKey: ["claims"] }),
-        queryClient.invalidateQueries({ queryKey: ["claim", variables.claimId] }),
-        queryClient.invalidateQueries({ queryKey: ["queue"] }),
+        queryClient.invalidateQueries({ queryKey: ["claims", "detail", variables.claimId] }),
+        queryClient.invalidateQueries({ queryKey: ["reviews", "queue"] }),
         queryClient.invalidateQueries({ queryKey: ["audit"] }),
       ]);
     },
