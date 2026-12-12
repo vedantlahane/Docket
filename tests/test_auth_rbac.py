@@ -131,10 +131,23 @@ def test_bootstrap_admin_only_allowed_once(client: TestClient) -> None:
     assert second.status_code == 403
 
 
-def test_admin_cannot_create_additional_admin(
+def test_admin_can_create_additional_admin_and_non_admin_blocked(
     client: TestClient,
     admin_headers: dict[str, str],
+    employee_headers: dict[str, str],
 ) -> None:
+    forbidden = client.post(
+        "/api/v1/auth/users",
+        headers=employee_headers,
+        json={
+            "email": "blocked.admin@example.com",
+            "full_name": "Blocked Admin",
+            "password": "Password123!",
+            "role": "admin",
+        },
+    )
+    assert forbidden.status_code == 403
+
     resp = client.post(
         "/api/v1/auth/users",
         headers=admin_headers,
@@ -145,8 +158,8 @@ def test_admin_cannot_create_additional_admin(
             "role": "admin",
         },
     )
-    assert resp.status_code == 403
-    assert resp.json()["error"]["code"] == "forbidden"
+    assert resp.status_code == 201
+    assert resp.json()["role"] == "admin"
 
 
 def test_public_registration_disabled_by_default_outside_test_env(tmp_path) -> None:

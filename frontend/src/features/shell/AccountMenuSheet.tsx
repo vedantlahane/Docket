@@ -76,11 +76,11 @@ export function AccountMenuSheet({ open, onOpenChange, allowDemoSwitch }: Accoun
                 type="button"
                 onClick={() => {
                   onOpenChange(false);
-                  void navigate({ to: "/policies", search: { createEmployee: true } });
+                  void navigate({ to: "/policies", search: { createUser: true } });
                 }}
                 className="flex min-h-11 w-full cursor-pointer items-center justify-between px-2 text-body text-ink hover:bg-paper-2"
               >
-                <span>Create employee</span>
+                <span>Create user</span>
               </button>
             ) : null}
             <button

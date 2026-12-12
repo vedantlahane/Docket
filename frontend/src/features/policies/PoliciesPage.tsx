@@ -5,10 +5,10 @@ import { useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { DocketApiError } from "@/api/client";
 import {
+  type AdminCreateUserIn,
+  AdminCreateUserInSchema,
   type PolicyDoc,
   type PolicyStatus,
-  type RegisterIn,
-  RegisterInSchema,
   type Rule,
   type UserRole,
 } from "@/api/schemas";
@@ -58,7 +58,7 @@ import {
 
 export interface PoliciesPageProps {
   asOfDate?: string;
-  openCreateEmployee?: boolean;
+  openCreateUser?: boolean;
 }
 
 const POLICY_CATEGORIES = [
@@ -103,7 +103,7 @@ function resolveActivePolicyIdsByDate(policies: PolicyDoc[], asOfDate: string): 
   return new Set(Array.from(bestByTitle.values()).map((item) => item.id));
 }
 
-function CreateEmployeeDialog({
+function CreateUserDialog({
   open,
   onOpenChange,
 }: {
@@ -113,14 +113,16 @@ function CreateEmployeeDialog({
   const fullNameId = useId();
   const emailId = useId();
   const passwordId = useId();
+  const roleId = useId();
 
   const createUserMutation = useAdminCreateUserMutation();
-  const form = useForm<RegisterIn>({
-    resolver: zodResolver(RegisterInSchema),
+  const form = useForm<AdminCreateUserIn>({
+    resolver: zodResolver(AdminCreateUserInSchema),
     defaultValues: {
       fullName: "",
       email: "",
       password: "",
+      role: "employee",
     },
   });
 
@@ -131,6 +133,7 @@ function CreateEmployeeDialog({
         fullName: "",
         email: "",
         password: "",
+        role: "employee",
       });
       createUserMutation.reset();
     }
@@ -138,11 +141,8 @@ function CreateEmployeeDialog({
 
   const onSubmit = form.handleSubmit(async (values) => {
     try {
-      const created = await createUserMutation.mutateAsync({
-        ...values,
-        role: "employee",
-      });
-      toast.success(`Created employee account for ${created.email}.`);
+      const created = await createUserMutation.mutateAsync(values);
+      toast.success(`Created ${created.role} account for ${created.email}.`);
       handleOpenChange(false);
     } catch {
       // Inline ErrorState displays createUserMutation.error
@@ -153,9 +153,9 @@ function CreateEmployeeDialog({
     <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Create employee account</DialogTitle>
+          <DialogTitle>Create user account</DialogTitle>
           <DialogDescription>
-            Provision login credentials for an employee to submit and track claims.
+            Create login credentials for an employee or administrator.
           </DialogDescription>
         </DialogHeader>
         <form onSubmit={onSubmit} noValidate className="space-y-4">
@@ -180,32 +180,51 @@ function CreateEmployeeDialog({
               id={emailId}
               type="email"
               autoComplete="off"
-              placeholder="employee@company.com"
+              placeholder="user@company.com"
               hasError={Boolean(form.formState.errors.email)}
               {...form.register("email")}
             />
           </Field>
 
-          <Field
-            id={passwordId}
-            label="Password"
-            hint="Minimum 8 characters."
-            error={form.formState.errors.password?.message}
-            required
-          >
-            <Input
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field
               id={passwordId}
-              type="password"
-              autoComplete="new-password"
-              placeholder="••••••••"
-              hasError={Boolean(form.formState.errors.password)}
-              {...form.register("password")}
-            />
-          </Field>
+              label="Password"
+              hint="Minimum 8 characters."
+              error={form.formState.errors.password?.message}
+              required
+            >
+              <Input
+                id={passwordId}
+                type="password"
+                autoComplete="new-password"
+                placeholder="••••••••"
+                hasError={Boolean(form.formState.errors.password)}
+                {...form.register("password")}
+              />
+            </Field>
+
+            <Field id={roleId} label="Role" error={form.formState.errors.role?.message} required>
+              <Select
+                value={form.watch("role")}
+                onValueChange={(value) =>
+                  form.setValue("role", value as UserRole, { shouldValidate: true })
+                }
+              >
+                <SelectTrigger id={roleId}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="employee">Employee</SelectItem>
+                  <SelectItem value="admin">Admin</SelectItem>
+                </SelectContent>
+              </Select>
+            </Field>
+          </div>
 
           {createUserMutation.isError ? (
             <ErrorState
-              message="Could not create employee account."
+              message="Could not create user account."
               cause={
                 createUserMutation.error instanceof Error
                   ? createUserMutation.error.message
@@ -233,7 +252,7 @@ function CreateEmployeeDialog({
   );
 }
 
-export function PoliciesPage({ asOfDate, openCreateEmployee = false }: PoliciesPageProps) {
+export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageProps) {
   const navigate = useNavigate();
   const effectiveCheckDate = asOfDate || "2026-12-10";
 
@@ -250,14 +269,14 @@ export function PoliciesPage({ asOfDate, openCreateEmployee = false }: PoliciesP
   const editDateId = useId();
 
   const [pollingPolicyId, setPollingPolicyId] = useState<string | null>(null);
-  const [createEmployeeOpen, setCreateEmployeeOpen] = useState(openCreateEmployee);
+  const [createUserOpen, setCreateUserOpen] = useState(openCreateUser);
   const [uploadOpen, setUploadOpen] = useState(false);
 
   useEffect(() => {
-    if (openCreateEmployee) {
-      setCreateEmployeeOpen(true);
+    if (openCreateUser) {
+      setCreateUserOpen(true);
     }
-  }, [openCreateEmployee]);
+  }, [openCreateUser]);
   const [uploadTitle, setUploadTitle] = useState("");
   const [uploadCategory, setUploadCategory] = useState("lodging");
   const [uploadVersion, setUploadVersion] = useState("2.2");
@@ -390,8 +409,8 @@ export function PoliciesPage({ asOfDate, openCreateEmployee = false }: PoliciesP
       <div className="flex flex-wrap items-baseline justify-between gap-4">
         <PageTitle title="What does the system believe?" mockFeature="policy_management" />
         <div className="flex flex-wrap items-center gap-3">
-          <Button type="button" variant="outline" onClick={() => setCreateEmployeeOpen(true)}>
-            Create employee
+          <Button type="button" variant="outline" onClick={() => setCreateUserOpen(true)}>
+            Create user
           </Button>
           <Button type="button" variant="primary" onClick={() => setUploadOpen(true)}>
             Upload
@@ -914,11 +933,11 @@ export function PoliciesPage({ asOfDate, openCreateEmployee = false }: PoliciesP
         </DialogContent>
       </Dialog>
 
-      <CreateEmployeeDialog
-        open={createEmployeeOpen}
+      <CreateUserDialog
+        open={createUserOpen}
         onOpenChange={(nextOpen) => {
-          setCreateEmployeeOpen(nextOpen);
-          if (!nextOpen && openCreateEmployee) {
+          setCreateUserOpen(nextOpen);
+          if (!nextOpen && openCreateUser) {
             void navigate({
               to: "/policies",
               search: { asOfDate: asOfDate || undefined },

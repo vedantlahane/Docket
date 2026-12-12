@@ -576,13 +576,6 @@ export const handlers = [
         password?: string;
         role?: string;
       };
-      if (body.role === "admin") {
-        return errorJson(
-          403,
-          "AUTHORIZATION_ERROR",
-          "Additional administrator accounts cannot be created once the initial admin exists.",
-        );
-      }
       const email = String(body.email ?? "new@docket.local")
         .trim()
         .toLowerCase();

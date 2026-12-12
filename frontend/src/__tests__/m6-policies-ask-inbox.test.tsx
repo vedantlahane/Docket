@@ -219,15 +219,13 @@ describe("Milestone 6: Policies, Ask why chat, Inbox clarification, and fast-lan
     });
   });
 
-  it("allows admin on /policies to create employee credentials without role options", async () => {
+  it("allows admin on /policies to create employee and admin credentials without reviewer option", async () => {
     const user = userEvent.setup();
     signInAdmin();
     await renderAppAt("/policies");
 
-    const createEmployeeBtn = await screen.findByRole("button", { name: "Create employee" });
-    await user.click(createEmployeeBtn);
-
-    expect(screen.queryByRole("combobox", { name: /Role/ })).not.toBeInTheDocument();
+    const createUserBtn = await screen.findByRole("button", { name: "Create user" });
+    await user.click(createUserBtn);
 
     await user.type(screen.getByLabelText(/Full name/), "Devika Rao");
     await user.type(screen.getByLabelText(/Email/), "devika.rao@docket.local");
@@ -244,12 +242,30 @@ describe("Milestone 6: Policies, Ask why chat, Inbox clarification, and fast-lan
     expect(createdEmployee?.role).toBe("employee");
     expect(createdEmployee?.fullName).toBe("Devika Rao");
 
-    await user.click(screen.getByRole("button", { name: "Create employee" }));
+    await user.click(screen.getByRole("button", { name: "Create user" }));
+    await user.type(screen.getByLabelText(/Full name/), "Kiran Joshi");
+    await user.type(screen.getByLabelText(/Email/), "kiran.joshi@docket.local");
+    await user.type(screen.getByLabelText(/Password/), "pass12345");
+    await user.click(screen.getByRole("combobox", { name: /Role/ }));
+    expect(screen.queryByRole("option", { name: /reviewer/i })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("option", { name: "Admin" }));
+    await user.click(screen.getByRole("button", { name: "Create credentials" }));
+
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+
+    const createdAdmin = db.user.findFirst({
+      where: { email: { equals: "kiran.joshi@docket.local" } },
+    });
+    expect(createdAdmin?.role).toBe("admin");
+
+    await user.click(screen.getByRole("button", { name: "Create user" }));
     await user.type(screen.getByLabelText(/Full name/), "Devika Duplicate");
     await user.type(screen.getByLabelText(/Email/), "devika.rao@docket.local");
     await user.type(screen.getByLabelText(/Password/), "pass12345");
     await user.click(screen.getByRole("button", { name: "Create credentials" }));
 
-    expect(await screen.findByText(/Could not create employee account\./)).toBeInTheDocument();
+    expect(await screen.findByText(/Could not create user account\./)).toBeInTheDocument();
   });
 });

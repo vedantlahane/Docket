@@ -183,11 +183,7 @@ def admin_create_user(
     db: Session = Depends(get_db),
     admin_user: User = Depends(require_roles(UserRole.ADMIN)),
 ) -> User:
-    """Provision an employee or reviewer account (Admin only; additional admins blocked)."""
-    if payload.role == UserRole.ADMIN:
-        raise AuthorizationError(
-            "Additional administrator accounts cannot be created once the initial admin exists."
-        )
+    """Provision an employee, reviewer, or administrator account (Admin only)."""
     return AuthService.create_user(
         db,
         payload=payload,
