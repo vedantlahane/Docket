@@ -5,7 +5,6 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
-import re
 import threading
 import time
 from collections.abc import Callable
@@ -30,12 +29,11 @@ from backend.app.adapters.llm import (
 from backend.app.adapters.queue import QueueBackend
 from backend.app.core.config import Settings, get_settings
 from backend.app.core.exceptions import TransientProcessingError
-from backend.app.core.logging import get_logger
+from backend.app.core.logging import get_logger, scrub_pii_text
 from backend.app.schemas.policy import PolicySearchHitOut
 
 _LOGGER = get_logger("docket.llm_resilience")
 _PROMPTS_DIR = Path(__file__).resolve().parents[2] / "prompts"
-_EMAIL_RE = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 _PII_STRIP_KEYS = frozenset(
     {
         "submitter_name",
@@ -44,10 +42,18 @@ _PII_STRIP_KEYS = frozenset(
         "submitter_email",
         "phone",
         "phone_number",
+        "mobile",
         "address",
         "ssn",
         "tax_id",
         "bank_account",
+        "aadhaar",
+        "aadhar",
+        "pan",
+        "upi_id",
+        "passport",
+        "credit_card",
+        "ifsc",
     }
 )
 _TModel = TypeVar("_TModel", bound=BaseModel)
@@ -68,22 +74,30 @@ def load_prompt_template(agent_name: str, version: str = "v1") -> tuple[str, str
     )
 
 
+def _sanitize_nested_for_llm(value: Any) -> Any:
+    if isinstance(value, dict):
+        out: dict[str, Any] = {}
+        for k, v in value.items():
+            key_lower = str(k).lower()
+            if key_lower in _PII_STRIP_KEYS:
+                continue
+            if key_lower == "submitter_id" and v:
+                digest = hashlib.sha256(str(v).encode("utf-8")).hexdigest()[:10]
+                out["submitter_token"] = f"EMP-{digest}"
+                continue
+            out[str(k)] = _sanitize_nested_for_llm(v)
+        return out
+    if isinstance(value, list):
+        return [_sanitize_nested_for_llm(item) for item in value]
+    if isinstance(value, str):
+        return scrub_pii_text(value)
+    return deepcopy(value)
+
+
 def tokenize_claim_context_for_llm(claim_context: dict[str, Any]) -> dict[str, Any]:
-    """Tokenize employee identifiers and strip PII before forwarding claim fields to an LLM."""
-    sanitized: dict[str, Any] = {}
-    for key, val in claim_context.items():
-        key_lower = str(key).lower()
-        if key_lower in _PII_STRIP_KEYS:
-            continue
-        if key_lower == "submitter_id" and val:
-            digest = hashlib.sha256(str(val).encode("utf-8")).hexdigest()[:10]
-            sanitized["submitter_token"] = f"EMP-{digest}"
-            continue
-        if isinstance(val, str):
-            sanitized[key] = _EMAIL_RE.sub("[EMAIL_REDACTED]", val)
-        else:
-            sanitized[key] = deepcopy(val)
-    return sanitized
+    """Tokenize employee identifiers and strip/scrub PII recursively before forwarding claim fields to an LLM."""
+    sanitized = _sanitize_nested_for_llm(claim_context)
+    return sanitized if isinstance(sanitized, dict) else {}
 
 
 def wrap_untrusted_blocks(

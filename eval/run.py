@@ -6,6 +6,7 @@ import argparse
 import sys
 from pathlib import Path
 
+from eval.real_dataset import run_capstone_real_benchmark
 from eval.runner import check_ci_regression_gate, run_benchmark_evaluation
 
 _DEFAULT_CI_BASELINE = Path(__file__).resolve().parent / "baseline_ci_small.json"
@@ -30,6 +31,19 @@ def main(argv: list[str] | None = None) -> int:
         "--write-baseline", action="store_true", help="Write --ci-small output as new baseline"
     )
     args = parser.parse_args(argv)
+
+    if args.dataset == "capstone-real":
+        real_report = run_capstone_real_benchmark()
+        if args.out:
+            out_path = Path(args.out)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(real_report.model_dump_json(indent=2), encoding="utf-8")
+        if args.md_out:
+            md_path = Path(args.md_out)
+            md_path.parent.mkdir(parents=True, exist_ok=True)
+            md_path.write_text(real_report.markdown_summary, encoding="utf-8")
+        sys.stdout.write(real_report.markdown_summary)
+        return 0
 
     case_count = args.count if args.count is not None else (24 if args.ci_small else 204)
     dataset_name = f"docket_synthetic_{args.dataset}" + ("_ci_small" if args.ci_small else "")

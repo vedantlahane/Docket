@@ -41,6 +41,7 @@ class DocumentService:
             content_type=content_type,
             data=data,
             max_size_bytes=settings.max_upload_size_bytes,
+            verify_magic_bytes=True,
         )
         image_dhash = compute_image_dhash(data, safe_name)
 

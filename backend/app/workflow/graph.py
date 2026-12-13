@@ -32,6 +32,7 @@ from backend.app.agents.synthesis_agent import run_synthesis_agent
 from backend.app.agents.validation_agent import run_validation_agent
 from backend.app.core.config import Settings
 from backend.app.core.exceptions import InvalidStateTransitionError, NotFoundError, TransientProcessingError
+from backend.app.core.metrics import WORKFLOW_DURATION_SECONDS
 from backend.app.db.base import utcnow
 from backend.app.db.models import (
     AgentFinding,
@@ -369,7 +370,9 @@ class ClaimWorkflowOrchestrator:
                     cur_docs = list(
                         db.scalars(select(ClaimDocument).where(ClaimDocument.claim_id == claim_uuid)).all()
                     )
-                    unique_checksums = {d.sha256_checksum.strip().lower() for d in cur_docs if d.sha256_checksum}
+                    unique_checksums = {
+                        d.sha256_checksum.strip().lower() for d in cur_docs if d.sha256_checksum
+                    }
                     if unique_checksums:
                         matched_checksums: set[str] = set()
                         prior_rows = list(
@@ -424,7 +427,9 @@ class ClaimWorkflowOrchestrator:
                                             "label": "Invoice #",
                                             "currentValue": state["claim_ctx"].get("invoice_number") or "—",
                                             "matchedValue": prior_claim.invoice_number or "—",
-                                            "differs": (state["claim_ctx"].get("invoice_number") or "").lower()
+                                            "differs": (
+                                                state["claim_ctx"].get("invoice_number") or ""
+                                            ).lower()
                                             != (prior_claim.invoice_number or "").lower(),
                                         },
                                         {
@@ -535,7 +540,9 @@ class ClaimWorkflowOrchestrator:
                 assert claim is not None
                 for old in db.scalars(select(AgentFinding).where(AgentFinding.claim_id == claim.id)).all():
                     db.delete(old)
-                for old_d in db.scalars(select(DuplicateMatch).where(DuplicateMatch.claim_id == claim.id)).all():
+                for old_d in db.scalars(
+                    select(DuplicateMatch).where(DuplicateMatch.claim_id == claim.id)
+                ).all():
                     db.delete(old_d)
                 db.flush()
 
@@ -1647,6 +1654,9 @@ class ClaimWorkflowOrchestrator:
         final_state: dict[str, Any],
     ) -> ClaimProcessingResultOut:
         duration_ms = round((time.perf_counter() - t0) * 1000, 2)
+        WORKFLOW_DURATION_SECONDS.labels(status=str(final_state["final_status"])).observe(
+            max(0.0, duration_ms) / 1000.0
+        )
         token_usage = _aggregate_tokens(final_state.get("token_usage_entries", []))
         trace = final_state.get("trace", [])
 

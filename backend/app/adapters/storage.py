@@ -11,6 +11,65 @@ from backend.app.core.exceptions import DomainValidationError, NotFoundError, St
 
 ALLOWED_EXTENSIONS = {".pdf", ".png", ".jpg", ".jpeg", ".docx", ".txt", ".md"}
 _SAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
+_BLOCKED_MIME_TYPES = frozenset(
+    {
+        "application/x-msdownload",
+        "application/x-dosexec",
+        "application/x-executable",
+        "application/x-sh",
+        "text/html",
+        "application/javascript",
+        "text/javascript",
+    }
+)
+_DANGEROUS_PREFIXES: tuple[bytes, ...] = (
+    b"MZ",
+    b"\x7fELF",
+    b"\xca\xfe\xba\xbe",
+    b"\xfe\xed\xfa\xce",
+    b"\xfe\xed\xfa\xcf",
+    b"#!",
+)
+
+
+def _check_upload_magic_bytes(
+    *,
+    ext: str,
+    data: bytes,
+    resolved_type: str,
+    verify_magic_bytes: bool,
+) -> None:
+    """Reject executables/active scripts universally and validate file headers when enabled."""
+    mime_base = resolved_type.split(";", 1)[0].strip().lower()
+    if mime_base in _BLOCKED_MIME_TYPES:
+        raise DomainValidationError(f"Unsupported or potentially unsafe content type '{resolved_type}'.")
+
+    head_stripped = data[:64].lstrip()
+    for prefix in _DANGEROUS_PREFIXES:
+        if data.startswith(prefix) or head_stripped.startswith(prefix):
+            raise DomainValidationError("Executable or script payloads are not allowed.")
+
+    head_lower = data[:512].lstrip().lower()
+    if head_lower.startswith((b"<!doctype html", b"<html", b"<script")):
+        raise DomainValidationError("Active HTML or script payloads are not allowed.")
+
+    if not verify_magic_bytes:
+        return
+
+    if ext == ".pdf":
+        if not head_stripped.startswith(b"%PDF-"):
+            raise DomainValidationError("Invalid PDF file header: expected '%PDF-' magic signature.")
+    elif ext == ".png":
+        if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+            raise DomainValidationError("Invalid PNG file header: expected PNG magic signature.")
+    elif ext in {".jpg", ".jpeg"}:
+        if not data.startswith(b"\xff\xd8\xff"):
+            raise DomainValidationError("Invalid JPEG file header: expected JPEG magic signature.")
+    elif ext == ".docx":
+        if not data.startswith((b"PK\x03\x04", b"PK\x05\x06", b"PK\x07\x08")):
+            raise DomainValidationError("Invalid DOCX file header: expected ZIP container signature.")
+    elif ext in {".txt", ".md"} and b"\x00" in data[:2048]:
+        raise DomainValidationError(f"Invalid text file for '{ext}': unexpected binary NUL bytes.")
 
 
 def validate_and_prepare_upload(
@@ -19,6 +78,7 @@ def validate_and_prepare_upload(
     content_type: str | None,
     data: bytes,
     max_size_bytes: int,
+    verify_magic_bytes: bool = False,
 ) -> tuple[str, str, str]:
     """Validate uploaded document bytes and return (safe_filename, content_type, sha256_hex)."""
     if not filename:
@@ -40,6 +100,12 @@ def validate_and_prepare_upload(
         safe_name = f"{safe_name}{ext}"
 
     resolved_type = (content_type or "application/octet-stream").strip() or "application/octet-stream"
+    _check_upload_magic_bytes(
+        ext=ext,
+        data=data,
+        resolved_type=resolved_type,
+        verify_magic_bytes=verify_magic_bytes,
+    )
     checksum = hashlib.sha256(data).hexdigest()
     return safe_name, resolved_type, checksum
 

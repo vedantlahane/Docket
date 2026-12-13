@@ -29,9 +29,22 @@ _PROHIBITED_TERMS = {
 }
 
 _CHUNK_CAP_RE = re.compile(
-    r"(?:cap|limit|maximum|allowance)\s+(?:is|of)?\s*[$]?\s*([0-9]+(?:\.[0-9]{1,2})?)\s*(?:USD)?",
+    r"(?:cap|limit|maximum|allowance)\s+(?:is|of|:)?\s*(INR|USD|EUR|GBP|Rs\.?|[₹$€£])?\s*"
+    r"([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(INR|USD|EUR|GBP|Rs\.?|[₹$€£])?",
     re.IGNORECASE,
 )
+_CAP_CCY_MAP = {
+    "$": "USD",
+    "€": "EUR",
+    "£": "GBP",
+    "₹": "INR",
+    "RS": "INR",
+    "RS.": "INR",
+    "INR": "INR",
+    "USD": "USD",
+    "EUR": "EUR",
+    "GBP": "GBP",
+}
 
 
 class PolicyCitation(BaseModel):
@@ -270,14 +283,16 @@ class DeterministicFallbackLLMProvider:
             if not match:
                 continue
             try:
-                chunk_cap = Decimal(match.group(1))
+                chunk_cap = Decimal(match.group(2).replace(",", ""))
             except (InvalidOperation, ValueError):
                 continue
+            raw_ccy = (match.group(1) or match.group(3) or "USD").strip().upper()
+            chunk_ccy = _CAP_CCY_MAP.get(raw_ccy, "USD")
             from backend.app.agents.fx import convert_currency
 
             comparable_cap = chunk_cap
-            if claim_currency != "USD":
-                conv = convert_currency(chunk_cap, "USD", claim_currency)
+            if claim_currency != chunk_ccy:
+                conv = convert_currency(chunk_cap, chunk_ccy, claim_currency)
                 if conv is not None:
                     comparable_cap = conv.target_amount
             if total_amount > comparable_cap:
@@ -519,9 +534,7 @@ class OpenAICompatibleLLMProvider:
         ]
         for img_bytes in images_png:
             b64 = base64.b64encode(img_bytes).decode("ascii")
-            user_content.append(
-                {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}}
-            )
+            user_content.append({"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}})
 
         try:
             with httpx.Client(timeout=self.timeout_seconds) as client:

@@ -38,6 +38,18 @@ def _extract_pdf_pages(data: bytes) -> list[ExtractedPage]:
             pages.append(ExtractedPage(page_number=idx, text=text))
 
     if not pages:
+        try:
+            import pymupdf
+
+            with pymupdf.open(stream=data, filetype="pdf") as pdf_doc:
+                for idx, mpage in enumerate(pdf_doc, start=1):
+                    text = (mpage.get_text("text") or "").strip()
+                    if text:
+                        pages.append(ExtractedPage(page_number=idx, text=text))
+        except Exception as exc:
+            raise DomainValidationError(f"Unable to read policy PDF: {exc}") from exc
+
+    if not pages:
         raise DomainValidationError("Policy PDF contains no extractable text.")
     return pages
 

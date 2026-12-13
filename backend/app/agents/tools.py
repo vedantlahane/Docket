@@ -245,10 +245,17 @@ def compute_totals(payload: ComputeTotalsIn, *, db: Session | None = None) -> Co
             if abs(base_computed - total) <= payload.math_tolerance:
                 computed_total = base_computed
                 totals_match = True
-            elif round_off != Decimal("0.00") and abs((base_computed + round_off) - total) <= payload.math_tolerance:
+            elif (
+                round_off != Decimal("0.00")
+                and abs((base_computed + round_off) - total) <= payload.math_tolerance
+            ):
                 computed_total = (base_computed + round_off).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
                 totals_match = True
-            elif payload.allow_tax_inclusive and tax > Decimal("0.00") and abs(subtotal - total) <= payload.math_tolerance:
+            elif (
+                payload.allow_tax_inclusive
+                and tax > Decimal("0.00")
+                and abs(subtotal - total) <= payload.math_tolerance
+            ):
                 computed_total = total
                 totals_match = True
                 tax_inclusive_detected = True
@@ -556,19 +563,23 @@ def search_fingerprints(db: Session, payload: SearchFingerprintsIn) -> SearchFin
             is_doc_hash_match = bool(checksum_set and (checksum_set & other_checksums))
             is_fp_match = fingerprint is not None and other.fingerprint == fingerprint
             is_key_match = bool(
-                inv_key and other_inv_key and inv_key == other_inv_key and _vendors_match(vendor_clean, other_vendor)
+                inv_key
+                and other_inv_key
+                and inv_key == other_inv_key
+                and _vendors_match(vendor_clean, other_vendor)
             )
             is_inv_match = bool(
                 norm_vendor
                 and norm_inv
-                and (
-                    (other_vendor.lower() == norm_vendor and other_inv.lower() == norm_inv)
-                    or is_key_match
-                )
+                and ((other_vendor.lower() == norm_vendor and other_inv.lower() == norm_inv) or is_key_match)
             )
             cross_emp = payload.submitter_id is not None and other.submitter_id != payload.submitter_id
             other_amount = Decimal(str(other.total_amount))
-            same_date = payload.invoice_date is None or other.invoice_date is None or payload.invoice_date == other.invoice_date
+            same_date = (
+                payload.invoice_date is None
+                or other.invoice_date is None
+                or payload.invoice_date == other.invoice_date
+            )
             same_amt = abs(payload.total_amount - other_amount) <= Decimal("1.00")
 
             if is_doc_hash_match:

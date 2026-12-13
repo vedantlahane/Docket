@@ -175,7 +175,9 @@ def test_compute_totals_supports_discount_round_off_and_tax_inclusive() -> None:
             total_amount=Decimal("1062.00"),
             discount=Decimal("100.00"),
             currency="INR",
-            line_items=[LineItemCalcIn(quantity=Decimal("2"), unit_price=Decimal("500.00"), amount=Decimal("1000.00"))],
+            line_items=[
+                LineItemCalcIn(quantity=Decimal("2"), unit_price=Decimal("500.00"), amount=Decimal("1000.00"))
+            ],
             math_tolerance=Decimal("1.00"),
         )
     )

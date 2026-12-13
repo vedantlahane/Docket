@@ -14,6 +14,13 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session, sessionmaker
 
 from backend.app.core.logging import redact_value
+from backend.app.core.metrics import (
+    AGENT_DURATION_SECONDS,
+    AGENT_FAILURES_TOTAL,
+    AGENT_RETRIES_TOTAL,
+    LLM_COST_INR_TOTAL,
+    LLM_TOKENS_TOTAL,
+)
 from backend.app.db.base import ensure_utc, utcnow
 from backend.app.db.models import AgentRun, Claim, WorkflowEvent
 from backend.app.schemas.common import ClaimStatus
@@ -135,7 +142,31 @@ def record_agent_run(
         db.add(row)
         db.commit()
         db.refresh(row)
-        return row
+
+    status_label = "error" if error else ("fallback" if used_fallback else "success")
+    AGENT_DURATION_SECONDS.labels(agent=agent, status=status_label).observe(
+        max(0.0, float(duration_ms)) / 1000.0
+    )
+    if retries > 0:
+        AGENT_RETRIES_TOTAL.labels(
+            agent=agent,
+            reason="fallback" if used_fallback else "transient",
+        ).inc(int(retries))
+    if error:
+        AGENT_FAILURES_TOTAL.labels(
+            agent=agent,
+            error_type="injected" if injected_failure else "execution",
+        ).inc()
+    if tokens_in > 0 or tokens_out > 0 or float(cost_inr) > 0:
+        model_label = model or "fallback"
+        if tokens_in > 0:
+            LLM_TOKENS_TOTAL.labels(model=model_label, direction="in").inc(int(tokens_in))
+        if tokens_out > 0:
+            LLM_TOKENS_TOTAL.labels(model=model_label, direction="out").inc(int(tokens_out))
+        if float(cost_inr) > 0:
+            LLM_COST_INR_TOTAL.labels(model=model_label).inc(float(cost_inr))
+
+    return row
 
 
 def get_claim_trace(

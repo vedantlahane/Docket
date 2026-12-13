@@ -160,10 +160,16 @@ def run_duplicate_agent(
             severity = (
                 FindingSeverity.CRITICAL.value
                 if any_diff
-                else (FindingSeverity.VIOLATION.value if match.cross_employee else FindingSeverity.WARNING.value)
+                else (
+                    FindingSeverity.VIOLATION.value if match.cross_employee else FindingSeverity.WARNING.value
+                )
             )
             rule_code = "ALTERED_IMAGE_DUPLICATE" if any_diff else "NEAR_IDENTICAL_IMAGE_DUPLICATE"
-            dist_note = f"{match.image_distance}-bit Hamming distance" if match.image_distance is not None else "visual match"
+            dist_note = (
+                f"{match.image_distance}-bit Hamming distance"
+                if match.image_distance is not None
+                else "visual match"
+            )
             findings.append(
                 {
                     "agent_type": AgentType.DUPLICATE.value,

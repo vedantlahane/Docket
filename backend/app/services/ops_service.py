@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import math
+import statistics
 import uuid
+from collections import defaultdict
 from uuid import UUID
 
 from sqlalchemy import select
@@ -12,9 +15,16 @@ from backend.app.adapters.queue import QueueBackend
 from backend.app.core.config import Settings
 from backend.app.core.exceptions import ConflictError, NotFoundError
 from backend.app.db.base import ensure_utc, utcnow
-from backend.app.db.models import FailedJob, JobRecord, User
+from backend.app.db.models import AgentRun, FailedJob, JobRecord, User
 from backend.app.schemas.common import ActorType
-from backend.app.schemas.ops import JobCamelOut, JobsListCamelOut, JobStatus, JobType
+from backend.app.schemas.ops import (
+    AgentMetricBucketOut,
+    AgentMetricsSummaryOut,
+    JobCamelOut,
+    JobsListCamelOut,
+    JobStatus,
+    JobType,
+)
 from backend.app.services.audit_service import AuditService
 
 _VALID_JOB_TYPES: frozenset[str] = frozenset({"claim_processing", "policy_ingestion"})
@@ -153,3 +163,69 @@ class OpsService:
         db.commit()
         db.refresh(job)
         return job_to_camel(job)
+
+    @staticmethod
+    def get_agent_metrics(db: Session) -> AgentMetricsSummaryOut:
+        """Aggregate per-agent runtime telemetry, token consumption, errors, and cost from `AgentRun`."""
+        rows = list(db.scalars(select(AgentRun)).all())
+        by_agent: dict[str, list[AgentRun]] = defaultdict(list)
+        injected_excluded = 0
+
+        for row in rows:
+            if row.injected_failure:
+                injected_excluded += 1
+                continue
+            by_agent[row.agent].append(row)
+
+        buckets: list[AgentMetricBucketOut] = []
+        total_runs = 0
+        total_tokens = 0
+        total_cost = 0.0
+        precheck_saved = 0
+
+        for agent_name in sorted(by_agent):
+            agent_rows = by_agent[agent_name]
+            durations = sorted(max(0.0, float(r.duration_ms or 0.0)) for r in agent_rows)
+            p95_idx = (
+                max(0, min(len(durations) - 1, math.ceil(0.95 * len(durations)) - 1)) if durations else 0
+            )
+            avg_ms = round(statistics.fmean(durations), 2) if durations else 0.0
+            p95_ms = round(durations[p95_idx], 2) if durations else 0.0
+
+            err_count = sum(1 for r in agent_rows if r.error and r.error.strip())
+            fb_count = sum(1 for r in agent_rows if r.used_fallback)
+            retries_sum = sum(max(0, int(r.retries or 0)) for r in agent_rows)
+            tok_in = sum(max(0, int(r.tokens_in or 0)) for r in agent_rows)
+            tok_out = sum(max(0, int(r.tokens_out or 0)) for r in agent_rows)
+            cost_sum = round(sum(max(0.0, float(r.cost_inr or 0.0)) for r in agent_rows), 4)
+
+            if agent_name == "precheck":
+                precheck_saved += sum(1 for r in agent_rows if r.tool == "precheck_short_circuit")
+
+            total_runs += len(agent_rows)
+            total_tokens += tok_in + tok_out
+            total_cost += cost_sum
+
+            buckets.append(
+                AgentMetricBucketOut(
+                    agent=agent_name,
+                    runs=len(agent_rows),
+                    avgDurationMs=avg_ms,
+                    p95DurationMs=p95_ms,
+                    errorCount=err_count,
+                    fallbackCount=fb_count,
+                    retriesTotal=retries_sum,
+                    tokensIn=tok_in,
+                    tokensOut=tok_out,
+                    costInr=cost_sum,
+                )
+            )
+
+        return AgentMetricsSummaryOut(
+            totalRuns=total_runs,
+            totalTokens=total_tokens,
+            totalCostInr=round(total_cost, 4),
+            precheckSavedRuns=precheck_saved,
+            injectedRunsExcluded=injected_excluded,
+            agents=buckets,
+        )

@@ -29,6 +29,14 @@ _SECRET_KEYS = frozenset(
         "llm_fallback_api_key",
         "x-api-key",
         "x_api_key",
+        "pan",
+        "aadhaar",
+        "aadhar",
+        "upi_id",
+        "bank_account",
+        "phone",
+        "phone_number",
+        "mobile",
     }
 )
 _OCR_TEXT_KEYS = frozenset(
@@ -43,10 +51,35 @@ _OCR_TEXT_KEYS = frozenset(
 )
 _BEARER_RE = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9\-._~+/]+=*")
 _API_KEY_RE = re.compile(r"\b(?:sk-[A-Za-z0-9_-]{12,}|AIza[0-9A-Za-z_-]{20,}|AQ\.[0-9A-Za-z_-]{20,})\b")
+_EMAIL_PII_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+# Negative lookarounds preserve 15-char corporate GSTINs while masking standalone 10-char PANs.
+_PAN_RE = re.compile(r"(?<![0-9A-Za-z])[A-Z]{5}[0-9]{4}[A-Z](?![0-9A-Za-z])")
+_AADHAAR_RE = re.compile(r"(?<!\d)\d{4}[\s-]\d{4}[\s-]\d{4}(?!\d)")
+_PHONE_PII_RE = re.compile(
+    r"(?:\+91[\s-]?[6-9]\d{4}[\s-]?\d{5}|(?i:\b(?:phone|mob(?:ile)?|tel|contact)\b\s*[:\-]?\s*)\+?\d[\d\s-]{7,13}\d)"
+)
+_UPI_RE = re.compile(
+    r"\b[A-Za-z0-9.\-_]{2,}@(?:okaxis|okhdfcbank|okicici|oksbi|ybl|paytm|upi|ibl|axl|apl|fbl|icici)\b",
+    re.IGNORECASE,
+)
+_BANK_ACCT_RE = re.compile(r"(?i)\b(?:a/c|acct|account|card)(?:\s+(?:no\.?|number|#))?\s*[:\-]?\s*\d{9,18}\b")
+
+
+def scrub_pii_text(value: str) -> str:
+    """Mask bearer tokens, API keys, emails, PAN, Aadhaar, phones, UPI IDs, and account numbers in free text."""
+    masked = _BEARER_RE.sub("Bearer [REDACTED]", value)
+    masked = _API_KEY_RE.sub("[REDACTED_KEY]", masked)
+    masked = _UPI_RE.sub("[UPI_REDACTED]", masked)
+    masked = _EMAIL_PII_RE.sub("[EMAIL_REDACTED]", masked)
+    masked = _PAN_RE.sub("[PAN_REDACTED]", masked)
+    masked = _AADHAAR_RE.sub("[AADHAAR_REDACTED]", masked)
+    masked = _PHONE_PII_RE.sub("[PHONE_REDACTED]", masked)
+    masked = _BANK_ACCT_RE.sub("[BANK_ACCT_REDACTED]", masked)
+    return masked
 
 
 def redact_value(value: Any, *, redact_sensitive: bool = True) -> Any:
-    """Recursively redact secrets, bearer tokens, and raw OCR/document payloads."""
+    """Recursively redact secrets, bearer tokens, PII, and raw OCR/document payloads."""
     if not redact_sensitive:
         return value
     if isinstance(value, dict):
@@ -65,9 +98,7 @@ def redact_value(value: Any, *, redact_sensitive: bool = True) -> Any:
     if isinstance(value, tuple):
         return [redact_value(item, redact_sensitive=redact_sensitive) for item in value]
     if isinstance(value, str):
-        masked = _BEARER_RE.sub("Bearer [REDACTED]", value)
-        masked = _API_KEY_RE.sub("[REDACTED_KEY]", masked)
-        return masked
+        return scrub_pii_text(value)
     return value
 
 

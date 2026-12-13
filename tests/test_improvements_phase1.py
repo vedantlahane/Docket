@@ -25,7 +25,9 @@ from backend.app.utils.image_hash import compute_image_dhash, dhash_hamming_dist
 from tests.conftest import login_headers
 
 
-def _make_receipt_png_bytes(text_line: str = "INV-101 Total 1200", *, size: tuple[int, int] = (320, 420)) -> bytes:
+def _make_receipt_png_bytes(
+    text_line: str = "INV-101 Total 1200", *, size: tuple[int, int] = (320, 420)
+) -> bytes:
     img = Image.new("RGB", size, color="white")
     draw = ImageDraw.Draw(img)
     draw.rectangle((16, 16, size[0] - 16, 72), fill="black")
@@ -37,7 +39,9 @@ def _make_receipt_png_bytes(text_line: str = "INV-101 Total 1200", *, size: tupl
     return buf.getvalue()
 
 
-def _make_resized_jpeg_bytes(png_bytes: bytes, *, size: tuple[int, int] = (240, 315), stamp_digit: bool = False) -> bytes:
+def _make_resized_jpeg_bytes(
+    png_bytes: bytes, *, size: tuple[int, int] = (240, 315), stamp_digit: bool = False
+) -> bytes:
     with Image.open(io.BytesIO(png_bytes)) as img:
         copy_img = img.copy()
         if stamp_digit:

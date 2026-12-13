@@ -60,3 +60,33 @@ class FailureSimulationConfigOut(BaseModel):
     enabled: bool
     agent: FailureSimulationAgent
     mode: FailureSimulationMode
+
+
+class AgentMetricBucketOut(BaseModel):
+    """Per-agent execution latency, error, fallback, token, and INR cost totals."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    agent: str
+    runs: int = Field(ge=0)
+    avgDurationMs: float = Field(ge=0.0)
+    p95DurationMs: float = Field(ge=0.0)
+    errorCount: int = Field(ge=0)
+    fallbackCount: int = Field(ge=0)
+    retriesTotal: int = Field(ge=0)
+    tokensIn: int = Field(ge=0)
+    tokensOut: int = Field(ge=0)
+    costInr: float = Field(ge=0.0)
+
+
+class AgentMetricsSummaryOut(BaseModel):
+    """Observability summary returned by `GET /api/v1/ops/agent-metrics`."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    totalRuns: int = Field(ge=0)
+    totalTokens: int = Field(ge=0)
+    totalCostInr: float = Field(ge=0.0)
+    precheckSavedRuns: int = Field(ge=0)
+    injectedRunsExcluded: int = Field(ge=0)
+    agents: list[AgentMetricBucketOut]

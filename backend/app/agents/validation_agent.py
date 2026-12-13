@@ -515,7 +515,11 @@ def _run_gst_checks(
                         structured_output=gst_context,
                     )
                 )
-    elif currency == "INR" and documents_count > 0 and (tax > Decimal("0.00") or total >= cfg.gstin_required_above_inr):
+    elif (
+        currency == "INR"
+        and documents_count > 0
+        and (tax > Decimal("0.00") or total >= cfg.gstin_required_above_inr)
+    ):
         findings.append(
             _finding(
                 severity=FindingSeverity.WARNING,

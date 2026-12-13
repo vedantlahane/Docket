@@ -11,29 +11,46 @@ from uuid import UUID
 from backend.app.schemas.common import UserRole
 from backend.app.schemas.policy import PolicyChunkIn
 
-_SYMBOL_TO_CURRENCY = {"$": "USD", "€": "EUR", "£": "GBP"}
+_SYMBOL_TO_CURRENCY = {
+    "$": "USD",
+    "€": "EUR",
+    "£": "GBP",
+    "₹": "INR",
+    "RS": "INR",
+    "RS.": "INR",
+    "INR": "INR",
+    "USD": "USD",
+    "EUR": "EUR",
+    "GBP": "GBP",
+}
 
 _CATEGORY_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
-    ("lodging", ("lodging", "hotel", "accommodation", "nightly room", "stay")),
-    ("meals", ("meal", "meals", "dining", "breakfast", "lunch", "dinner", "per diem")),
+    ("client_entertainment", ("client entertainment", "client meal", "client dinner", "hosting")),
+    ("lodging", ("lodging", "hotel", "accommodation", "nightly room", "stay", "room tariff")),
+    ("meals", ("meals", "meal", "dining", "breakfast", "lunch", "dinner", "per diem")),
     ("airfare", ("airfare", "flight", "airline", "economy", "cabin")),
     (
         "ground_transport",
-        ("ground transport", "taxi", "rideshare", "uber", "lyft", "mileage", "train", "rail"),
+        ("ground transport", "taxi", "rideshare", "uber", "lyft", "cab", "mileage", "train", "rail"),
     ),
+    ("telecom", ("telecom", "internet", "broadband", "mobile", "phone", "wifi")),
+    ("medical", ("medical", "pharmacy", "hospital", "clinic", "health", "prescription")),
     ("software", ("software", "saas", "subscription", "cloud")),
     ("equipment", ("equipment", "hardware", "laptop", "monitor")),
+    ("travel", ("travel", "itinerary", "trip")),
 )
 
 _CAP_PATTERN = re.compile(
     r"(?i)(?:cap|limit|maximum|max(?:\s+amount)?|allowance|up\s+to|not\s+exceed)\s*"
-    r"(?:is|of|at|:)?\s*([$€£])?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(USD|EUR|GBP)?\b"
+    r"(?:is|of|at|:|=)?\s*(INR|USD|EUR|GBP|Rs\.?|[₹$€£])?\s*"
+    r"([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(INR|USD|EUR|GBP|Rs\.?|[₹$€£])?(?=\s|[.,;)\n]|$)"
 )
 
 _RECEIPT_OVER_PATTERN = re.compile(
     r"(?i)(?:receipts?|folios?)\s+(?:are\s+)?(?:required|mandatory|needed)\s+"
     r"(?:for\s+(?:all\s+)?(?:expenses|claims|items|purchases)\s+)?"
-    r"(?:over|above|exceeding|>)\s*([$€£])?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(USD|EUR|GBP)?\b"
+    r"(?:over|above|exceeding|>)\s*(INR|USD|EUR|GBP|Rs\.?|[₹$€£])?\s*"
+    r"([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(INR|USD|EUR|GBP|Rs\.?|[₹$€£])?(?=\s|[.,;)\n]|$)"
 )
 
 _ALWAYS_RECEIPT_PATTERN = re.compile(
@@ -41,6 +58,9 @@ _ALWAYS_RECEIPT_PATTERN = re.compile(
 )
 
 _ADMIN_APPROVAL_PATTERN = re.compile(r"(?i)\b(?:admin|vp|vice president|executive|cfo|director)\s+approval\b")
+_MANAGER_APPROVAL_PATTERN = re.compile(
+    r"(?i)\b(?:manager|dept_head|department\s+head|finance(?:\s+head)?)\s+approval\b"
+)
 
 
 @dataclass(frozen=True)
@@ -57,17 +77,18 @@ class ExtractedRuleCandidate:
     conditions_json: dict[str, Any] = field(default_factory=dict)
 
 
-def _parse_money(symbol: str | None, raw_number: str, code: str | None) -> tuple[Decimal | None, str]:
+def _parse_money(prefix: str | None, raw_number: str, suffix: str | None) -> tuple[Decimal | None, str]:
     cleaned = raw_number.replace(",", "").strip()
     try:
         amount = Decimal(cleaned)
     except (InvalidOperation, ValueError):
         return None, "USD"
-    currency = (code or _SYMBOL_TO_CURRENCY.get(symbol or "", "USD")).upper()
+    raw_token = (prefix or suffix or "").strip().upper()
+    currency = _SYMBOL_TO_CURRENCY.get(raw_token, "USD")
     return amount, currency
 
 
-_SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?])\s+|\n+")
+_SENTENCE_SPLIT_RE = re.compile(r"(?<!\bRs\.)(?<!\brs\.)(?<!\bPvt\.)(?<!\bLtd\.)(?<=[.!?])\s+|\n+")
 
 
 def _infer_category(text: str, default_category: str) -> str:
@@ -91,7 +112,8 @@ def extract_policy_rules(
 
     for chunk in chunks:
         section_fallback = _infer_category(chunk.section, default_category)
-        sentences = [s.strip() for s in _SENTENCE_SPLIT_RE.split(chunk.content) if s.strip()]
+        normalized_content = chunk.content.replace("|", " ")
+        sentences = [s.strip() for s in _SENTENCE_SPLIT_RE.split(normalized_content) if s.strip()]
 
         for sentence in sentences:
             cap_match = _CAP_PATTERN.search(sentence)
@@ -104,7 +126,10 @@ def extract_policy_rules(
             category = _infer_category(sentence, section_fallback)
             max_amount: Decimal | None = None
             requires_receipt_over: Decimal | None = None
-            currency = "USD"
+            default_ccy = (
+                "INR" if ("₹" in chunk.content or "Rs." in chunk.content or "INR" in chunk.content) else "USD"
+            )
+            currency = default_ccy
 
             if cap_match:
                 max_amount, currency = _parse_money(
@@ -123,6 +148,11 @@ def extract_policy_rules(
                 continue
 
             approval_role = UserRole.ADMIN if _ADMIN_APPROVAL_PATTERN.search(sentence) else UserRole.REVIEWER
+            approval_tier = (
+                "executive"
+                if approval_role == UserRole.ADMIN
+                else ("manager" if _MANAGER_APPROVAL_PATTERN.search(sentence) else "standard")
+            )
 
             key = (category, currency)
             entry = merged_by_key.get(key)
@@ -133,6 +163,7 @@ def extract_policy_rules(
                     "max_amount": max_amount,
                     "requires_receipt_over": requires_receipt_over,
                     "approval_role_required": approval_role,
+                    "approval_tier": approval_tier,
                     "section": chunk.section,
                     "page_number": chunk.page_number,
                 }
@@ -148,6 +179,7 @@ def extract_policy_rules(
                     entry["requires_receipt_over"] = requires_receipt_over
                 if approval_role == UserRole.ADMIN:
                     entry["approval_role_required"] = UserRole.ADMIN
+                    entry["approval_tier"] = "executive"
 
     candidates: list[ExtractedRuleCandidate] = []
     for idx, entry in enumerate(merged_by_key.values(), start=1):
@@ -166,6 +198,7 @@ def extract_policy_rules(
                     "auto_extracted": True,
                     "source_section": entry["section"],
                     "source_page": entry["page_number"],
+                    "approval_tier": entry["approval_tier"],
                 },
             )
         )

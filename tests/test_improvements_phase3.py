@@ -50,7 +50,9 @@ def test_gst_utilities_checksum_states_and_combined_tax_split() -> None:
     assert gstin_checksum_ok(bad_chk) is False
     assert clean_gstin(" 29-abcde1234f1z1 ") == "29ABCDE1234F1Z1"
 
-    intra = normalize_gst_breakup({"other_tax": "180.00"}, vendor_gstin=valid_ka, buyer_gstin=_make_valid_gstin("29"))
+    intra = normalize_gst_breakup(
+        {"other_tax": "180.00"}, vendor_gstin=valid_ka, buyer_gstin=_make_valid_gstin("29")
+    )
     assert intra["cgst"] == Decimal("90.00")
     assert intra["sgst"] == Decimal("90.00")
     assert intra["igst"] == Decimal("0.00")

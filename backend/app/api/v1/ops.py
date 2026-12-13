@@ -13,6 +13,7 @@ from backend.app.core.config import Settings
 from backend.app.db.models import User
 from backend.app.schemas.common import UserRole
 from backend.app.schemas.ops import (
+    AgentMetricsSummaryOut,
     FailureSimulationConfigIn,
     FailureSimulationConfigOut,
     JobCamelOut,
@@ -78,3 +79,12 @@ def update_failure_simulation(
         queue=queue,
         settings=settings,
     )
+
+
+@router.get("/agent-metrics", response_model=AgentMetricsSummaryOut)
+def get_agent_metrics(
+    db: Session = Depends(get_db),
+    _admin: User = Depends(require_roles(UserRole.ADMIN)),
+) -> AgentMetricsSummaryOut:
+    """Aggregate per-agent latency, retries, errors, token usage, and INR spend (Admin only)."""
+    return OpsService.get_agent_metrics(db)

@@ -205,7 +205,9 @@ class PolicyService:
             )
             db.add(chunk)
             new_chunks.append(chunk)
-            texts_to_embed.append(f"{chunk.section}\n{chunk.content}")
+            clause_label = str((chunk_in.metadata_json or {}).get("clause") or "").strip()
+            prefix = f"{chunk.section} (Clause {clause_label})" if clause_label else chunk.section
+            texts_to_embed.append(f"{prefix}\n{chunk.content}")
             faiss_ids.append(faiss_id)
 
         embeddings = embedder.embed_texts(texts_to_embed)
@@ -357,32 +359,52 @@ class PolicyService:
         query_vec = embedder.embed_texts([payload.query])
 
         fetch_k = min(
-            max(payload.top_k * max(1, overfetch_multiplier), payload.top_k),
+            max(payload.top_k * max(1, overfetch_multiplier), 30),
             vector_store.count(),
         )
-        overfetched = vector_store.search(query_vec, top_k=fetch_k, allowed_ids=None)
-        faiss_hits = [h for h in overfetched if h.faiss_index_id in row_by_faiss_id][: payload.top_k]
+        raw_hits = vector_store.search(
+            query_vec,
+            top_k=fetch_k,
+            allowed_ids=list(row_by_faiss_id.keys()),
+        )
 
-        if len(faiss_hits) < min(payload.top_k, len(row_by_faiss_id)):
-            seen_ids = {h.faiss_index_id for h in faiss_hits}
-            extra = vector_store.search(
-                query_vec,
-                top_k=payload.top_k,
-                allowed_ids=list(row_by_faiss_id.keys()),
+        # Hybrid score fusion: dense FAISS cosine similarity + lexical term & clause metadata overlap
+        import re
+
+        stopwords = {"the", "and", "for", "with", "that", "this", "from", "are", "per", "limit"}
+        query_terms = {
+            tok
+            for tok in re.findall(r"[a-z0-9]+", payload.query.lower())
+            if len(tok) >= 2 and tok not in stopwords
+        }
+        query_clauses = set(re.findall(r"\b\d{1,2}\.\d{1,2}\b", payload.query))
+
+        score_by_faiss_id: dict[int, float] = {h.faiss_index_id: float(h.score) for h in raw_hits}
+        ranked: list[tuple[float, PolicyChunk, Policy]] = []
+        for faiss_id, (chunk, policy) in row_by_faiss_id.items():
+            cos_score = max(0.0, score_by_faiss_id.get(faiss_id, 0.0))
+            meta_clause = str((chunk.metadata_json or {}).get("clause") or "")
+            searchable = f"{chunk.section} {meta_clause} {chunk.content}".lower()
+            chunk_terms = set(re.findall(r"[a-z0-9]+", searchable))
+            lexical = (len(query_terms & chunk_terms) / max(1, len(query_terms))) if query_terms else 0.0
+            clause_bonus = (
+                0.2
+                if (
+                    query_clauses
+                    and (meta_clause in query_clauses or any(c in searchable for c in query_clauses))
+                )
+                else 0.0
             )
-            for h in extra:
-                if h.faiss_index_id not in seen_ids:
-                    faiss_hits.append(h)
-                    seen_ids.add(h.faiss_index_id)
-                    if len(faiss_hits) >= payload.top_k:
-                        break
 
-        matched: list[PolicySearchHitOut] = []
-        for hit in faiss_hits:
-            pair = row_by_faiss_id.get(hit.faiss_index_id)
-            if pair is None:
+            if faiss_id not in score_by_faiss_id and lexical == 0.0 and clause_bonus == 0.0:
                 continue
-            chunk, policy = pair
+
+            fused = min(1.0, round((0.72 * cos_score) + (0.28 * lexical) + clause_bonus, 6))
+            ranked.append((fused, chunk, policy))
+
+        ranked.sort(key=lambda item: item[0], reverse=True)
+        matched: list[PolicySearchHitOut] = []
+        for fused_score, chunk, policy in ranked[: payload.top_k]:
             matched.append(
                 PolicySearchHitOut(
                     chunk_id=chunk.id,
@@ -393,7 +415,7 @@ class PolicyService:
                     effective_date=chunk.effective_date,
                     section=chunk.section,
                     page_number=chunk.page_number,
-                    score=hit.score,
+                    score=fused_score,
                     content=chunk.content,
                 )
             )
