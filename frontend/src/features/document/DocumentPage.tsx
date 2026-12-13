@@ -4,6 +4,7 @@ import { TransformComponent, TransformWrapper } from "react-zoom-pan-pinch";
 import { DocketApiError } from "@/api/client";
 import { isFeatureMocked } from "@/api/features";
 import type { BoundingBox, ClaimDetail, ExtractedField, Finding } from "@/api/schemas";
+import { ClaimSubnav } from "@/features/claim/ClaimSubnav";
 import { useClaimDetailQuery, useClaimFindingsQuery } from "@/features/claim/useClaim";
 import {
   buildOrderedFixFields,
@@ -102,7 +103,7 @@ export function DocumentPage({ claimId }: DocumentPageProps) {
         viewBox="0 0 100 100"
         preserveAspectRatio="none"
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 h-full w-full"
+        className="pointer-events-none absolute inset-0 h-full w-full mix-blend-multiply dark:mix-blend-normal"
       >
         <rect
           data-testid={`doc-bbox-${activeField.key}`}
@@ -112,7 +113,7 @@ export function DocumentPage({ claimId }: DocumentPageProps) {
           height={activeField.bbox.height * 100}
           fill="var(--color-highlighter)"
           stroke="var(--color-ink)"
-          strokeWidth="0.6"
+          strokeWidth="0.7"
         />
       </svg>
     ) : null;
@@ -146,6 +147,12 @@ export function DocumentPage({ claimId }: DocumentPageProps) {
           </a>
         ) : null}
       </div>
+
+      <ClaimSubnav
+        claimId={claimId}
+        active="document"
+        showFixFields={claim?.status === "needs_manual_correction"}
+      />
 
       {claimQuery.isError ? (
         <ErrorState
@@ -354,10 +361,27 @@ export function DocumentPage({ claimId }: DocumentPageProps) {
                         }}
                         className="flex min-h-11 w-full cursor-pointer items-baseline justify-between gap-2 text-left focus-visible:outline-2 focus-visible:outline-ink focus-visible:outline-offset-2"
                       >
-                        <span className="text-body text-ink-2">{field.label}</span>
-                        <span className="font-mono text-meta text-ink tabular-nums">
-                          {formatConfidence(field.confidence)}
-                          {isLowConfidence ? " ?" : ""}
+                        <span className="text-body text-ink-2">
+                          {field.label}
+                          {field.bbox && field.bbox.page > 1 ? (
+                            <span className="ml-2 font-mono text-meta text-ink-3">
+                              p.{field.bbox.page}
+                            </span>
+                          ) : null}
+                        </span>
+                        <span className="inline-flex items-center gap-2 font-mono text-meta text-ink tabular-nums">
+                          <span className="inline-block h-1 w-10 bg-line" aria-hidden="true">
+                            <span
+                              className="block h-full bg-ink"
+                              style={{
+                                width: `${Math.max(4, Math.min(100, Math.round(field.confidence * 100)))}%`,
+                              }}
+                            />
+                          </span>
+                          <span>
+                            {formatConfidence(field.confidence)}
+                            {isLowConfidence ? " ?" : ""}
+                          </span>
                         </span>
                       </button>
 

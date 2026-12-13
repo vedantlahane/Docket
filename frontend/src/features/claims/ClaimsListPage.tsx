@@ -192,7 +192,40 @@ export function ClaimsListPage() {
       </div>
 
       {hasFilters ? (
-        <div>
+        <div className="flex flex-wrap items-center gap-2">
+          {statusFilter !== "all" ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="compact"
+              className="min-h-9 px-2.5 font-mono text-meta"
+              onClick={() => setStatusFilter("all")}
+            >
+              Status: {statusFilter.replaceAll("_", " ")} ×
+            </Button>
+          ) : null}
+          {categoryFilter !== "all" ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="compact"
+              className="min-h-9 px-2.5 font-mono text-meta"
+              onClick={() => setCategoryFilter("all")}
+            >
+              Category: {categoryFilter.replaceAll("_", " ")} ×
+            </Button>
+          ) : null}
+          {searchQuery.trim() !== "" ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="compact"
+              className="min-h-9 px-2.5 font-mono text-meta"
+              onClick={() => setSearchQuery("")}
+            >
+              Search: {searchQuery.trim()} ×
+            </Button>
+          ) : null}
           <Button
             type="button"
             variant="text"
@@ -241,6 +274,15 @@ export function ClaimsListPage() {
                 <TextLink asChild arrow="right">
                   <Link to="/submit">Submit an invoice</Link>
                 </TextLink>
+              ) : claimsQuery.hasNextPage ? (
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={claimsQuery.isFetchingNextPage}
+                  onClick={() => void claimsQuery.fetchNextPage()}
+                >
+                  Load more claims
+                </Button>
               ) : undefined
             }
           />

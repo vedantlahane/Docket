@@ -3,6 +3,7 @@ import { useState } from "react";
 import { DocketApiError } from "@/api/client";
 import { isFeatureMocked } from "@/api/features";
 import type { ClaimTrace, TraceStep } from "@/api/schemas";
+import { ClaimSubnav } from "@/features/claim/ClaimSubnav";
 import { useClaimDetailQuery } from "@/features/claim/useClaim";
 import { useClaimTraceQuery } from "@/features/trace/useTrace";
 import { formatAmount } from "@/lib/format";
@@ -266,6 +267,12 @@ export function TracePage({ claimId }: TracePageProps) {
         isMock={isFeatureMocked("workflow_trace")}
       />
 
+      <ClaimSubnav
+        claimId={claimId}
+        active="trace"
+        showFixFields={claimQuery.data?.status === "needs_manual_correction"}
+      />
+
       {traceQuery.isError ? (
         <ErrorState
           message="Could not load workflow trace."
@@ -294,7 +301,7 @@ export function TracePage({ claimId }: TracePageProps) {
           />
         ) : (
           <div className="space-y-10">
-            <dl className="flex flex-wrap gap-x-8 gap-y-3 border-t border-b border-line py-4">
+            <dl className="flex flex-wrap gap-x-8 gap-y-3 border border-line bg-paper-2/60 p-4">
               <div>
                 <dt className="font-mono text-meta text-ink-2">Total duration</dt>
                 <dd className="font-mono text-body font-semibold text-ink tabular-nums">

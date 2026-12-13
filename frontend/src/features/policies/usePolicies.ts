@@ -2,7 +2,36 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { docketPorts } from "@/api";
 import type { PolicyUploadInput, RulesListParams } from "@/api/ports";
-import type { PolicySearchIn, Rule, RuleCreateIn } from "@/api/schemas";
+import type { PolicyDoc, PolicySearchIn, PolicyStatus, Rule, RuleCreateIn } from "@/api/schemas";
+
+export function formatPolicyIngestionStage(
+  status: PolicyStatus,
+  ingestionStage?: string | null,
+): {
+  dotLabel: string;
+  detailLabel: string;
+} {
+  if (status === "failed" || ingestionStage === "failed") {
+    return { dotLabel: "Failed", detailLabel: "Ingestion failed" };
+  }
+  if (status === "indexed" || ingestionStage === "ready") {
+    return { dotLabel: "Ready", detailLabel: "Ready" };
+  }
+  switch (ingestionStage) {
+    case "uploaded":
+      return { dotLabel: "Uploaded", detailLabel: "Uploaded · queued for extraction" };
+    case "extracting":
+      return { dotLabel: "Extracting", detailLabel: "Extracting PDF text" };
+    case "chunking":
+      return { dotLabel: "Chunking", detailLabel: "Splitting into policy chunks" };
+    case "embedding":
+      return { dotLabel: "Indexing", detailLabel: "Indexing vectors & drafting rules" };
+    default:
+      return status === "uploaded"
+        ? { dotLabel: "Uploaded", detailLabel: "Uploaded · queued for extraction" }
+        : { dotLabel: "Indexing", detailLabel: "Extracting & indexing policy" };
+  }
+}
 
 export function usePoliciesListQuery() {
   return useQuery({
@@ -17,7 +46,10 @@ export function usePoliciesListQuery() {
   });
 }
 
-export function usePolicyIngestionPollQuery(policyId: string | null, onSettled: () => void) {
+export function usePolicyIngestionPollQuery(
+  policyId: string | null,
+  onSettled: (policy: PolicyDoc) => void,
+) {
   const queryClient = useQueryClient();
 
   const query = useQuery({
@@ -38,18 +70,19 @@ export function usePolicyIngestionPollQuery(policyId: string | null, onSettled: 
     },
   });
 
-  const status = query.data?.status;
+  const policy = query.data;
+  const status = policy?.status;
   useEffect(() => {
-    if (!policyId || (status !== "indexed" && status !== "failed")) {
+    if (!policyId || !policy || (status !== "indexed" && status !== "failed")) {
       return;
     }
     void Promise.all([
       queryClient.invalidateQueries({ queryKey: ["policies"] }),
       queryClient.invalidateQueries({ queryKey: ["rules"] }),
     ]).then(() => {
-      onSettled();
+      onSettled(policy);
     });
-  }, [onSettled, policyId, queryClient, status]);
+  }, [onSettled, policy, policyId, queryClient, status]);
 
   return query;
 }
@@ -61,12 +94,24 @@ export function useRulesListQuery(params: RulesListParams = {}) {
   });
 }
 
+export type PolicyUploadStage = "idle" | "uploading" | "uploaded" | "extracting";
+
+export interface UploadPolicyPayload extends PolicyUploadInput {
+  onProgress?: (percent: number) => void;
+  onStageChange?: (stage: Exclude<PolicyUploadStage, "idle">) => void;
+}
+
 export function useUploadPolicyMutation() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async (input: PolicyUploadInput) => {
-      const uploaded = await docketPorts.policies.upload(input);
+    mutationFn: async ({ onProgress, onStageChange, ...input }: UploadPolicyPayload) => {
+      onStageChange?.("uploading");
+      onProgress?.(0);
+      const uploaded = await docketPorts.policies.upload(input, onProgress);
+      onProgress?.(100);
+      onStageChange?.("uploaded");
+      onStageChange?.("extracting");
       const ingestion = await docketPorts.policies.ingest(uploaded.id);
       return { uploaded, ingestion };
     },

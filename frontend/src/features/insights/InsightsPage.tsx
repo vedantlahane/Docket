@@ -75,39 +75,39 @@ export function InsightsPage() {
 
       {data && !isLoading ? (
         <div className="space-y-12">
-          <dl className="grid gap-8 sm:grid-cols-2 md:grid-cols-4">
-            <div className="space-y-1">
-              <dd className="font-mono text-value font-semibold tracking-tight text-ink tabular-nums">
+          <dl className="grid gap-6 sm:grid-cols-2 md:grid-cols-3">
+            <div className="space-y-1 border-t border-line pt-4">
+              <dd className="font-mono text-[2rem] leading-[1.15] font-semibold tracking-tight text-ink tabular-nums sm:text-value">
                 {data.metrics.claimsAudited}
               </dd>
               <dt className="text-body text-ink-2">claims audited</dt>
             </div>
-            <div className="space-y-1">
-              <dd className="font-mono text-value font-semibold tracking-tight text-ink tabular-nums">
+            <div className="space-y-1 border-t border-line pt-4">
+              <dd className="font-mono text-[2rem] leading-[1.15] font-semibold tracking-tight text-ink tabular-nums sm:text-value">
                 {formatConfidence(data.metrics.flaggedRate)}
               </dd>
               <dt className="text-body text-ink-2">flagged</dt>
             </div>
-            <div className="space-y-1">
-              <dd className="font-mono text-value font-semibold tracking-tight text-ink tabular-nums">
+            <div className="space-y-1 border-t border-line pt-4">
+              <dd className="font-mono text-[2rem] leading-[1.15] font-semibold tracking-tight text-ink tabular-nums sm:text-value">
                 {data.metrics.duplicatesCaught}
               </dd>
               <dt className="text-body text-ink-2">duplicates caught</dt>
             </div>
-            <div className="space-y-1">
-              <dd className="font-mono text-value font-semibold tracking-tight text-ink tabular-nums">
+            <div className="space-y-1 border-t border-line pt-4">
+              <dd className="font-mono text-[2rem] leading-[1.15] font-semibold tracking-tight text-ink tabular-nums sm:text-value">
                 {formatConfidence(data.metrics.humanAgreementRate)}
               </dd>
               <dt className="text-body text-ink-2">agreement with humans</dt>
             </div>
-            <div className="space-y-1">
-              <dd className="font-mono text-value font-semibold tracking-tight text-ink tabular-nums">
+            <div className="space-y-1 border-t border-line pt-4">
+              <dd className="font-mono text-[2rem] leading-[1.15] font-semibold tracking-tight text-ink tabular-nums sm:text-value">
                 {data.metrics.medianLatencySec.toFixed(1)}s
               </dd>
               <dt className="text-body text-ink-2">median latency</dt>
             </div>
-            <div className="space-y-1">
-              <dd className="font-mono text-value font-semibold tracking-tight text-ink tabular-nums">
+            <div className="space-y-1 border-t border-line pt-4">
+              <dd className="font-mono text-[2rem] leading-[1.15] font-semibold tracking-tight text-ink tabular-nums sm:text-value">
                 {formatAmount(data.metrics.costPerClaimInr, "INR")}
               </dd>
               <dt className="text-body text-ink-2">avg cost per claim</dt>
@@ -175,8 +175,8 @@ export function InsightsPage() {
                       className="font-mono text-meta text-ink-2 tabular-nums"
                     >
                       {runEvalMutation.isPending
-                        ? "Evaluating..."
-                        : `Completed (${data.latestEval.progressPercent}%)`}
+                        ? "Evaluating claim dataset (precision, recall & routing)..."
+                        : `Completed (${data.latestEval.progressPercent}%) — ${formatConfidence(data.latestEval.duplicatePrecision)} precision, ${formatConfidence(data.latestEval.duplicateRecall)} recall`}
                     </span>
                   ) : null}
                 </div>

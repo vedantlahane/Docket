@@ -19,24 +19,69 @@ export function useMarkNotificationReadMutation() {
   });
 }
 
+export interface ReplyUploadStageInfo {
+  phase: "uploading" | "uploaded" | "posting";
+  filename?: string;
+  index?: number;
+  total?: number;
+  percent?: number;
+}
+
 export interface ClarificationReplyPayload {
   claimId: string;
   notificationId: string;
   message: string;
   files: File[];
+  onStageChange?: (info: ReplyUploadStageInfo) => void;
 }
 
 export function useReplyClarificationMutation() {
   const queryClient = useQueryClient();
 
   return useMutation({
-    mutationFn: async ({ claimId, notificationId, message, files }: ClarificationReplyPayload) => {
+    mutationFn: async ({
+      claimId,
+      notificationId,
+      message,
+      files,
+      onStageChange,
+    }: ClarificationReplyPayload) => {
       const documentIds: string[] = [];
-      for (const file of files) {
-        const uploaded = await docketPorts.claims.uploadDocument(claimId, file, "supporting");
+      for (let i = 0; i < files.length; i += 1) {
+        const file = files[i];
+        if (!file) continue;
+        onStageChange?.({
+          phase: "uploading",
+          filename: file.name,
+          index: i + 1,
+          total: files.length,
+          percent: 0,
+        });
+        const uploaded = await docketPorts.claims.uploadDocument(
+          claimId,
+          file,
+          "supporting",
+          (pct) => {
+            onStageChange?.({
+              phase: "uploading",
+              filename: file.name,
+              index: i + 1,
+              total: files.length,
+              percent: pct,
+            });
+          },
+        );
         documentIds.push(uploaded.id);
+        onStageChange?.({
+          phase: "uploaded",
+          filename: file.name,
+          index: i + 1,
+          total: files.length,
+          percent: 100,
+        });
       }
 
+      onStageChange?.({ phase: "posting", total: files.length });
       const updatedClaim = await docketPorts.claims.replyClarification(claimId, {
         message,
         documentIds,

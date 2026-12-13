@@ -41,7 +41,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     if (accountMenuOpen) setMenuActivated(true);
   }, [accountMenuOpen]);
 
-  const isWideTableRoute = pathname.startsWith("/log") || pathname.startsWith("/policies");
+  const isWideTableRoute =
+    pathname.startsWith("/log") ||
+    pathname.startsWith("/policies") ||
+    pathname.endsWith("/document") ||
+    pathname.endsWith("/fix-fields");
   const homePath = user ? getHomeRouteForRole(user.role) : "/login";
   const allowDemoSwitch =
     isFlagEnabled(env.VITE_DEMO_MODE) ||
@@ -57,16 +61,20 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         Skip to content
       </a>
 
-      <header className="border-b border-line">
-        <div className="mx-auto flex max-w-table flex-wrap items-center justify-between gap-4 px-4 py-2">
+      <header className="sticky top-0 z-30 border-b border-line bg-paper/95 backdrop-blur-xs">
+        <div className="mx-auto flex max-w-table flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-2">
           <Link
             to={homePath}
-            className="inline-flex min-h-11 items-center text-body font-semibold text-ink focus-visible:outline-2 focus-visible:outline-ink focus-visible:outline-offset-2"
+            className="inline-flex min-h-11 items-center gap-2.5 text-body font-semibold tracking-tight text-ink focus-visible:outline-2 focus-visible:outline-ink focus-visible:outline-offset-2"
           >
-            Docket
+            <span aria-hidden="true" className="inline-block size-2.5 bg-ink" />
+            <span>Docket</span>
           </Link>
 
-          <nav aria-label="Primary" className="flex flex-wrap items-center gap-6">
+          <nav
+            aria-label="Primary"
+            className="flex flex-wrap items-center gap-x-4 gap-y-1 sm:gap-x-6"
+          >
             {hasAnyRole(user, ["reviewer", "admin"]) ? (
               <TextLink asChild active={pathname.startsWith("/queue")}>
                 <Link to="/queue">Queue</Link>
@@ -125,7 +133,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             <button
               type="button"
               onClick={() => setAccountMenuOpen(true)}
-              className="inline-flex min-h-11 cursor-pointer items-center text-body text-ink-2 underline-offset-4 hover:text-ink hover:underline focus-visible:outline-2 focus-visible:outline-ink focus-visible:outline-offset-2"
+              className="inline-flex min-h-9 cursor-pointer items-center border border-line bg-paper-2/60 px-3 font-mono text-meta text-ink transition-colors duration-150 hover:border-ink-2 hover:bg-paper-2 focus-visible:outline-2 focus-visible:outline-ink focus-visible:outline-offset-2 sm:min-h-11"
             >
               {user ? user.fullName : "Menu"}
             </button>
@@ -152,8 +160,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         id="main-content"
         className={
           isWideTableRoute
-            ? "mx-auto max-w-table px-4 pt-24 pb-32"
-            : "mx-auto max-w-column px-4 pt-24 pb-32"
+            ? "mx-auto max-w-table px-4 pt-10 pb-32 sm:pt-16"
+            : "mx-auto max-w-column px-4 pt-10 pb-32 sm:pt-16"
         }
       >
         {children}

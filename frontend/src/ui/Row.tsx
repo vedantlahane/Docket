@@ -43,9 +43,9 @@ export function Row({
       data-selected={selected ? "true" : undefined}
       data-disabled={disabled ? "true" : undefined}
       className={cn(
-        "min-h-11 border-b border-line py-3 px-2 transition-colors duration-150 ease-out",
-        interactive && !disabled && "cursor-pointer hover:bg-paper-2",
-        selected && "bg-paper-2",
+        "min-h-11 border-b border-line border-l-2 border-l-transparent py-3 px-2 transition-colors duration-150 ease-out",
+        interactive && !disabled && "cursor-pointer hover:bg-paper-2/80",
+        selected && "border-l-ink bg-paper-2",
         disabled && "pointer-events-none text-ink-3",
         className,
       )}

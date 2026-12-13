@@ -20,7 +20,12 @@ const buttonVariants = cva(
         ].join(" "),
         outline: [
           "bg-paper text-ink rounded-none border border-line",
-          "hover:bg-paper-2 active:bg-paper-2",
+          "hover:bg-paper-2 hover:border-ink-2 active:bg-paper-2",
+          "disabled:text-ink-3 disabled:border-line disabled:bg-paper",
+        ].join(" "),
+        destructive: [
+          "bg-paper text-ink rounded-none border border-risk-high",
+          "hover:bg-risk-high hover:text-paper active:opacity-90",
           "disabled:text-ink-3 disabled:border-line disabled:bg-paper",
         ].join(" "),
         text: [

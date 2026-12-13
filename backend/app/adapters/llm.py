@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import re
 from decimal import Decimal, InvalidOperation
@@ -104,6 +105,82 @@ class AuditSynthesisOutput(BaseModel):
     used_fallback: bool = False
     cache_hit: bool = False
     retries: int = 0
+
+
+class VisionOcrLineItem(BaseModel):
+    """Structured line item returned by multimodal Vision OCR."""
+
+    description: str = Field(..., min_length=1, max_length=300)
+    quantity: float | None = Field(default=None, ge=0.0)
+    unit_price: float | None = Field(default=None, ge=0.0)
+    amount: float | None = Field(default=None, ge=0.0)
+    category: str | None = None
+
+
+class VisionOcrTaxBreakup(BaseModel):
+    """Granular GST / indirect tax breakup returned by Vision OCR."""
+
+    cgst: float | None = Field(default=None, ge=0.0)
+    sgst: float | None = Field(default=None, ge=0.0)
+    igst: float | None = Field(default=None, ge=0.0)
+    cess: float | None = Field(default=None, ge=0.0)
+    other_tax: float | None = Field(default=None, ge=0.0)
+
+    @property
+    def total(self) -> float:
+        return round(
+            sum(v or 0.0 for v in (self.cgst, self.sgst, self.igst, self.cess, self.other_tax)),
+            2,
+        )
+
+
+class VisionOcrOutput(BaseModel):
+    """Structured invoice/receipt payload returned by Vision OCR fallback."""
+
+    is_receipt: bool = True
+    document_status: Literal["original", "sample", "void", "cancelled", "proforma", "duplicate_copy"] = (
+        "original"
+    )
+    document_status_evidence: str | None = None
+    vendor_name: str | None = None
+    vendor_address: str | None = None
+    vendor_gstin: str | None = None
+    buyer_gstin: str | None = None
+    invoice_number: str | None = None
+    invoice_date: str | None = None
+    currency: str = "INR"
+    line_items: list[VisionOcrLineItem] = Field(default_factory=list)
+    discount: float | None = Field(default=None, ge=0.0)
+    round_off: float | None = None
+    subtotal: float | None = Field(default=None, ge=0.0)
+    tax: VisionOcrTaxBreakup = Field(default_factory=VisionOcrTaxBreakup)
+    total_amount: float | None = Field(default=None, ge=0.0)
+    expense_category: str | None = None
+    confidence: float = Field(default=0.8, ge=0.0, le=1.0)
+    notes: str | None = None
+    raw_text: str = ""
+    limitations: list[str] = Field(default_factory=list)
+    token_usage: dict[str, int] = Field(
+        default_factory=lambda: {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+    )
+    model_used: str = "fallback"
+    prompt_version: str = "ocr_vision/v1"
+    cost_inr: float = 0.0
+    used_fallback: bool = False
+    cache_hit: bool = False
+    retries: int = 0
+
+
+_VISION_OCR_SYSTEM_PROMPT = (
+    "You are an expert invoice and Indian GST receipt extractor. Read all attached page images carefully. "
+    "Check for faint watermarks/stamps (SAMPLE, SPECIMEN, NOT VALID FOR PAYMENT, VOID, CANCELLED, "
+    "PROFORMA, QUOTATION, DUPLICATE COPY) and report document_status + document_status_evidence. "
+    "Convert Indian DD/MM/YYYY dates to YYYY-MM-DD and normalize Rs./₹ to INR. "
+    "Return strict JSON matching VisionOcrOutput fields: is_receipt, document_status, "
+    "document_status_evidence, vendor_name, vendor_gstin, buyer_gstin, invoice_number, invoice_date, "
+    "currency, line_items[{description,quantity,unit_price,amount,category}], discount, round_off, "
+    "subtotal, tax{cgst,sgst,igst,cess,other_tax}, total_amount, expense_category, confidence, raw_text, notes."
+)
 
 
 class LLMProvider(Protocol):
@@ -295,6 +372,23 @@ class DeterministicFallbackLLMProvider:
             token_usage={"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0},
         )
 
+    def extract_receipt_vision(
+        self,
+        *,
+        images_png: list[bytes],
+        filename: str,
+        repair_hint: str | None = None,
+    ) -> VisionOcrOutput:
+        del images_png, filename, repair_hint
+        return VisionOcrOutput(
+            is_receipt=True,
+            confidence=0.1,
+            notes="Deterministic offline mode: Vision OCR unavailable without API key.",
+            used_fallback=True,
+            model_used="fallback",
+            limitations=["Vision OCR requires an active OpenAI or Gemini API key."],
+        )
+
 
 def _strip_json_fences(raw: str) -> str:
     cleaned = raw.strip()
@@ -407,6 +501,67 @@ class OpenAICompatibleLLMProvider:
         except ValidationError as exc:
             raise TransientProcessingError(f"Invalid LLM audit synthesis JSON: {exc}") from exc
 
+    def extract_receipt_vision(
+        self,
+        *,
+        images_png: list[bytes],
+        filename: str,
+        repair_hint: str | None = None,
+    ) -> VisionOcrOutput:
+        user_content: list[dict[str, Any]] = [
+            {
+                "type": "text",
+                "text": (
+                    f"Extract structured bill fields from '{filename}' ({len(images_png)} page(s))."
+                    + (f" Repair hint: {repair_hint}" if repair_hint else "")
+                ),
+            }
+        ]
+        for img_bytes in images_png:
+            b64 = base64.b64encode(img_bytes).decode("ascii")
+            user_content.append(
+                {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64}"}}
+            )
+
+        try:
+            with httpx.Client(timeout=self.timeout_seconds) as client:
+                resp = client.post(
+                    f"{self.base_url}/chat/completions",
+                    headers={
+                        "Authorization": f"Bearer {self.api_key}",
+                        "Content-Type": "application/json",
+                    },
+                    json={
+                        "model": self.model,
+                        "temperature": 0.0,
+                        "response_format": {"type": "json_object"},
+                        "messages": [
+                            {"role": "system", "content": _VISION_OCR_SYSTEM_PROMPT},
+                            {"role": "user", "content": user_content},
+                        ],
+                    },
+                )
+        except httpx.RequestError as exc:
+            raise TransientProcessingError(f"Vision OCR LLM request failed: {exc}") from exc
+
+        if resp.status_code in {429, 500, 502, 503, 504}:
+            raise TransientProcessingError(f"Transient Vision OCR HTTP {resp.status_code}: {resp.text}")
+        resp.raise_for_status()
+
+        data = resp.json()
+        content = data["choices"][0]["message"]["content"]
+        usage = data.get("usage") or {}
+        raw_json = json.loads(_strip_json_fences(content))
+        raw_json["token_usage"] = {
+            "prompt_tokens": int(usage.get("prompt_tokens", 0)),
+            "completion_tokens": int(usage.get("completion_tokens", 0)),
+            "total_tokens": int(usage.get("total_tokens", 0)),
+        }
+        try:
+            return VisionOcrOutput.model_validate(raw_json)
+        except ValidationError as exc:
+            raise TransientProcessingError(f"Invalid Vision OCR JSON: {exc}") from exc
+
 
 class GeminiLLMProvider:
     """Google Gemini REST `generateContent` JSON adapter."""
@@ -513,3 +668,66 @@ class GeminiLLMProvider:
             return AuditSynthesisOutput.model_validate(raw_json)
         except ValidationError as exc:
             raise TransientProcessingError(f"Invalid Gemini synthesis JSON: {exc}") from exc
+
+    def extract_receipt_vision(
+        self,
+        *,
+        images_png: list[bytes],
+        filename: str,
+        repair_hint: str | None = None,
+    ) -> VisionOcrOutput:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{self.model}:generateContent"
+        parts: list[dict[str, Any]] = [
+            {
+                "text": (
+                    f"{_VISION_OCR_SYSTEM_PROMPT}\n\n"
+                    f"Extract structured bill fields from '{filename}' ({len(images_png)} page(s))."
+                    + (f"\nRepair hint: {repair_hint}" if repair_hint else "")
+                )
+            }
+        ]
+        for img_bytes in images_png:
+            parts.append(
+                {
+                    "inline_data": {
+                        "mime_type": "image/png",
+                        "data": base64.b64encode(img_bytes).decode("ascii"),
+                    }
+                }
+            )
+        try:
+            with httpx.Client(timeout=self.timeout_seconds) as client:
+                resp = client.post(
+                    url,
+                    headers={
+                        "Content-Type": "application/json",
+                        "X-goog-api-key": self.api_key,
+                    },
+                    json={
+                        "contents": [{"parts": parts}],
+                        "generationConfig": {
+                            "temperature": 0.0,
+                            "responseMimeType": "application/json",
+                        },
+                    },
+                )
+        except httpx.RequestError as exc:
+            raise TransientProcessingError(f"Gemini Vision OCR request failed: {exc}") from exc
+
+        if resp.status_code in {429, 500, 502, 503, 504}:
+            raise TransientProcessingError(f"Transient Gemini Vision HTTP {resp.status_code}: {resp.text}")
+        resp.raise_for_status()
+
+        data = resp.json()
+        text = data["candidates"][0]["content"]["parts"][0]["text"]
+        usage = data.get("usageMetadata") or {}
+        raw_json = json.loads(_strip_json_fences(text))
+        raw_json["token_usage"] = {
+            "prompt_tokens": int(usage.get("promptTokenCount", 0)),
+            "completion_tokens": int(usage.get("candidatesTokenCount", 0)),
+            "total_tokens": int(usage.get("totalTokenCount", 0)),
+        }
+        try:
+            return VisionOcrOutput.model_validate(raw_json)
+        except ValidationError as exc:
+            raise TransientProcessingError(f"Invalid Gemini Vision OCR JSON: {exc}") from exc

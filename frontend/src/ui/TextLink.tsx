@@ -25,9 +25,9 @@ export function TextLink({
 
   const content = (
     <>
-      {arrow === "left" ? <span aria-hidden="true">&lt;-</span> : null}
+      {arrow === "left" ? <span aria-hidden="true">←</span> : null}
       <span>{children}</span>
-      {arrow === "right" ? <span aria-hidden="true">-&gt;</span> : null}
+      {arrow === "right" ? <span aria-hidden="true">→</span> : null}
       {loading ? (
         <span className="font-mono text-meta" aria-hidden="true">
           ...

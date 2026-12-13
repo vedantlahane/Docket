@@ -28,7 +28,7 @@ export const realPoliciesAdapter: PoliciesPort = {
     return mapPolicy(data);
   },
 
-  async upload(input) {
+  async upload(input, onProgress) {
     const formData = new FormData();
     formData.append("title", input.title);
     formData.append("category", input.category);
@@ -38,6 +38,7 @@ export const realPoliciesAdapter: PoliciesPort = {
     const raw = await uploadWithProgress<Parameters<typeof mapPolicy>[0]>(
       "/api/v1/policies",
       formData,
+      onProgress,
     );
     return mapPolicy(raw);
   },

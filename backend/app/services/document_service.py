@@ -13,6 +13,7 @@ from backend.app.core.exceptions import AuthorizationError, NotFoundError
 from backend.app.db.models import Claim, ClaimDocument, User
 from backend.app.schemas.common import ActorType, DocumentType, UserRole
 from backend.app.services.audit_service import AuditService
+from backend.app.utils.image_hash import compute_image_dhash
 
 
 class DocumentService:
@@ -41,6 +42,7 @@ class DocumentService:
             data=data,
             max_size_bytes=settings.max_upload_size_bytes,
         )
+        image_dhash = compute_image_dhash(data, safe_name)
 
         doc_id = uuid.uuid4()
         storage_key = f"claims/{claim.id}/{doc_id}_{safe_name}"
@@ -53,6 +55,7 @@ class DocumentService:
             content_type=resolved_type,
             size_bytes=len(data),
             sha256_checksum=checksum,
+            image_dhash=image_dhash,
             storage_key=canonical_key,
             document_type=document_type,
         )
@@ -69,6 +72,7 @@ class DocumentService:
                 "document_type": document_type.value,
                 "size_bytes": len(data),
                 "sha256_checksum": checksum,
+                "image_dhash": image_dhash,
             },
         )
         db.commit()

@@ -25,6 +25,7 @@ from backend.app.adapters.llm import (
     DeterministicFallbackLLMProvider,
     LLMProvider,
     PolicyAnalysisOutput,
+    VisionOcrOutput,
 )
 from backend.app.adapters.queue import QueueBackend
 from backend.app.core.config import Settings, get_settings
@@ -653,5 +654,43 @@ class ResilientLLMProvider:
             prompt_text=prompt_text,
             cache_payload=cache_payload,
             output_cls=AuditSynthesisOutput,
+            build_context_call=_invoke,
+        )
+
+    def extract_receipt_vision(
+        self,
+        *,
+        images_png: list[bytes],
+        filename: str,
+        repair_hint: str | None = None,
+    ) -> VisionOcrOutput:
+        del repair_hint
+        prompt_tag, prompt_text = load_prompt_template("ocr_vision", "v1")
+        image_hashes = [hashlib.sha256(img).hexdigest() for img in images_png]
+        cache_payload = {"filename": filename, "image_hashes": image_hashes}
+
+        def _invoke(provider: LLMProvider, repair_hint_inner: str | None) -> VisionOcrOutput:
+            extractor = getattr(provider, "extract_receipt_vision", None)
+            if extractor is None:
+                return VisionOcrOutput(
+                    is_receipt=True,
+                    confidence=0.1,
+                    used_fallback=True,
+                    model_used="fallback",
+                    limitations=["Provider does not implement extract_receipt_vision."],
+                )
+            res_out: VisionOcrOutput = extractor(
+                images_png=images_png,
+                filename=filename,
+                repair_hint=repair_hint_inner,
+            )
+            return res_out
+
+        return self._execute_resilient(
+            task="ocr_vision",
+            prompt_tag=prompt_tag,
+            prompt_text=prompt_text,
+            cache_payload=cache_payload,
+            output_cls=VisionOcrOutput,
             build_context_call=_invoke,
         )

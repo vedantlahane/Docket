@@ -4,6 +4,7 @@ import { useEffect } from "react";
 import { DocketApiError } from "@/api/client";
 import { isFeatureMocked } from "@/api/features";
 import type { ClaimDetail, DuplicateMatch, Finding, PolicyCitation } from "@/api/schemas";
+import { ClaimSubnav } from "@/features/claim/ClaimSubnav";
 import { useClaimDetailQuery, useClaimFindingsQuery } from "@/features/claim/useClaim";
 import { formatAmount, formatConfidence, formatShortDate } from "@/lib/format";
 import {
@@ -245,6 +246,12 @@ export function EvidencePage({ claimId, anchor }: EvidencePageProps) {
           claim ? `${claim.vendorName ?? "Unknown vendor"} · ${claim.claimNumber}` : undefined
         }
         isMock={isFeatureMocked("claim_findings")}
+      />
+
+      <ClaimSubnav
+        claimId={claimId}
+        active="evidence"
+        showFixFields={claim?.status === "needs_manual_correction"}
       />
 
       {claimQuery.isError || findingsQuery.isError ? (

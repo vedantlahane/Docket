@@ -178,6 +178,7 @@ export function uploadWithProgress<T>(
 
     xhr.onload = () => {
       if (xhr.status >= 200 && xhr.status < 300) {
+        onProgress?.(100);
         try {
           resolve(JSON.parse(xhr.responseText) as T);
         } catch {

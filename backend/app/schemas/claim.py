@@ -47,6 +47,8 @@ class ClaimCreateIn(BaseModel):
     total_amount: Decimal = Field(..., ge=0)
     category: str = Field(..., min_length=1, max_length=64)
     description: str | None = Field(default=None, max_length=1000)
+    vendor_gstin: str | None = Field(default=None, max_length=18)
+    buyer_gstin: str | None = Field(default=None, max_length=18)
     line_items: list[ClaimLineItemIn] = Field(default_factory=list)
     enqueue_processing: bool = True
 
@@ -70,6 +72,8 @@ class ClaimDocumentOut(BaseModel):
     content_type: str
     size_bytes: int
     sha256_checksum: str
+    image_dhash: str | None = None
+    document_status: str | None = None
     storage_key: str
     document_type: DocumentType
     created_at: datetime
@@ -117,7 +121,10 @@ class ClaimDetailOut(ClaimSummaryOut):
     subtotal: Decimal
     tax_amount: Decimal
     description: str | None
+    vendor_gstin: str | None = None
+    buyer_gstin: str | None = None
     fingerprint: str | None
+    matched_rule_id: str | None = None
     line_items: list[ClaimLineItemOut] = Field(default_factory=list)
     documents: list[ClaimDocumentOut] = Field(default_factory=list)
     extracted_records: list[ExtractedDataOut] = Field(default_factory=list)

@@ -33,8 +33,8 @@ export function DialogContent({
       <DialogOverlay />
       <DialogPrimitive.Content
         className={cn(
-          "fixed top-1/2 left-1/2 z-50 w-full max-w-lg -translate-x-1/2 -translate-y-1/2",
-          "rounded-none border border-line bg-paper p-8 text-ink shadow-none",
+          "fixed top-1/2 left-1/2 z-50 w-[calc(100vw-2rem)] max-w-lg max-h-[85vh] overflow-y-auto -translate-x-1/2 -translate-y-1/2",
+          "rounded-none border border-line bg-paper p-6 sm:p-8 text-ink shadow-none",
           "data-[state=open]:animate-in data-[state=closed]:animate-out data-[state=open]:fade-in-0 data-[state=closed]:fade-out-0 duration-150",
           "focus-visible:outline-2 focus-visible:outline-ink focus-visible:outline-offset-2",
           className,

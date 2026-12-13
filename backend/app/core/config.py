@@ -105,9 +105,14 @@ class Settings(BaseSettings):
     )
     stale_invoice_days: int = Field(default=90, ge=1, le=3650)
     duplicate_history_days: int = Field(default=365, ge=7, le=3650)
+    skip_known_bills: bool = True
+    duplicate_image_max_distance: int = Field(default=12, ge=0, le=64)
+    validation_amount_tolerance_inr: Decimal = Field(default=Decimal("1.00"), ge=Decimal("0"))
+    gstin_required_above_inr: Decimal = Field(default=Decimal("2500.00"), ge=Decimal("0"))
 
     # OCR & LLM Adapters
-    ocr_backend: Literal["auto", "tesseract", "text_only"] = "auto"
+    ocr_backend: Literal["auto", "hybrid", "tesseract", "text_only"] = "auto"
+    ocr_max_pdf_pages: int = Field(default=5, ge=1, le=20)
     min_ocr_confidence: float = Field(default=0.5, ge=0.0, le=1.0)
     llm_provider: Literal["fallback", "openai", "gemini"] = "fallback"
     llm_api_key: str | None = None

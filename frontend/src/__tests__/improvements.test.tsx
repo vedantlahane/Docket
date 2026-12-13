@@ -1,8 +1,9 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { docketPorts } from "@/api";
 import * as features from "@/api/features";
 import { useAuthStore } from "@/lib/auth";
 import { setMockLatencyRange } from "@/mocks/config";
@@ -182,5 +183,153 @@ describe("Frontend UX and API completeness improvements", () => {
       expect(screen.getByRole("button", { name: /Ask for clarification/ })).toBeDisabled();
       expect(screen.getByLabelText("Reply to clarification")).toBeInTheDocument();
     }
+  });
+
+  it("shows multi-stage upload, extraction, and summary feedback on /policies", async () => {
+    const user = userEvent.setup();
+    signInAs("admin");
+
+    const origUpload = docketPorts.policies.upload.bind(docketPorts.policies);
+    const origIngest = docketPorts.policies.ingest.bind(docketPorts.policies);
+
+    let resolveUploadGate: () => void = () => {};
+    const uploadGate = new Promise<void>((resolve) => {
+      resolveUploadGate = resolve;
+    });
+    let resolveIngestGate: () => void = () => {};
+    const ingestGate = new Promise<void>((resolve) => {
+      resolveIngestGate = resolve;
+    });
+
+    vi.spyOn(docketPorts.policies, "upload").mockImplementation(async (input, onProgress) => {
+      onProgress?.(45);
+      await uploadGate;
+      return origUpload(input, onProgress);
+    });
+    vi.spyOn(docketPorts.policies, "ingest").mockImplementation(async (policyId) => {
+      await ingestGate;
+      return origIngest(policyId);
+    });
+
+    await renderAppAt("/policies");
+    await user.click(await screen.findByRole("button", { name: "Upload" }));
+    await user.type(screen.getByLabelText(/Title/), "Equipment Reimbursement Guide");
+    const pdf = new File(["%PDF-1.4\nCap 5000"], "equipment-guide.pdf", {
+      type: "application/pdf",
+    });
+    fireEvent.change(screen.getByLabelText(/Policy file/), { target: { files: [pdf] } });
+    await user.click(screen.getByRole("button", { name: "Upload and ingest" }));
+
+    expect(await screen.findByText(/Uploading file \(45%\)/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Uploading (45%)..." })).toBeDisabled();
+
+    await act(async () => {
+      resolveUploadGate();
+    });
+
+    expect(await screen.findByText("Uploaded (100%)")).toBeInTheDocument();
+    expect(
+      screen.getByText("Extracting text, indexing vectors & drafting rules..."),
+    ).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Extracting & indexing..." })).toBeDisabled();
+
+    await act(async () => {
+      resolveIngestGate();
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    });
+
+    expect(await screen.findByText(/Pipeline: Uploaded/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(
+        /Indexed Equipment Reimbursement Guide: 8 pages · 24 chunks/,
+        undefined,
+        { timeout: 5000 },
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it("shows live upload progress and processing stage breadcrumbs on /submit", async () => {
+    const user = userEvent.setup();
+    signInAs("employee");
+
+    const origUploadDoc = docketPorts.claims.uploadDocument.bind(docketPorts.claims);
+    let resolveDocGate: () => void = () => {};
+    const docGate = new Promise<void>((resolve) => {
+      resolveDocGate = resolve;
+    });
+
+    vi.spyOn(docketPorts.claims, "uploadDocument").mockImplementation(
+      async (claimId, file, docType, onProgress) => {
+        onProgress?.(60);
+        await docGate;
+        return origUploadDoc(claimId, file, docType, onProgress);
+      },
+    );
+
+    await renderAppAt("/submit");
+    const file = new File(["%PDF-1.4\nReceipt"], "hotel-receipt.pdf", {
+      type: "application/pdf",
+    });
+    const input = await screen.findByLabelText("Choose invoice files");
+    await user.upload(input, file);
+    await user.type(await screen.findByLabelText(/Claimed amount/), "1200");
+    await user.click(screen.getByRole("button", { name: "Send" }));
+
+    expect(await screen.findByText(/Uploading hotel-receipt\.pdf · 60%/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Uploading (60%)..." })).toBeDisabled();
+
+    await act(async () => {
+      resolveDocGate();
+    });
+
+    expect(await screen.findByRole("list", { name: "Audit agents" })).toBeInTheDocument();
+    expect(screen.getByText("1. Uploaded")).toBeInTheDocument();
+    expect(screen.getByText("2. Extracting")).toBeInTheDocument();
+    expect(screen.getByText("3. Rule & duplicate checks")).toBeInTheDocument();
+    expect(screen.getByText("4. Final decision")).toBeInTheDocument();
+  });
+
+  it("shows attachment upload stage feedback on /inbox clarification reply", async () => {
+    const user = userEvent.setup();
+    signInAs("employee");
+
+    const origUploadDoc = docketPorts.claims.uploadDocument.bind(docketPorts.claims);
+    let resolveAttachGate: () => void = () => {};
+    const attachGate = new Promise<void>((resolve) => {
+      resolveAttachGate = resolve;
+    });
+
+    vi.spyOn(docketPorts.claims, "uploadDocument").mockImplementation(
+      async (claimId, file, docType, onProgress) => {
+        onProgress?.(70);
+        await attachGate;
+        return origUploadDoc(claimId, file, docType, onProgress);
+      },
+    );
+
+    await renderAppAt("/inbox");
+    const replyButtons = await screen.findAllByRole("button", { name: "Reply" });
+    const firstReply = replyButtons[0];
+    expect(firstReply).toBeDefined();
+    if (firstReply) {
+      await user.click(firstReply);
+    }
+
+    await user.type(screen.getByLabelText("Your reply"), "Attached agenda PDF.");
+    const file = new File(["%PDF-1.4\nAgenda"], "agenda.pdf", { type: "application/pdf" });
+    fireEvent.change(screen.getByLabelText(/Supporting files/), { target: { files: [file] } });
+    await user.click(screen.getByRole("button", { name: "Send reply" }));
+
+    expect(await screen.findByText(/Uploading attachment agenda\.pdf · 70%/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Uploading (70%)..." })).toBeDisabled();
+
+    await act(async () => {
+      resolveAttachGate();
+    });
+
+    expect(await screen.findByText(/Reply sent for/)).toBeInTheDocument();
   });
 });

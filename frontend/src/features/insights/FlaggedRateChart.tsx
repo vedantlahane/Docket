@@ -1,6 +1,6 @@
 import { max } from "d3-array";
 import { scaleLinear, scalePoint } from "d3-scale";
-import { line } from "d3-shape";
+import { area, line } from "d3-shape";
 import { useState } from "react";
 import type { FlaggedSeriesPoint } from "@/api/schemas";
 import { formatConfidence, formatShortDate } from "@/lib/format";
@@ -39,10 +39,20 @@ export default function FlaggedRateChart({ series }: FlaggedRateChartProps) {
     .x((d) => xScale(d.date) ?? MARGIN.left)
     .y((d) => yScale(d.flaggedRate));
 
+  const areaGenerator = area<FlaggedSeriesPoint>()
+    .x((d) => xScale(d.date) ?? MARGIN.left)
+    .y0(MARGIN.top + innerHeight)
+    .y1((d) => yScale(d.flaggedRate));
+
   const pathD = pathGenerator(series) ?? "";
+  const areaD = areaGenerator(series) ?? "";
   const yTicks = [0, maxRate / 2, maxRate];
   const labelStride = series.length > 7 ? Math.ceil(series.length / 6) : 1;
   const activePoint = series.find((pt) => pt.date === activeDate) ?? null;
+
+  const firstRate = series[0]?.flaggedRate ?? 0;
+  const latestRate = series[series.length - 1]?.flaggedRate ?? 0;
+  const deltaPct = Math.round((latestRate - firstRate) * 100);
 
   return (
     <div className="space-y-2">
@@ -55,6 +65,10 @@ export default function FlaggedRateChart({ series }: FlaggedRateChartProps) {
             {formatShortDate(activePoint.date)}: {formatConfidence(activePoint.flaggedRate)} flagged
             ({activePoint.totalClaims} claims)
           </p>
+        ) : series.length > 1 ? (
+          <p className="font-mono text-meta text-ink-2 tabular-nums">
+            {deltaPct > 0 ? `+${deltaPct}%` : `${deltaPct}%`} over period
+          </p>
         ) : null}
       </div>
 
@@ -65,7 +79,7 @@ export default function FlaggedRateChart({ series }: FlaggedRateChartProps) {
           aria-label="Flagged claim rate over time"
           className="block w-full overflow-visible"
         >
-          {/* Hairline Y and X axes (no gridlines, no legend) */}
+          {/* Hairline Y and X axes */}
           <line
             x1={MARGIN.left}
             y1={MARGIN.top}
@@ -87,6 +101,17 @@ export default function FlaggedRateChart({ series }: FlaggedRateChartProps) {
             const yPos = yScale(tick);
             return (
               <g key={tick}>
+                {tick > 0 ? (
+                  <line
+                    x1={MARGIN.left}
+                    y1={yPos}
+                    x2={MARGIN.left + innerWidth}
+                    y2={yPos}
+                    stroke="var(--color-line)"
+                    strokeWidth="1"
+                    strokeDasharray="2 3"
+                  />
+                ) : null}
                 <line
                   x1={MARGIN.left - 4}
                   y1={yPos}
@@ -109,6 +134,7 @@ export default function FlaggedRateChart({ series }: FlaggedRateChartProps) {
             );
           })}
 
+          {areaD ? <path d={areaD} fill="var(--color-ink)" fillOpacity="0.06" /> : null}
           <path d={pathD} fill="none" stroke="var(--color-ink)" strokeWidth="1.5" />
 
           {series.map((point, index) => {
@@ -121,7 +147,18 @@ export default function FlaggedRateChart({ series }: FlaggedRateChartProps) {
 
             return (
               <g key={point.date}>
-                <circle cx={cx} cy={cy} r={isActive ? "5" : "3"} fill="var(--color-ink)" />
+                {isActive ? (
+                  <circle
+                    cx={cx}
+                    cy={cy}
+                    r="8"
+                    fill="none"
+                    stroke="var(--color-ink)"
+                    strokeOpacity="0.35"
+                    strokeWidth="1"
+                  />
+                ) : null}
+                <circle cx={cx} cy={cy} r={isActive ? "4.5" : "3"} fill="var(--color-ink)" />
                 {showPointLabel ? (
                   <text
                     x={cx}

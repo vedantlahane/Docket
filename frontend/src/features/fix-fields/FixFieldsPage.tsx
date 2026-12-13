@@ -2,6 +2,7 @@ import { Link, useNavigate } from "@tanstack/react-router";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { DocketApiError } from "@/api/client";
 import { isFeatureMocked } from "@/api/features";
+import { ClaimSubnav } from "@/features/claim/ClaimSubnav";
 import {
   buildOrderedFixFields,
   type FixFieldKey,
@@ -171,7 +172,7 @@ export function FixFieldsPage({ claimId, batchIdsParam }: FixFieldsPageProps) {
         viewBox="0 0 100 100"
         preserveAspectRatio="none"
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 h-full w-full"
+        className="pointer-events-none absolute inset-0 h-full w-full mix-blend-multiply dark:mix-blend-normal"
       >
         <rect
           data-testid={`bbox-${activeField.key}`}
@@ -218,6 +219,8 @@ export function FixFieldsPage({ claimId, batchIdsParam }: FixFieldsPageProps) {
         subtitle={claimQuery.data?.claimNumber}
         isMock={isFeatureMocked("manual_correction_resume")}
       />
+
+      <ClaimSubnav claimId={claimId} active="fix-fields" showFixFields />
 
       {showSkeleton ? (
         <div className="grid gap-8 md:grid-cols-12">
@@ -483,9 +486,24 @@ export function FixFieldsPage({ claimId, batchIdsParam }: FixFieldsPageProps) {
               />
             ) : null}
 
+            {resumeMutation.isPending ? (
+              <div
+                role="status"
+                aria-live="polite"
+                className="border border-line bg-paper-2 px-3 py-2"
+              >
+                <Dot
+                  tone="medium"
+                  state="pulse"
+                  label="Saving corrected fields & queuing audit re-check..."
+                  className="font-mono text-meta"
+                />
+              </div>
+            ) : null}
+
             <div className="pt-2">
               <Button type="submit" disabled={resumeMutation.isPending}>
-                {resumeMutation.isPending ? "Saving..." : "Save and re-check"}
+                {resumeMutation.isPending ? "Saving & re-checking..." : "Save and re-check"}
               </Button>
             </div>
           </form>

@@ -25,7 +25,7 @@ import { mockRuntimeControls, waitMockDelay } from "@/mocks/config";
 import { db } from "@/mocks/db";
 import { buildExtractedFields, buildTraceSteps, ensureMockSeeded } from "@/mocks/seed";
 
-const pendingPolicyIngestion = new Set<string>();
+const pendingPolicyIngestion = new Map<string, "extracting" | "chunking" | "embedding">();
 
 async function extractMultipartFields(
   request: Request,
@@ -1592,14 +1592,24 @@ export const handlers = [
       if (!user) return errorJson(401, "AUTHENTICATION_ERROR", "Authentication required.");
       let policy = db.policy.findFirst({ where: { id: { equals: String(params.policyId) } } });
       if (!policy) return errorJson(404, "NOT_FOUND", "Policy not found.");
-      if (pendingPolicyIngestion.has(policy.id) && policy.status === "ingesting") {
-        pendingPolicyIngestion.delete(policy.id);
-        const completed = db.policy.update({
-          where: { id: { equals: policy.id } },
-          data: { status: "indexed" },
-        });
-        if (completed) {
-          policy = completed;
+      const stage = pendingPolicyIngestion.get(policy.id);
+      if (stage && policy.status === "ingesting") {
+        if (stage === "extracting") {
+          pendingPolicyIngestion.set(policy.id, "embedding");
+          const next = db.policy.update({
+            where: { id: { equals: policy.id } },
+            data: { ingestionStage: "embedding" },
+          });
+          if (next) policy = next;
+        } else {
+          pendingPolicyIngestion.delete(policy.id);
+          const completed = db.policy.update({
+            where: { id: { equals: policy.id } },
+            data: { status: "indexed", ingestionStage: "ready" },
+          });
+          if (completed) {
+            policy = completed;
+          }
         }
       }
       return HttpResponse.json(policy);
@@ -1625,6 +1635,8 @@ export const handlers = [
         effectiveDate: fields.effective_date || "2026-12-01",
         isActive: true,
         status: "uploaded",
+        ingestionStage: "uploaded",
+        ingestionError: null,
         storageKey: `policies/${filename}`,
         filename,
         sha256Checksum: crypto.randomUUID().replaceAll("-", ""),
@@ -1649,10 +1661,10 @@ export const handlers = [
       const existing = db.policy.findFirst({ where: { id: { equals: policyId } } });
       if (!existing) return errorJson(404, "NOT_FOUND", "Policy not found.");
 
-      pendingPolicyIngestion.add(policyId);
+      pendingPolicyIngestion.set(policyId, "extracting");
       const updated = db.policy.update({
         where: { id: { equals: policyId } },
-        data: { status: "ingesting" },
+        data: { status: "ingesting", ingestionStage: "extracting", ingestionError: null },
       });
 
       let policyRules = db.rule.findMany({ where: { policyId: { equals: policyId } } });

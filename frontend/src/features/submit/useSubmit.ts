@@ -125,12 +125,21 @@ export function createSampleBatch(): QueuedSubmissionFile[] {
 
 export { formatFileRejectError };
 
+export interface SubmitUploadStageInfo {
+  phase: "creating" | "uploading" | "uploaded" | "starting_audit";
+  filename?: string;
+  index?: number;
+  total?: number;
+  percent?: number;
+}
+
 interface SubmitBatchPayload {
   items: QueuedSubmissionFile[];
   form: SubmitFormValues;
   submissionMode?: "separate" | "single_claim";
   lineItems?: ClaimLineItemIn[];
   onFileProgress: (localId: string, progress: number) => void;
+  onStageChange?: (info: SubmitUploadStageInfo) => void;
 }
 
 function resolveSubtotalAndTax(
@@ -166,6 +175,7 @@ export function useSubmitBatchMutation() {
       submissionMode = "separate",
       lineItems,
       onFileProgress,
+      onStageChange,
     }: SubmitBatchPayload) => {
       const formAmount = Number(form.totalAmount);
       const createdClaims: ClaimDetail[] = [];
@@ -176,6 +186,12 @@ export function useSubmitBatchMutation() {
           throw new Error("At least one file is required.");
         }
         onFileProgress(primary.localId, 5);
+        onStageChange?.({
+          phase: "creating",
+          filename: primary.file.name,
+          index: 1,
+          total: items.length,
+        });
         const { subtotal, taxAmount } = resolveSubtotalAndTax(
           formAmount,
           form.subtotal,
@@ -200,15 +216,44 @@ export function useSubmitBatchMutation() {
           const entry = items[i];
           if (!entry) continue;
           const docType = i === 0 ? "invoice" : "supporting";
+          onStageChange?.({
+            phase: "uploading",
+            filename: entry.file.name,
+            index: i + 1,
+            total: items.length,
+            percent: 0,
+          });
           await docketPorts.claims.uploadDocument(created.id, entry.file, docType, (pct) => {
             onFileProgress(entry.localId, pct);
+            onStageChange?.({
+              phase: "uploading",
+              filename: entry.file.name,
+              index: i + 1,
+              total: items.length,
+              percent: pct,
+            });
           });
           onFileProgress(entry.localId, 100);
+          onStageChange?.({
+            phase: "uploaded",
+            filename: entry.file.name,
+            index: i + 1,
+            total: items.length,
+            percent: 100,
+          });
         }
         createdClaims.push(created);
       } else {
-        for (const item of items) {
+        for (let idx = 0; idx < items.length; idx += 1) {
+          const item = items[idx];
+          if (!item) continue;
           onFileProgress(item.localId, 5);
+          onStageChange?.({
+            phase: "creating",
+            filename: item.file.name,
+            index: idx + 1,
+            total: items.length,
+          });
           const overrideAmount = item.override?.totalAmount?.trim()
             ? Number(item.override.totalAmount)
             : Number.NaN;
@@ -259,15 +304,36 @@ export function useSubmitBatchMutation() {
             enqueueProcessing: false,
           });
 
+          onStageChange?.({
+            phase: "uploading",
+            filename: item.file.name,
+            index: idx + 1,
+            total: items.length,
+            percent: 10,
+          });
           await docketPorts.claims.uploadDocument(created.id, item.file, "invoice", (pct) => {
             onFileProgress(item.localId, pct);
+            onStageChange?.({
+              phase: "uploading",
+              filename: item.file.name,
+              index: idx + 1,
+              total: items.length,
+              percent: pct,
+            });
           });
-
           onFileProgress(item.localId, 100);
+          onStageChange?.({
+            phase: "uploaded",
+            filename: item.file.name,
+            index: idx + 1,
+            total: items.length,
+            percent: 100,
+          });
           createdClaims.push(created);
         }
       }
 
+      onStageChange?.({ phase: "starting_audit", total: items.length });
       return {
         claimIds: createdClaims.map((claim) => claim.id),
         claims: createdClaims,
@@ -447,22 +513,42 @@ export function useClaimProcessingMonitor({
       return;
     }
     const status = pollingQuery.data.status;
+    if (status === "submitted") {
+      setState((prev) => ({
+        ...prev,
+        stage: "reading",
+        agents: { validation: "running", duplicate: "pending", policy_rag: "pending" },
+        message: "Uploaded. Queuing field extraction and audit checks...",
+        error: null,
+        usingPollingFallback: true,
+      }));
+      return;
+    }
+    if (status === "processing") {
+      setState((prev) => ({
+        ...prev,
+        stage: "checking",
+        agents: { validation: "done", duplicate: "running", policy_rag: "running" },
+        message: "Extracting fields and checking rules, duplicates, and policy evidence...",
+        error: null,
+        usingPollingFallback: true,
+      }));
+      return;
+    }
     if (status === "needs_manual_correction") {
       onQualityGateRef.current(claimId);
       return;
     }
-    if (status !== "submitted" && status !== "processing") {
-      setState({
-        stage: "done",
-        agents: { validation: "done", duplicate: "done", policy_rag: "done" },
-        retryCount: 0,
-        maxRetries: 3,
-        message: "Audit complete.",
-        error: null,
-        usingPollingFallback: true,
-      });
-      onCompleteRef.current(claimId);
-    }
+    setState({
+      stage: "done",
+      agents: { validation: "done", duplicate: "done", policy_rag: "done" },
+      retryCount: 0,
+      maxRetries: 3,
+      message: "Audit complete.",
+      error: null,
+      usingPollingFallback: true,
+    });
+    onCompleteRef.current(claimId);
   }, [claimId, enabled, pollingQuery.data, state.usingPollingFallback]);
 
   useEffect(() => {

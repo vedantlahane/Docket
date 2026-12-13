@@ -36,6 +36,8 @@ from backend.app.db.base import utcnow
 from backend.app.db.models import (
     AgentFinding,
     Claim,
+    ClaimDocument,
+    ClaimLineItem,
     DuplicateMatch,
     ExtractedData,
     ExtractedField,
@@ -81,6 +83,8 @@ class ClaimWorkflowState(TypedDict):
     claim_number: str
     claim_ctx: dict[str, Any]
     documents: list[dict[str, Any]]
+    all_docs_known: bool
+    precheck_matches: list[dict[str, Any]]
     ocr_results: list[dict[str, Any]]
     passed_quality_gate: bool
     missing_fields: list[str]
@@ -122,8 +126,22 @@ def _serialize_claim(claim: Claim) -> dict[str, Any]:
         "total_amount": f"{claim.total_amount:.2f}",
         "category": claim.category,
         "description": claim.description,
+        "vendor_gstin": claim.vendor_gstin,
+        "buyer_gstin": claim.buyer_gstin,
         "document_checksums": [
             doc.sha256_checksum for doc in (claim.__dict__.get("documents") or []) if doc.sha256_checksum
+        ],
+        "document_dhashes": [
+            doc.image_dhash for doc in (claim.__dict__.get("documents") or []) if doc.image_dhash
+        ],
+        "document_statuses": [
+            {
+                "document_id": str(doc.id),
+                "filename": doc.filename,
+                "document_status": doc.document_status or "original",
+                "evidence": doc.document_status_evidence,
+            }
+            for doc in (claim.__dict__.get("documents") or [])
         ],
         "line_items": [
             {
@@ -335,6 +353,271 @@ class ClaimWorkflowOrchestrator:
                 "trace": [{"node": "retrieve_documents", "duration_ms": elapsed_ms, "docs": len(docs_meta)}],
             }
 
+        def precheck_duplicate(state: ClaimWorkflowState) -> dict[str, Any]:
+            started_at = utcnow()
+            t0 = time.perf_counter()
+            claim_uuid = UUID(state["claim_id"])
+            thread_id = state["thread_id"]
+            docs = state.get("documents", [])
+            precheck_matches: list[dict[str, Any]] = []
+            all_docs_known = False
+
+            if runtime.settings.skip_known_bills and docs:
+                with runtime.session_factory() as db:
+                    cur_claim = db.get(Claim, claim_uuid)
+                    cur_submitter_id = cur_claim.submitter_id if cur_claim else None
+                    cur_docs = list(
+                        db.scalars(select(ClaimDocument).where(ClaimDocument.claim_id == claim_uuid)).all()
+                    )
+                    unique_checksums = {d.sha256_checksum.strip().lower() for d in cur_docs if d.sha256_checksum}
+                    if unique_checksums:
+                        matched_checksums: set[str] = set()
+                        prior_rows = list(
+                            db.execute(
+                                select(ClaimDocument, Claim)
+                                .join(Claim, ClaimDocument.claim_id == Claim.id)
+                                .where(
+                                    Claim.id != claim_uuid,
+                                    Claim.status != ClaimStatus.REJECTED,
+                                    ClaimDocument.sha256_checksum.in_(list(unique_checksums)),
+                                )
+                                .order_by(Claim.created_at.asc())
+                            ).all()
+                        )
+                        seen_prior_claims: set[UUID] = set()
+                        for prior_doc, prior_claim in prior_rows:
+                            matched_checksums.add(prior_doc.sha256_checksum.strip().lower())
+                            if prior_claim.id in seen_prior_claims:
+                                continue
+                            seen_prior_claims.add(prior_claim.id)
+                            cross_emp = (
+                                cur_submitter_id is not None and prior_claim.submitter_id != cur_submitter_id
+                            )
+                            cur_total = _to_decimal(state["claim_ctx"].get("total_amount")) or Decimal("0.00")
+                            precheck_matches.append(
+                                {
+                                    "matched_claim_id": str(prior_claim.id),
+                                    "matched_claim_number": prior_claim.claim_number,
+                                    "matched_submitter_id": str(prior_claim.submitter_id),
+                                    "cross_employee": cross_emp,
+                                    "sha256_checksum": prior_doc.sha256_checksum,
+                                    "matched_vendor_name": prior_claim.vendor_name,
+                                    "matched_invoice_number": prior_claim.invoice_number,
+                                    "matched_invoice_date": (
+                                        prior_claim.invoice_date.isoformat()
+                                        if prior_claim.invoice_date
+                                        else None
+                                    ),
+                                    "matched_total_amount": f"{Decimal(str(prior_claim.total_amount)):.2f}",
+                                    "matched_currency": prior_claim.currency,
+                                    "differences": [
+                                        {
+                                            "field": "vendorName",
+                                            "label": "Vendor",
+                                            "currentValue": state["claim_ctx"].get("vendor_name") or "—",
+                                            "matchedValue": prior_claim.vendor_name or "—",
+                                            "differs": (state["claim_ctx"].get("vendor_name") or "").lower()
+                                            != (prior_claim.vendor_name or "").lower(),
+                                        },
+                                        {
+                                            "field": "invoiceNumber",
+                                            "label": "Invoice #",
+                                            "currentValue": state["claim_ctx"].get("invoice_number") or "—",
+                                            "matchedValue": prior_claim.invoice_number or "—",
+                                            "differs": (state["claim_ctx"].get("invoice_number") or "").lower()
+                                            != (prior_claim.invoice_number or "").lower(),
+                                        },
+                                        {
+                                            "field": "invoiceDate",
+                                            "label": "Date",
+                                            "currentValue": state["claim_ctx"].get("invoice_date") or "—",
+                                            "matchedValue": (
+                                                prior_claim.invoice_date.isoformat()
+                                                if prior_claim.invoice_date
+                                                else "—"
+                                            ),
+                                            "differs": (state["claim_ctx"].get("invoice_date") or "—")
+                                            != (
+                                                prior_claim.invoice_date.isoformat()
+                                                if prior_claim.invoice_date
+                                                else "—"
+                                            ),
+                                        },
+                                        {
+                                            "field": "totalAmount",
+                                            "label": "Total",
+                                            "currentValue": f"{cur_total:.2f}",
+                                            "matchedValue": f"{Decimal(str(prior_claim.total_amount)):.2f}",
+                                            "differs": f"{cur_total:.2f}"
+                                            != f"{Decimal(str(prior_claim.total_amount)):.2f}",
+                                        },
+                                    ],
+                                }
+                            )
+                        all_docs_known = len(matched_checksums) == len(unique_checksums)
+
+            elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
+            record_agent_run(
+                runtime.session_factory,
+                claim_id=claim_uuid,
+                thread_id=thread_id,
+                agent="precheck",
+                tool="precheck_duplicate",
+                started_at=started_at,
+                duration_ms=elapsed_ms,
+                input_data={"docs_checked": len(docs)},
+                output_data={"all_docs_known": all_docs_known, "matches": len(precheck_matches)},
+            )
+            return {
+                "all_docs_known": all_docs_known,
+                "precheck_matches": precheck_matches,
+                "trace": [
+                    {
+                        "node": "precheck_duplicate",
+                        "duration_ms": elapsed_ms,
+                        "all_docs_known": all_docs_known,
+                        "matches": len(precheck_matches),
+                    }
+                ],
+            }
+
+        def route_after_precheck(state: ClaimWorkflowState) -> str:
+            return "precheck_short_circuit" if state.get("all_docs_known") else "ocr_extract"
+
+        def precheck_short_circuit(state: ClaimWorkflowState) -> dict[str, Any]:
+            started_at = utcnow()
+            t0 = time.perf_counter()
+            claim_uuid = UUID(state["claim_id"])
+            thread_id = state["thread_id"]
+            matches = state.get("precheck_matches", [])
+            matched_rule_id = "R1_PRECHECK_KNOWN_DOCUMENT"
+            summary_text = (
+                f"Pre-OCR duplicate check matched all {len(state.get('documents', []))} uploaded "
+                "file(s) to previously processed claim(s); skipped OCR and LLM evaluation."
+            )
+
+            precheck_findings: list[dict[str, Any]] = []
+            for m in matches:
+                prefix = (
+                    "Pre-OCR cross-employee identical document"
+                    if m.get("cross_employee")
+                    else "Pre-OCR identical document upload"
+                )
+                precheck_findings.append(
+                    {
+                        "agent_type": AgentType.DUPLICATE.value,
+                        "severity": FindingSeverity.CRITICAL.value,
+                        "rule_code": "DOCUMENT_HASH_DUPLICATE",
+                        "source_field_key": "vendor_name",
+                        "title": f"{prefix}: {m['matched_claim_number']}",
+                        "explanation": (
+                            f"Document SHA-256 already exists on claim {m['matched_claim_number']}; "
+                            "OCR and LLM calls skipped."
+                        ),
+                        "citations": [],
+                        "structured_output": {
+                            "matched_claim_id": m["matched_claim_id"],
+                            "matched_claim_number": m["matched_claim_number"],
+                            "matched_submitter_id": m["matched_submitter_id"],
+                            "cross_employee": bool(m.get("cross_employee")),
+                            "match_type": "document_hash",
+                            "similarity_score": 1.0,
+                            "vendor_similarity": 1.0,
+                            "invoice_similarity": 0.0,
+                            "precheck_skipped_ocr": True,
+                            "differences": m.get("differences") or [],
+                        },
+                    }
+                )
+
+            with runtime.session_factory() as db:
+                claim = db.get(Claim, claim_uuid)
+                assert claim is not None
+                for old in db.scalars(select(AgentFinding).where(AgentFinding.claim_id == claim.id)).all():
+                    db.delete(old)
+                for old_d in db.scalars(select(DuplicateMatch).where(DuplicateMatch.claim_id == claim.id)).all():
+                    db.delete(old_d)
+                db.flush()
+
+                for item in precheck_findings:
+                    so = item["structured_output"]
+                    db.add(
+                        AgentFinding(
+                            claim_id=claim.id,
+                            agent_type=AgentType.DUPLICATE,
+                            severity=FindingSeverity.CRITICAL,
+                            rule_code=item["rule_code"],
+                            source_field_key=item["source_field_key"],
+                            title=item["title"],
+                            explanation=item["explanation"],
+                            citations=[],
+                            structured_output=so,
+                        )
+                    )
+                    db.add(
+                        DuplicateMatch(
+                            claim_id=claim.id,
+                            matched_claim_id=UUID(str(so["matched_claim_id"])),
+                            match_type="document_hash",
+                            similarity_score=1.0,
+                            differences_json=so.get("differences") or [],
+                            explanation=item["explanation"],
+                        )
+                    )
+
+                claim.status = ClaimStatus.ESCALATED
+                claim.risk_level = RiskLevel.CRITICAL
+                claim.ai_summary = summary_text
+                claim.ai_confidence = 1.0
+                claim.recommended_action = "escalate"
+                claim.verdict = "escalated"
+                claim.matched_rule_id = matched_rule_id
+
+                AuditService.record_event(
+                    db,
+                    event_type="claim.routed_to_review",
+                    actor_type=ActorType.AGENT,
+                    claim_id=claim.id,
+                    payload={
+                        "status": ClaimStatus.ESCALATED.value,
+                        "risk_level": RiskLevel.CRITICAL.value,
+                        "matched_rule_id": matched_rule_id,
+                        "precheck_skipped_ocr": True,
+                        "findings_count": len(precheck_findings),
+                    },
+                )
+                db.commit()
+
+            elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
+            record_agent_run(
+                runtime.session_factory,
+                claim_id=claim_uuid,
+                thread_id=thread_id,
+                agent="precheck",
+                tool="precheck_short_circuit",
+                started_at=started_at,
+                duration_ms=elapsed_ms,
+                model="deterministic-precheck",
+                output_data={"status": ClaimStatus.ESCALATED.value, "skipped_ocr": True},
+            )
+            emit_workflow_event(
+                runtime.session_factory,
+                claim_id=claim_uuid,
+                stage="done",
+                agents={"validation": "done", "duplicate": "done", "policy_rag": "done"},
+                max_retries=max(1, runtime.settings.max_job_retries),
+                claim_status=ClaimStatus.ESCALATED,
+                message=f"Pre-OCR duplicate match escalated ({matched_rule_id}).",
+            )
+            return {
+                "passed_quality_gate": True,
+                "confidence_score": 1.0,
+                "findings": precheck_findings,
+                "final_status": ClaimStatus.ESCALATED.value,
+                "risk_level": RiskLevel.CRITICAL.value,
+                "trace": [{"node": "precheck_short_circuit", "duration_ms": elapsed_ms, "skipped_ocr": True}],
+            }
+
         def ocr_extract(state: ClaimWorkflowState, config: RunnableConfig) -> dict[str, Any]:
             started_at = utcnow()
             t0 = time.perf_counter()
@@ -342,26 +625,56 @@ class ClaimWorkflowOrchestrator:
             claim_uuid = UUID(state["claim_id"])
             thread_id = state["thread_id"]
             results: list[dict[str, Any]] = []
-            for doc in state.get("documents", []):
-                raw_bytes = doc_cache.get(doc["id"])
-                if raw_bytes is None:
-                    raw_bytes = runtime.storage.get_object(doc["storage_key"])
-                extracted = runtime.ocr.extract_document(
-                    filename=doc["filename"],
-                    content_type=doc["content_type"],
-                    data=raw_bytes,
-                )
-                results.append(
-                    {
-                        "document_id": doc["id"],
-                        "filename": doc["filename"],
-                        "raw_text": extracted.raw_text,
-                        "confidence": extracted.confidence,
-                        "extracted_fields": extracted.extracted_fields,
-                        "engine": extracted.engine,
-                        "warnings": extracted.warnings,
-                    }
-                )
+            ocr_token_usage = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+            ocr_cost_inr = Decimal("0.0000")
+            ocr_used_fallback = False
+            ocr_model: str | None = None
+
+            with runtime.session_factory() as db:
+                for doc in state.get("documents", []):
+                    raw_bytes = doc_cache.get(doc["id"])
+                    if raw_bytes is None:
+                        raw_bytes = runtime.storage.get_object(doc["storage_key"])
+                    extracted = runtime.ocr.extract_document(
+                        filename=doc["filename"],
+                        content_type=doc["content_type"],
+                        data=raw_bytes,
+                    )
+                    doc_status = getattr(extracted, "document_status", "original") or "original"
+                    doc_evidence = getattr(extracted, "document_status_evidence", None)
+                    doc_row = db.get(ClaimDocument, UUID(doc["id"]))
+                    if doc_row is not None:
+                        doc_row.document_status = doc_status
+                        doc_row.document_status_evidence = doc_evidence
+
+                    t_usage = getattr(extracted, "token_usage", {}) or {}
+                    for k in ocr_token_usage:
+                        ocr_token_usage[k] += int(t_usage.get(k, 0))
+                    ocr_cost_inr += Decimal(str(getattr(extracted, "cost_inr", 0.0)))
+                    ocr_used_fallback = ocr_used_fallback or bool(getattr(extracted, "used_fallback", False))
+                    ext_model = getattr(extracted, "model_used", None)
+                    if ext_model:
+                        ocr_model = ext_model
+
+                    results.append(
+                        {
+                            "document_id": doc["id"],
+                            "filename": doc["filename"],
+                            "raw_text": extracted.raw_text,
+                            "confidence": extracted.confidence,
+                            "extracted_fields": extracted.extracted_fields,
+                            "engine": extracted.engine,
+                            "warnings": extracted.warnings,
+                            "document_status": doc_status,
+                            "document_status_evidence": doc_evidence,
+                            "discount": str(getattr(extracted, "discount", Decimal("0.00"))),
+                            "round_off": str(getattr(extracted, "round_off", Decimal("0.00"))),
+                            "gst_breakup": dict(getattr(extracted, "gst_breakup", {}) or {}),
+                            "line_items": list(getattr(extracted, "line_items", []) or []),
+                        }
+                    )
+                db.commit()
+
             elapsed_ms = round((time.perf_counter() - t0) * 1000, 2)
             record_agent_run(
                 runtime.session_factory,
@@ -371,11 +684,17 @@ class ClaimWorkflowOrchestrator:
                 tool="ocr_extract",
                 started_at=started_at,
                 duration_ms=elapsed_ms,
+                tokens_in=ocr_token_usage["prompt_tokens"],
+                tokens_out=ocr_token_usage["completion_tokens"],
+                cost_inr=ocr_cost_inr.quantize(Decimal("0.0001")),
+                model=ocr_model,
+                used_fallback=ocr_used_fallback,
                 input_data={"documents": [d["filename"] for d in state.get("documents", [])]},
                 output_data={"extracted_docs": len(results)},
             )
             return {
                 "ocr_results": results,
+                "token_usage_entries": [ocr_token_usage],
                 "trace": [{"node": "ocr_extract", "duration_ms": elapsed_ms, "extracted_docs": len(results)}],
             }
 
@@ -387,10 +706,25 @@ class ClaimWorkflowOrchestrator:
             ocr_results = state.get("ocr_results", [])
 
             merged_ocr_fields: dict[str, Any] = {}
+            merged_gst_breakup: dict[str, str] = {}
+            merged_ocr_line_items: list[dict[str, Any]] = []
+            total_discount = Decimal("0.00")
+            total_round_off = Decimal("0.00")
             for res in ocr_results:
                 for key, val in (res.get("extracted_fields") or {}).items():
                     if val is not None and key not in merged_ocr_fields:
                         merged_ocr_fields[key] = val
+                for tax_k, tax_v in (res.get("gst_breakup") or {}).items():
+                    if tax_k not in merged_gst_breakup and tax_v is not None:
+                        merged_gst_breakup[tax_k] = str(tax_v)
+                if not merged_ocr_line_items and res.get("line_items"):
+                    merged_ocr_line_items = list(res["line_items"])
+                disc_dec = _to_decimal(res.get("discount"))
+                if disc_dec is not None:
+                    total_discount += disc_dec
+                ro_dec = _to_decimal(res.get("round_off"))
+                if ro_dec is not None:
+                    total_round_off += ro_dec
 
             with runtime.session_factory() as db:
                 claim = db.scalar(
@@ -405,6 +739,16 @@ class ClaimWorkflowOrchestrator:
 
                 if not claim.vendor_name and merged_ocr_fields.get("vendor_name"):
                     claim.vendor_name = str(merged_ocr_fields["vendor_name"]).strip()
+                if not claim.vendor_gstin and merged_ocr_fields.get("vendor_gstin"):
+                    claim.vendor_gstin = str(merged_ocr_fields["vendor_gstin"]).strip()[:15]
+                if not claim.buyer_gstin and merged_ocr_fields.get("buyer_gstin"):
+                    claim.buyer_gstin = str(merged_ocr_fields["buyer_gstin"]).strip()[:15]
+                if (
+                    claim.total_amount == Decimal("0.00")
+                    and merged_ocr_fields.get("currency")
+                    and len(str(merged_ocr_fields["currency"]).strip()) == 3
+                ):
+                    claim.currency = str(merged_ocr_fields["currency"]).strip().upper()
                 if not claim.invoice_number and merged_ocr_fields.get("invoice_number"):
                     claim.invoice_number = str(merged_ocr_fields["invoice_number"]).strip()
                 if claim.invoice_date is None and merged_ocr_fields.get("invoice_date"):
@@ -423,6 +767,25 @@ class ClaimWorkflowOrchestrator:
                     parsed_tot = _to_decimal(merged_ocr_fields["total_amount"])
                     if parsed_tot is not None:
                         claim.total_amount = parsed_tot
+                if not claim.line_items and merged_ocr_line_items:
+                    for item in merged_ocr_line_items:
+                        qty = _to_decimal(item.get("quantity")) or Decimal("1.00")
+                        if qty <= Decimal("0"):
+                            qty = Decimal("1.00")
+                        unit_p = _to_decimal(item.get("unit_price")) or Decimal("0.00")
+                        amt = _to_decimal(item.get("amount")) or Decimal("0.00")
+                        desc = str(item.get("description") or "").strip()[:300]
+                        if desc and unit_p >= Decimal("0") and amt >= Decimal("0"):
+                            claim.line_items.append(
+                                ClaimLineItem(
+                                    description=desc,
+                                    quantity=qty,
+                                    unit_price=unit_p,
+                                    amount=amt,
+                                    category=item.get("category"),
+                                )
+                            )
+                    db.flush()
 
                 claim.fingerprint = compute_claim_fingerprint(
                     vendor_name=claim.vendor_name,
@@ -432,6 +795,9 @@ class ClaimWorkflowOrchestrator:
                 )
 
                 updated_ctx = _serialize_claim(claim)
+                updated_ctx["discount"] = f"{total_discount:.2f}"
+                updated_ctx["round_off"] = f"{total_round_off:.2f}"
+                updated_ctx["gst_breakup"] = merged_gst_breakup
 
                 missing_fields: list[str] = []
                 if not (claim.vendor_name and claim.vendor_name.strip()):
@@ -1148,6 +1514,7 @@ class ClaimWorkflowOrchestrator:
                 claim.ai_confidence = float(state.get("confidence_score") or 0.0)
                 claim.recommended_action = route_decision.recommended_action
                 claim.verdict = route_decision.status.value.replace("_", " ")
+                claim.matched_rule_id = route_decision.matched_rule_id
 
                 AuditService.record_event(
                     db,
@@ -1223,6 +1590,8 @@ class ClaimWorkflowOrchestrator:
             }
 
         builder.add_node("retrieve_documents", retrieve_documents)
+        builder.add_node("precheck_duplicate", precheck_duplicate)
+        builder.add_node("precheck_short_circuit", precheck_short_circuit)
         builder.add_node("ocr_extract", ocr_extract)
         builder.add_node("normalize_and_check_confidence", normalize_and_check_confidence)
         builder.add_node("route_manual_correction", route_manual_correction)
@@ -1235,7 +1604,16 @@ class ClaimWorkflowOrchestrator:
         builder.add_node("audit_synthesis", audit_synthesis)
 
         builder.add_edge(START, "retrieve_documents")
-        builder.add_edge("retrieve_documents", "ocr_extract")
+        builder.add_edge("retrieve_documents", "precheck_duplicate")
+        builder.add_conditional_edges(
+            "precheck_duplicate",
+            route_after_precheck,
+            {
+                "ocr_extract": "ocr_extract",
+                "precheck_short_circuit": "precheck_short_circuit",
+            },
+        )
+        builder.add_edge("precheck_short_circuit", END)
         builder.add_edge("ocr_extract", "normalize_and_check_confidence")
         builder.add_conditional_edges(
             "normalize_and_check_confidence",
@@ -1321,6 +1699,8 @@ class ClaimWorkflowOrchestrator:
             "claim_number": "",
             "claim_ctx": {},
             "documents": [],
+            "all_docs_known": False,
+            "precheck_matches": [],
             "ocr_results": [],
             "passed_quality_gate": False,
             "missing_fields": [],

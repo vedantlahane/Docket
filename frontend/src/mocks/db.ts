@@ -18,6 +18,8 @@ export const db = factory({
     effectiveDate: String,
     isActive: Boolean,
     status: String,
+    ingestionStage: () => "ready",
+    ingestionError: nullable(String),
     storageKey: String,
     filename: String,
     sha256Checksum: String,

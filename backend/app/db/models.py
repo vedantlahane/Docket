@@ -154,7 +154,10 @@ class Claim(Base):
     category: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     department: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    vendor_gstin: Mapped[str | None] = mapped_column(String(15), nullable=True)
+    buyer_gstin: Mapped[str | None] = mapped_column(String(15), nullable=True)
     fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    matched_rule_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     ai_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     ai_confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
     recommended_action: Mapped[str | None] = mapped_column(String(64), nullable=True)
@@ -222,6 +225,9 @@ class ClaimDocument(Base):
     content_type: Mapped[str] = mapped_column(String(120), nullable=False)
     size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
     sha256_checksum: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    image_dhash: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    document_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    document_status_evidence: Mapped[str | None] = mapped_column(Text, nullable=True)
     storage_key: Mapped[str] = mapped_column(String(512), unique=True, nullable=False)
     document_type: Mapped[DocumentType] = mapped_column(
         SAEnum(DocumentType, values_callable=lambda x: [e.value for e in x]),

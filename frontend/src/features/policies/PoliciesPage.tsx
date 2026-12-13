@@ -1,6 +1,6 @@
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useNavigate } from "@tanstack/react-router";
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { toast } from "sonner";
 import { DocketApiError } from "@/api/client";
@@ -14,6 +14,8 @@ import {
 } from "@/api/schemas";
 import { useAdminCreateUserMutation } from "@/features/auth/useAuth";
 import {
+  formatPolicyIngestionStage,
+  type PolicyUploadStage,
   useCreateRuleMutation,
   useDeactivatePolicyMutation,
   usePoliciesListQuery,
@@ -75,20 +77,45 @@ const POLICY_CATEGORIES = [
   "general",
 ] as const;
 
-function mapIngestionDot(status: PolicyStatus): {
+function mapIngestionDot(
+  status: PolicyStatus,
+  ingestionStage?: string | null,
+): {
   tone: DotTone;
   state: DotState;
   label: string;
+  detail: string;
 } {
+  const stageInfo = formatPolicyIngestionStage(status, ingestionStage);
   switch (status) {
     case "uploaded":
-      return { tone: "neutral", state: "empty", label: "Queued" };
+      return {
+        tone: "neutral",
+        state: "empty",
+        label: stageInfo.dotLabel,
+        detail: stageInfo.detailLabel,
+      };
     case "ingesting":
-      return { tone: "medium", state: "pulse", label: "Indexing" };
+      return {
+        tone: "medium",
+        state: "pulse",
+        label: stageInfo.dotLabel,
+        detail: stageInfo.detailLabel,
+      };
     case "indexed":
-      return { tone: "low", state: "solid", label: "Ready" };
+      return {
+        tone: "low",
+        state: "solid",
+        label: stageInfo.dotLabel,
+        detail: stageInfo.detailLabel,
+      };
     case "failed":
-      return { tone: "high", state: "solid", label: "Failed" };
+      return {
+        tone: "high",
+        state: "solid",
+        label: stageInfo.dotLabel,
+        detail: stageInfo.detailLabel,
+      };
   }
 }
 
@@ -317,6 +344,23 @@ export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageP
   const [uploadEffectiveDate, setUploadEffectiveDate] = useState("2026-12-10");
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
+  const [uploadStage, setUploadStage] = useState<PolicyUploadStage>("idle");
+  const [uploadPercent, setUploadPercent] = useState(0);
+  const [lastIngestionSummary, setLastIngestionSummary] = useState<{
+    title: string;
+    status: PolicyStatus;
+    error?: string | null;
+    pagesExtracted?: number;
+    chunksIndexed?: number;
+    rulesCount?: number;
+  } | null>(null);
+  const pendingIngestionMetaRef = useRef<{
+    policyId: string;
+    title: string;
+    pagesExtracted: number;
+    chunksIndexed: number;
+    rulesCount: number;
+  } | null>(null);
 
   const [editingRule, setEditingRule] = useState<Rule | null>(null);
   const [editName, setEditName] = useState("");
@@ -334,10 +378,31 @@ export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageP
     includeInactive: includeInactiveRules || undefined,
   });
 
-  const clearPolling = useCallback(() => {
+  const handleIngestionSettled = useCallback((policy: PolicyDoc) => {
     setPollingPolicyId(null);
+    const meta = pendingIngestionMetaRef.current;
+    const matched = meta && meta.policyId === policy.id ? meta : null;
+    if (matched) {
+      pendingIngestionMetaRef.current = null;
+    }
+    if (policy.status === "indexed") {
+      setLastIngestionSummary({
+        title: policy.title,
+        status: "indexed",
+        pagesExtracted: matched?.pagesExtracted,
+        chunksIndexed: matched?.chunksIndexed,
+        rulesCount: matched?.rulesCount,
+      });
+      toast.success(`Policy ${policy.title} is ready for compliance checks.`);
+    } else if (policy.status === "failed") {
+      setLastIngestionSummary({
+        title: policy.title,
+        status: "failed",
+        error: policy.ingestionError,
+      });
+    }
   }, []);
-  usePolicyIngestionPollQuery(pollingPolicyId, clearPolling);
+  const pollingQuery = usePolicyIngestionPollQuery(pollingPolicyId, handleIngestionSettled);
 
   const uploadMutation = useUploadPolicyMutation();
   const deactivateMutation = useDeactivatePolicyMutation();
@@ -366,10 +431,24 @@ export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageP
     });
   };
 
+  const resetUploadProgress = useCallback(() => {
+    setUploadStage("idle");
+    setUploadPercent(0);
+  }, []);
+
+  const handleUploadDialogChange = (open: boolean) => {
+    setUploadOpen(open);
+    if (!open) {
+      resetUploadProgress();
+      setUploadError(null);
+    }
+  };
+
   const handleUploadSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
     setUploadError(null);
-    if (!uploadTitle.trim()) {
+    const trimmedTitle = uploadTitle.trim();
+    if (!trimmedTitle) {
       setUploadError("Enter a policy title.");
       return;
     }
@@ -378,19 +457,55 @@ export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageP
       return;
     }
 
+    setLastIngestionSummary(null);
+    setUploadPercent(0);
+    setUploadStage("uploading");
     try {
       const result = await uploadMutation.mutateAsync({
-        title: uploadTitle.trim(),
+        title: trimmedTitle,
         category: uploadCategory,
         version: uploadVersion.trim() || "1.0",
         effectiveDate: uploadEffectiveDate,
         file: uploadFile,
+        onProgress: (pct) => setUploadPercent(pct),
+        onStageChange: (stage) => setUploadStage(stage),
       });
-      setPollingPolicyId(result.uploaded.id);
+      const summary = {
+        policyId: result.uploaded.id,
+        title: result.uploaded.title || trimmedTitle,
+        pagesExtracted: result.ingestion.pagesExtracted,
+        chunksIndexed: result.ingestion.chunksIndexed,
+        rulesCount: result.ingestion.extractedRules.length,
+      };
+      if (result.ingestion.status === "indexed") {
+        setPollingPolicyId(null);
+        setLastIngestionSummary({
+          title: summary.title,
+          status: "indexed",
+          pagesExtracted: summary.pagesExtracted,
+          chunksIndexed: summary.chunksIndexed,
+          rulesCount: summary.rulesCount,
+        });
+        toast.success(
+          `Indexed ${summary.title} (${summary.rulesCount} ${summary.rulesCount === 1 ? "rule" : "rules"} drafted).`,
+        );
+      } else if (result.ingestion.status === "failed") {
+        setPollingPolicyId(null);
+        setLastIngestionSummary({
+          title: summary.title,
+          status: "failed",
+          error: "Ingestion failed while extracting policy text.",
+        });
+      } else {
+        pendingIngestionMetaRef.current = summary;
+        setPollingPolicyId(result.uploaded.id);
+      }
       setUploadOpen(false);
       setUploadTitle("");
       setUploadFile(null);
+      resetUploadProgress();
     } catch {
+      resetUploadProgress();
       // Inline ErrorState displays uploadMutation.error
     }
   };
@@ -440,6 +555,7 @@ export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageP
           effectiveDate: editEffectiveDate,
         },
       });
+      toast.success(`Saved new version of ${editingRule.ruleCode}.`);
       setEditingRule(null);
     } catch {
       // Inline ErrorState displays saveRuleVersionMutation.error
@@ -515,14 +631,64 @@ export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageP
     }
   };
 
-  const handleRetryIngest = async (policyId: string) => {
-    setPollingPolicyId(policyId);
+  const handleRetryIngest = async (policy: PolicyDoc) => {
+    setLastIngestionSummary(null);
+    setPollingPolicyId(policy.id);
     try {
-      await retryIngestMutation.mutateAsync(policyId);
+      const result = await retryIngestMutation.mutateAsync(policy.id);
+      const summary = {
+        policyId: policy.id,
+        title: policy.title,
+        pagesExtracted: result.pagesExtracted,
+        chunksIndexed: result.chunksIndexed,
+        rulesCount: result.extractedRules.length,
+      };
+      if (result.status === "indexed") {
+        setPollingPolicyId(null);
+        setLastIngestionSummary({
+          title: summary.title,
+          status: "indexed",
+          pagesExtracted: summary.pagesExtracted,
+          chunksIndexed: summary.chunksIndexed,
+          rulesCount: summary.rulesCount,
+        });
+        toast.success(`Indexed ${summary.title}.`);
+      } else if (result.status === "failed") {
+        setPollingPolicyId(null);
+        setLastIngestionSummary({
+          title: summary.title,
+          status: "failed",
+          error: "Retry ingestion failed.",
+        });
+      } else {
+        pendingIngestionMetaRef.current = summary;
+      }
     } catch {
       setPollingPolicyId(null);
     }
   };
+
+  const handleVerifyRule = (rule: Rule) => {
+    verifyRuleMutation.mutate(rule.id, {
+      onSuccess: () => {
+        toast.success(`Verified ${rule.ruleCode}.`);
+      },
+    });
+  };
+
+  const handleDeactivatePolicy = (policy: PolicyDoc) => {
+    deactivateMutation.mutate(policy.id, {
+      onSuccess: () => {
+        toast.success(`Deactivated ${policy.title}.`);
+      },
+    });
+  };
+
+  const activePollingPolicy =
+    pollingQuery.data &&
+    (pollingQuery.data.status === "uploaded" || pollingQuery.data.status === "ingesting")
+      ? pollingQuery.data
+      : (policies.find((p) => p.status === "uploaded" || p.status === "ingesting") ?? null);
 
   return (
     <section className="space-y-12">
@@ -575,6 +741,61 @@ export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageP
           </div>
         </div>
 
+        {activePollingPolicy ? (
+          <div
+            role="status"
+            aria-live="polite"
+            className="space-y-2 border border-line bg-paper-2 px-4 py-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <Dot
+                tone="medium"
+                state="pulse"
+                label={`${activePollingPolicy.title} — ${formatPolicyIngestionStage(activePollingPolicy.status, activePollingPolicy.ingestionStage).detailLabel}`}
+                className="font-mono text-meta"
+              />
+              <span className="font-mono text-meta text-ink-2">
+                {sanitizeFilename(activePollingPolicy.filename)}
+              </span>
+            </div>
+            <p className="font-mono text-meta text-ink-2">
+              Pipeline: Uploaded → Extracting text → Indexing chunks &amp; drafting rules → Ready
+            </p>
+          </div>
+        ) : lastIngestionSummary ? (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex flex-wrap items-center justify-between gap-4 border border-line bg-paper-2 px-4 py-3"
+          >
+            <div className="flex flex-wrap items-center gap-3">
+              <Dot
+                tone={lastIngestionSummary.status === "indexed" ? "low" : "high"}
+                state="solid"
+                label={lastIngestionSummary.status === "indexed" ? "Ready" : "Failed"}
+                className="font-mono text-meta"
+              />
+              <span className="text-body text-ink">
+                {lastIngestionSummary.status === "indexed"
+                  ? `Indexed ${lastIngestionSummary.title}${
+                      lastIngestionSummary.pagesExtracted !== undefined
+                        ? `: ${lastIngestionSummary.pagesExtracted} pages · ${lastIngestionSummary.chunksIndexed ?? 0} chunks · ${lastIngestionSummary.rulesCount ?? 0} ${lastIngestionSummary.rulesCount === 1 ? "rule" : "rules"} drafted.`
+                        : "."
+                    }`
+                  : `${lastIngestionSummary.title} failed${lastIngestionSummary.error ? `: ${lastIngestionSummary.error}` : "."}`}
+              </span>
+            </div>
+            <Button
+              type="button"
+              variant="text"
+              size="compact"
+              onClick={() => setLastIngestionSummary(null)}
+            >
+              Dismiss
+            </Button>
+          </div>
+        ) : null}
+
         {policiesQuery.isError ? (
           <ErrorState
             message="Could not load policy documents."
@@ -605,7 +826,7 @@ export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageP
             <>
               <ul aria-label="Policy documents list" className="border-t border-line md:hidden">
                 {policies.map((policy) => {
-                  const statusInfo = mapIngestionDot(policy.status);
+                  const statusInfo = mapIngestionDot(policy.status, policy.ingestionStage);
                   const isActiveByDate = activeIdsForDate.has(policy.id);
                   return (
                     <li key={policy.id} className="space-y-2 border-b border-line py-4">
@@ -623,6 +844,9 @@ export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageP
                           className="font-mono text-meta"
                         />
                       </div>
+                      {policy.status === "uploaded" || policy.status === "ingesting" ? (
+                        <p className="font-mono text-meta text-ink-2">{statusInfo.detail}</p>
+                      ) : null}
                       <p className="font-mono text-meta text-ink-2">
                         v{policy.version} · {policy.category} · effective{" "}
                         {formatShortDate(policy.effectiveDate)} ·{" "}
@@ -642,9 +866,9 @@ export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageP
                             variant="text"
                             size="compact"
                             disabled={retryIngestMutation.isPending}
-                            onClick={() => void handleRetryIngest(policy.id)}
+                            onClick={() => void handleRetryIngest(policy)}
                           >
-                            Retry ingestion
+                            {retryIngestMutation.isPending ? "Retrying..." : "Retry ingestion"}
                           </Button>
                         ) : null}
                         {policy.isActive ? (
@@ -653,7 +877,7 @@ export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageP
                             variant="text"
                             size="compact"
                             disabled={deactivateMutation.isPending}
-                            onClick={() => deactivateMutation.mutate(policy.id)}
+                            onClick={() => handleDeactivatePolicy(policy)}
                           >
                             Deactivate
                           </Button>
@@ -677,7 +901,7 @@ export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageP
                 </TableHeader>
                 <TableBody>
                   {policies.map((policy) => {
-                    const statusInfo = mapIngestionDot(policy.status);
+                    const statusInfo = mapIngestionDot(policy.status, policy.ingestionStage);
                     const isActiveByDate = activeIdsForDate.has(policy.id);
                     return (
                       <TableRow key={policy.id}>
@@ -710,6 +934,9 @@ export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageP
                               label={statusInfo.label}
                               className="font-mono text-meta"
                             />
+                            {policy.status === "uploaded" || policy.status === "ingesting" ? (
+                              <p className="font-mono text-meta text-ink-2">{statusInfo.detail}</p>
+                            ) : null}
                             {policy.status === "failed" && policy.ingestionError ? (
                               <p className="font-mono text-meta text-ink-2">
                                 {policy.ingestionError}
@@ -725,9 +952,9 @@ export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageP
                                 variant="text"
                                 size="compact"
                                 disabled={retryIngestMutation.isPending}
-                                onClick={() => void handleRetryIngest(policy.id)}
+                                onClick={() => void handleRetryIngest(policy)}
                               >
-                                Retry ingestion
+                                {retryIngestMutation.isPending ? "Retrying..." : "Retry ingestion"}
                               </Button>
                             ) : null}
                             {policy.isActive ? (
@@ -736,7 +963,7 @@ export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageP
                                 variant="text"
                                 size="compact"
                                 disabled={deactivateMutation.isPending}
-                                onClick={() => deactivateMutation.mutate(policy.id)}
+                                onClick={() => handleDeactivatePolicy(policy)}
                               >
                                 Deactivate
                               </Button>
@@ -971,7 +1198,7 @@ export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageP
                           variant="text"
                           size="compact"
                           disabled={verifyRuleMutation.isPending}
-                          onClick={() => verifyRuleMutation.mutate(rule.id)}
+                          onClick={() => handleVerifyRule(rule)}
                         >
                           Verify
                         </Button>
@@ -1043,7 +1270,7 @@ export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageP
                               variant="text"
                               size="compact"
                               disabled={verifyRuleMutation.isPending}
-                              onClick={() => verifyRuleMutation.mutate(rule.id)}
+                              onClick={() => handleVerifyRule(rule)}
                             >
                               Verify
                             </Button>
@@ -1068,7 +1295,7 @@ export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageP
       </section>
 
       {/* Upload policy dialog */}
-      <Dialog open={uploadOpen} onOpenChange={setUploadOpen}>
+      <Dialog open={uploadOpen} onOpenChange={handleUploadDialogChange}>
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Upload policy document</DialogTitle>
@@ -1147,12 +1374,86 @@ export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageP
               />
             ) : null}
 
+            {uploadMutation.isPending ? (
+              <div
+                role="status"
+                aria-live="polite"
+                className="space-y-2 border border-line bg-paper-2 p-3"
+              >
+                <div className="space-y-1.5">
+                  <Dot
+                    tone={uploadStage === "uploading" ? "medium" : "low"}
+                    state={uploadStage === "uploading" ? "pulse" : "solid"}
+                    label={
+                      uploadStage === "uploading"
+                        ? `Uploading file (${uploadPercent}%)`
+                        : "Uploaded (100%)"
+                    }
+                    className="font-mono text-meta"
+                  />
+                  {uploadStage === "uploading" ? (
+                    <div className="h-0.5 w-full bg-line" aria-hidden="true">
+                      <div
+                        className="h-full bg-ink transition-[width] duration-150"
+                        style={{ width: `${Math.max(4, Math.min(100, uploadPercent))}%` }}
+                      />
+                    </div>
+                  ) : null}
+                </div>
+                <Dot
+                  tone={
+                    uploadStage === "extracting"
+                      ? "low"
+                      : uploadStage === "uploaded"
+                        ? "medium"
+                        : "neutral"
+                  }
+                  state={
+                    uploadStage === "extracting"
+                      ? "solid"
+                      : uploadStage === "uploaded"
+                        ? "pulse"
+                        : "empty"
+                  }
+                  label={
+                    uploadStage === "uploading"
+                      ? "Save PDF to policy storage"
+                      : uploadStage === "uploaded"
+                        ? "Saved · preparing extraction"
+                        : "Saved to policy storage"
+                  }
+                  className="font-mono text-meta"
+                />
+                <Dot
+                  tone={uploadStage === "extracting" ? "medium" : "neutral"}
+                  state={uploadStage === "extracting" ? "pulse" : "empty"}
+                  label={
+                    uploadStage === "extracting"
+                      ? "Extracting text, indexing vectors & drafting rules..."
+                      : "Extract text, index vectors & draft rules"
+                  }
+                  className="font-mono text-meta"
+                />
+              </div>
+            ) : null}
+
             <DialogFooter>
-              <Button type="button" variant="text" onClick={() => setUploadOpen(false)}>
+              <Button
+                type="button"
+                variant="text"
+                disabled={uploadMutation.isPending}
+                onClick={() => handleUploadDialogChange(false)}
+              >
                 Cancel
               </Button>
               <Button type="submit" disabled={uploadMutation.isPending}>
-                {uploadMutation.isPending ? "Uploading..." : "Upload and ingest"}
+                {uploadMutation.isPending
+                  ? uploadStage === "uploading"
+                    ? `Uploading (${uploadPercent}%)...`
+                    : uploadStage === "uploaded"
+                      ? "Uploaded · preparing..."
+                      : "Extracting & indexing..."
+                  : "Upload and ingest"}
               </Button>
             </DialogFooter>
           </form>

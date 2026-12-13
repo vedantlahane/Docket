@@ -11,12 +11,23 @@ export function PendingUndoBar() {
     return null;
   }
 
+  const progressPct =
+    pending.phase === "counting" ? Math.max(0, Math.min(100, (pending.secondsLeft / 5) * 100)) : 0;
+
   return (
     <div
       role="status"
       aria-live="polite"
-      className="fixed inset-x-0 bottom-0 z-40 border-t border-line bg-paper"
+      className="fixed inset-x-0 bottom-0 z-40 border-t-2 border-ink bg-paper-2"
     >
+      {pending.phase === "counting" ? (
+        <div className="h-0.5 w-full bg-line" aria-hidden="true">
+          <div
+            className="h-full bg-ink transition-[width] duration-300 ease-linear"
+            style={{ width: `${progressPct}%` }}
+          />
+        </div>
+      ) : null}
       <div className="mx-auto flex max-w-column flex-wrap items-center justify-between gap-4 px-4 py-3">
         {pending.phase === "counting" ? (
           <>

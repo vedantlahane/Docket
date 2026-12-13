@@ -15,8 +15,8 @@ export interface AmountProps {
 const SIZE_CLASSES: Record<NonNullable<AmountProps["size"]>, string> = {
   body: "text-body",
   lead: "text-lead",
-  value: "text-value font-semibold tracking-tight",
-  hero: "text-hero font-semibold tracking-tight",
+  value: "text-[2rem] leading-[1.15] font-semibold tracking-tight sm:text-value",
+  hero: "text-[4rem] leading-none font-semibold tracking-tight sm:text-hero",
 };
 
 export function Amount({

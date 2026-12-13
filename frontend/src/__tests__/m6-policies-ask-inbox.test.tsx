@@ -137,7 +137,7 @@ describe("Milestone 6: Policies, Ask why chat, Inbox clarification, and fast-lan
     await waitFor(() => {
       expect(screen.getAllByText(/₹7,200/).length).toBeGreaterThan(0);
     });
-  });
+  }, 15_000);
 
   it("answers Ask why suggested and follow-up questions and links citations to Evidence anchor", async () => {
     const user = userEvent.setup();

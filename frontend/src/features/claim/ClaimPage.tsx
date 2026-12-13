@@ -13,6 +13,7 @@ import type {
   ReviewQueueItem,
   RiskLevel,
 } from "@/api/schemas";
+import { ClaimSubnav } from "@/features/claim/ClaimSubnav";
 import {
   useClaimDecisionsQuery,
   useClaimDetailQuery,
@@ -407,11 +408,17 @@ export function ClaimPage({ claimId }: { claimId: string }) {
         ) : null}
 
         <div className="flex flex-wrap items-baseline justify-between gap-4">
-          <h1 className="text-value font-semibold text-ink">
+          <h1 className="text-[2rem] leading-[1.15] font-semibold tracking-tight text-ink sm:text-value">
             {claim.vendorName ?? "Unknown vendor"}
           </h1>
           <Amount value={claim.totalAmount} currency={claim.currency} size="value" />
         </div>
+
+        <ClaimSubnav
+          claimId={claimId}
+          active="overview"
+          showFixFields={claim.status === "needs_manual_correction"}
+        />
 
         <div className="flex flex-wrap items-center gap-4 text-body text-ink-2">
           <span>
@@ -453,7 +460,7 @@ export function ClaimPage({ claimId }: { claimId: string }) {
               Waiting on employee
             </m.p>
             {claim.clarificationQuestion ? (
-              <p className="border-l-2 border-ink pl-4 text-body text-ink">
+              <p className="border-l-2 border-ink bg-paper-2/70 py-2 pr-3 pl-4 text-body text-ink">
                 {claim.clarificationQuestion}
               </p>
             ) : null}
@@ -498,7 +505,7 @@ export function ClaimPage({ claimId }: { claimId: string }) {
             ) : null}
           </div>
         ) : claim.status === "needs_manual_correction" ? (
-          <div className="flex flex-wrap items-center justify-between gap-4 border-l-2 border-ink pl-4">
+          <div className="flex flex-wrap items-center justify-between gap-4 border border-line border-l-2 border-l-ink bg-paper-2/70 p-4">
             <p className="text-body text-ink">
               Extracted invoice fields need verification before audit completion.
             </p>
@@ -520,25 +527,40 @@ export function ClaimPage({ claimId }: { claimId: string }) {
         ) : null}
       </div>
 
-      <p className="text-lead text-ink">
-        {summaryText}{" "}
+      <div className="space-y-4 border border-line bg-paper-2/60 p-6">
+        <p className="text-lead text-ink">{summaryText}</p>
         {confidence !== null ? (
-          <span className="font-mono text-meta tabular-nums text-ink-2">
-            {formatConfidence(confidence)}
-          </span>
+          <div className="flex flex-wrap items-center gap-3 pt-1">
+            <span className="font-mono text-meta text-ink-2">Model confidence</span>
+            <div className="h-1.5 w-28 bg-line" aria-hidden="true">
+              <div
+                className="h-full bg-ink"
+                style={{ width: `${Math.max(4, Math.min(100, Math.round(confidence * 100)))}%` }}
+              />
+            </div>
+            <span className="font-mono text-meta font-semibold tabular-nums text-ink">
+              {formatConfidence(confidence)}
+            </span>
+          </div>
         ) : null}
-      </p>
+      </div>
 
       {canReview && !isTerminal ? (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center gap-4">
+          <div className="flex flex-wrap items-center gap-3">
             {(["approve", "reject", "escalate"] as const).map((action) => {
               const disabled =
                 isPendingForThisClaim || (action === "approve" && Boolean(approveBlockedReason));
+              const variant =
+                recommended === action
+                  ? "primary"
+                  : action === "reject"
+                    ? "destructive"
+                    : "outline";
               return (
                 <Button
                   key={action}
-                  variant={recommended === action ? "primary" : "text"}
+                  variant={variant}
                   disabled={disabled}
                   onClick={() => triggerAction(action)}
                 >
@@ -600,7 +622,9 @@ export function ClaimPage({ claimId }: { claimId: string }) {
 
       {decisions.length > 0 ? (
         <div className="space-y-4">
-          <h2 className="text-body font-semibold text-ink">Decision history</h2>
+          <h2 className="font-mono text-meta uppercase tracking-wider text-ink-2">
+            Decision history
+          </h2>
           <ul aria-label="Decision history" className="border-t border-line">
             {decisions.map((entry) => (
               <li key={entry.id} className="space-y-1 border-b border-line py-3">
@@ -621,37 +645,6 @@ export function ClaimPage({ claimId }: { claimId: string }) {
           </ul>
         </div>
       ) : null}
-
-      <nav aria-label="Claim inspection" className="space-y-1">
-        <div>
-          <TextLink asChild arrow="right">
-            <Link to="/claims/$claimId/evidence" params={{ claimId }}>
-              Evidence
-            </Link>
-          </TextLink>
-        </div>
-        <div>
-          <TextLink asChild arrow="right">
-            <Link to="/claims/$claimId/document" params={{ claimId }}>
-              Document
-            </Link>
-          </TextLink>
-        </div>
-        <div>
-          <TextLink asChild arrow="right">
-            <Link to="/claims/$claimId/trace" params={{ claimId }}>
-              Trace
-            </Link>
-          </TextLink>
-        </div>
-        <div>
-          <TextLink asChild arrow="right">
-            <Link to="/claims/$claimId/ask" params={{ claimId }}>
-              Ask why
-            </Link>
-          </TextLink>
-        </div>
-      </nav>
 
       <Dialog
         open={reasonAction !== null}

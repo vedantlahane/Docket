@@ -28,7 +28,7 @@ export interface RulesListParams {
 export interface PoliciesPort {
   list(params?: { category?: string; activeOnly?: boolean }): Promise<PolicyDoc[]>;
   get(policyId: string): Promise<PolicyDoc>;
-  upload(input: PolicyUploadInput): Promise<PolicyDoc>;
+  upload(input: PolicyUploadInput, onProgress?: (percent: number) => void): Promise<PolicyDoc>;
   ingest(policyId: string): Promise<PolicyIngestionResult>;
   deactivate(policyId: string): Promise<PolicyDoc>;
   search(input: PolicySearchIn): Promise<PolicySearchOut>;

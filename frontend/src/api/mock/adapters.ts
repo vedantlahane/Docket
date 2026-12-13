@@ -254,14 +254,14 @@ export const mockPoliciesAdapter: PoliciesPort = {
     return PolicyDocSchema.parse(raw);
   },
 
-  async upload(input) {
+  async upload(input, onProgress) {
     const formData = new FormData();
     formData.append("title", input.title);
     formData.append("category", input.category);
     formData.append("version", input.version);
     formData.append("effective_date", input.effectiveDate);
     formData.append("file", input.file);
-    const raw = await uploadWithProgress<unknown>("/api/v1/policies", formData);
+    const raw = await uploadWithProgress<unknown>("/api/v1/policies", formData, onProgress);
     return PolicyDocSchema.parse(raw);
   },
 

@@ -18,6 +18,13 @@ from backend.app.agents.tools import (
 )
 from backend.app.core.config import Settings, get_settings
 from backend.app.schemas.common import AgentType, FindingSeverity
+from backend.app.utils.gst import (
+    STATE_CODES,
+    clean_gstin,
+    gstin_checksum_ok,
+    gstin_format_ok,
+    normalize_gst_breakup,
+)
 
 _MATH_TOLERANCE = Decimal("0.02")
 
@@ -108,9 +115,36 @@ def run_validation_agent(
     subtotal = _to_decimal(claim_ctx.get("subtotal"))
     tax = _to_decimal(claim_ctx.get("tax_amount"))
     total = _to_decimal(claim_ctx.get("total_amount"))
+    discount = _to_decimal(claim_ctx.get("discount"))
+    round_off = _to_decimal(claim_ctx.get("round_off"))
     line_items = _build_line_item_inputs(claim_ctx.get("line_items"))
     today = date.today()
     as_of_date = inv_date or today
+    math_tolerance = cfg.validation_amount_tolerance_inr if currency == "INR" else _MATH_TOLERANCE
+
+    # V0: Document watermark / non-original status checks
+    for doc_meta in claim_ctx.get("document_statuses") or []:
+        doc_status = str(doc_meta.get("document_status") or "original").strip().lower()
+        if doc_status != "original":
+            evidence = doc_meta.get("evidence") or doc_status
+            fname = doc_meta.get("filename") or "attached document"
+            findings.append(
+                _finding(
+                    severity=FindingSeverity.CRITICAL,
+                    rule_code="INVALID_DOCUMENT_STATUS",
+                    source_field_key="vendor_name",
+                    title=f"Document marked '{doc_status}': {fname}",
+                    explanation=(
+                        f"Uploaded document '{fname}' shows watermark or marking '{evidence}' "
+                        f"({doc_status}) and is not an original payable invoice."
+                    ),
+                    structured_output={
+                        "document_status": doc_status,
+                        "evidence": evidence,
+                        "filename": fname,
+                    },
+                )
+            )
 
     # V1: Required fields check
     missing_fields: list[str] = []
@@ -188,7 +222,7 @@ def run_validation_agent(
         )
         if (
             abs(expected_item_amt - item.amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
-            > _MATH_TOLERANCE
+            > math_tolerance
         ):
             findings.append(
                 _finding(
@@ -214,10 +248,13 @@ def run_validation_agent(
             subtotal=subtotal,
             tax_amount=tax,
             total_amount=total,
+            discount=discount,
+            round_off=round_off,
+            allow_tax_inclusive=(currency == "INR"),
             currency=fx_currency,
             target_fx_currency="INR",
             line_items=line_items,
-            math_tolerance=_MATH_TOLERANCE,
+            math_tolerance=math_tolerance,
         ),
         db=db,
     )
@@ -366,6 +403,17 @@ def run_validation_agent(
                     )
                 )
 
+    gst_explain = _run_gst_checks(
+        claim_ctx=claim_ctx,
+        currency=currency,
+        tax=tax,
+        total=total,
+        documents_count=documents_count,
+        math_tolerance=math_tolerance,
+        cfg=cfg,
+        findings=findings,
+    )
+
     if not findings:
         findings.append(
             _finding(
@@ -373,7 +421,7 @@ def run_validation_agent(
                 rule_code="VALIDATION_PASSED",
                 title="Deterministic validation passed",
                 explanation=(
-                    f"Required fields, Decimal totals, date checks, and verified rules passed "
+                    f"Required fields, Decimal totals, date checks, GST checks, and verified rules passed "
                     f"(FX reference {totals_out.fx_version}: {totals_out.fx_converted_total:.2f} "
                     f"{totals_out.fx_target_currency})."
                 ),
@@ -384,8 +432,186 @@ def run_validation_agent(
                     "fx_target_currency": totals_out.fx_target_currency,
                     "totals_match": totals_out.totals_match,
                     "line_items_match": totals_out.line_items_match,
+                    "tax_inclusive_detected": totals_out.tax_inclusive_detected,
+                    "discount": str(discount),
+                    "round_off": str(round_off),
+                    "gst_validation": gst_explain,
                 },
             )
         )
 
     return findings
+
+
+def _run_gst_checks(
+    *,
+    claim_ctx: dict[str, Any],
+    currency: str,
+    tax: Decimal,
+    total: Decimal,
+    documents_count: int,
+    math_tolerance: Decimal,
+    cfg: Settings,
+    findings: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    vendor_gstin = clean_gstin(claim_ctx.get("vendor_gstin"))
+    buyer_gstin = clean_gstin(claim_ctx.get("buyer_gstin"))
+    raw_gst = claim_ctx.get("gst_breakup") if isinstance(claim_ctx.get("gst_breakup"), dict) else None
+    should_check = currency == "INR" or bool(vendor_gstin or buyer_gstin or raw_gst)
+    if not should_check:
+        return None
+
+    gst = normalize_gst_breakup(raw_gst, vendor_gstin=vendor_gstin, buyer_gstin=buyer_gstin)
+    v_state = gst["vendor_state"]
+    b_state = gst["buyer_state"]
+    cgst: Decimal = gst["cgst"]
+    sgst: Decimal = gst["sgst"]
+    igst: Decimal = gst["igst"]
+    gst_total: Decimal = gst["total"]
+    checksum_valid: bool | None = None
+
+    gst_context = {
+        "vendor_gstin": vendor_gstin,
+        "vendor_state_code": v_state,
+        "vendor_state_name": STATE_CODES.get(v_state) if v_state else None,
+        "buyer_gstin": buyer_gstin,
+        "buyer_state_code": b_state,
+        "cgst": str(cgst),
+        "sgst": str(sgst),
+        "igst": str(igst),
+        "cess": str(gst["cess"]),
+        "split_note": gst["note"],
+    }
+
+    if vendor_gstin:
+        if not gstin_format_ok(vendor_gstin) or v_state is None:
+            findings.append(
+                _finding(
+                    severity=FindingSeverity.VIOLATION,
+                    rule_code="INVALID_GSTIN_FORMAT",
+                    source_field_key="vendor_name",
+                    title="Invalid vendor GSTIN format or state code",
+                    explanation=(
+                        f"Seller GSTIN '{vendor_gstin}' does not match Indian 15-character GSTIN "
+                        "structure or valid state code."
+                    ),
+                    structured_output=gst_context,
+                )
+            )
+            checksum_valid = False
+        else:
+            checksum_valid = gstin_checksum_ok(vendor_gstin)
+            if not checksum_valid:
+                findings.append(
+                    _finding(
+                        severity=FindingSeverity.WARNING,
+                        rule_code="GSTIN_CHECKSUM_MISMATCH",
+                        source_field_key="vendor_name",
+                        title="Vendor GSTIN mod-36 checksum mismatch",
+                        explanation=(
+                            f"Seller GSTIN '{vendor_gstin}' ({STATE_CODES.get(v_state, v_state)}) "
+                            "failed the mod-36 check digit verification; verify manually."
+                        ),
+                        structured_output=gst_context,
+                    )
+                )
+    elif currency == "INR" and documents_count > 0 and (tax > Decimal("0.00") or total >= cfg.gstin_required_above_inr):
+        findings.append(
+            _finding(
+                severity=FindingSeverity.WARNING,
+                rule_code="MISSING_VENDOR_GSTIN",
+                source_field_key="tax_amount",
+                title="Vendor GSTIN missing on INR tax invoice",
+                explanation=(
+                    f"INR invoice ({total:.2f} INR, tax {tax:.2f} INR) is missing seller GSTIN "
+                    f"(required when tax > 0 or total >= {cfg.gstin_required_above_inr:.2f} INR)."
+                ),
+                structured_output=gst_context,
+            )
+        )
+
+    if buyer_gstin and (not gstin_format_ok(buyer_gstin) or b_state is None):
+        findings.append(
+            _finding(
+                severity=FindingSeverity.VIOLATION,
+                rule_code="INVALID_BUYER_GSTIN",
+                source_field_key="vendor_name",
+                title="Invalid buyer GSTIN format or state code",
+                explanation=f"Buyer GSTIN '{buyer_gstin}' failed format or state-code check.",
+                structured_output=gst_context,
+            )
+        )
+
+    if igst > Decimal("0.00") and (cgst > Decimal("0.00") or sgst > Decimal("0.00")):
+        findings.append(
+            _finding(
+                severity=FindingSeverity.VIOLATION,
+                rule_code="CONFLICTING_GST_TAX_TYPES",
+                source_field_key="tax_amount",
+                title="IGST combined with CGST/SGST on the same invoice",
+                explanation=(
+                    f"Invoice declares IGST ({igst:.2f}) alongside CGST ({cgst:.2f}) / SGST ({sgst:.2f}); "
+                    "intra-state bills must use CGST+SGST and inter-state bills must use IGST."
+                ),
+                structured_output=gst_context,
+            )
+        )
+
+    if (cgst > Decimal("0.00") or sgst > Decimal("0.00")) and abs(cgst - sgst) > Decimal("0.50"):
+        findings.append(
+            _finding(
+                severity=FindingSeverity.WARNING,
+                rule_code="CGST_SGST_MISMATCH",
+                source_field_key="tax_amount",
+                title="CGST and SGST amounts do not match",
+                explanation=f"CGST ({cgst:.2f}) should equal SGST ({sgst:.2f}) for intra-state supply.",
+                structured_output=gst_context,
+            )
+        )
+
+    if v_state and b_state:
+        if v_state != b_state and (cgst > Decimal("0.00") or sgst > Decimal("0.00")):
+            findings.append(
+                _finding(
+                    severity=FindingSeverity.WARNING,
+                    rule_code="INTERSTATE_GST_MISMATCH",
+                    source_field_key="tax_amount",
+                    title="Intra-state CGST/SGST charged on inter-state invoice",
+                    explanation=(
+                        f"Seller state {STATE_CODES.get(v_state, v_state)} differs from buyer state "
+                        f"{STATE_CODES.get(b_state, b_state)}, expected IGST instead of CGST/SGST."
+                    ),
+                    structured_output=gst_context,
+                )
+            )
+        elif v_state == b_state and igst > Decimal("0.00"):
+            findings.append(
+                _finding(
+                    severity=FindingSeverity.WARNING,
+                    rule_code="INTRASTATE_IGST_MISMATCH",
+                    source_field_key="tax_amount",
+                    title="Inter-state IGST charged on intra-state invoice",
+                    explanation=(
+                        f"Seller and buyer share state {STATE_CODES.get(v_state, v_state)}, "
+                        "expected CGST+SGST instead of IGST."
+                    ),
+                    structured_output=gst_context,
+                )
+            )
+
+    if gst_total > Decimal("0.00") and tax > Decimal("0.00") and abs(gst_total - tax) > math_tolerance:
+        findings.append(
+            _finding(
+                severity=FindingSeverity.WARNING,
+                rule_code="GST_BREAKUP_TOTAL_MISMATCH",
+                source_field_key="tax_amount",
+                title="GST tax breakup does not equal printed tax total",
+                explanation=(
+                    f"CGST+SGST+IGST+Cess sum ({gst_total:.2f}) differs from total tax ({tax:.2f})."
+                ),
+                structured_output=gst_context,
+            )
+        )
+
+    gst_context["vendor_gstin_checksum_ok"] = checksum_valid
+    return gst_context

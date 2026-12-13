@@ -3,6 +3,7 @@ import { useState } from "react";
 import { DocketApiError } from "@/api/client";
 import type { Notification } from "@/api/schemas";
 import {
+  type ReplyUploadStageInfo,
   useInboxNotificationsQuery,
   useMarkNotificationReadMutation,
   useReplyClarificationMutation,
@@ -40,6 +41,24 @@ function isClarificationItem(item: Notification): boolean {
   );
 }
 
+function formatReplyStage(info: ReplyUploadStageInfo | null): string {
+  if (!info) {
+    return "Preparing reply...";
+  }
+  const countPrefix =
+    info.total && info.total > 1 && info.index ? ` (${info.index}/${info.total})` : "";
+  switch (info.phase) {
+    case "uploading":
+      return `Uploading attachment${countPrefix}${info.filename ? ` ${sanitizeFilename(info.filename)}` : ""}${info.percent !== undefined ? ` · ${info.percent}%` : ""}...`;
+    case "uploaded":
+      return `Uploaded ${info.filename ? sanitizeFilename(info.filename) : "attachment"}${countPrefix} · posting reply...`;
+    case "posting":
+      return info.total && info.total > 0
+        ? "Attachments uploaded · posting reply..."
+        : "Posting reply & updating claim...";
+  }
+}
+
 export function InboxPage() {
   const notificationsQuery = useInboxNotificationsQuery();
   const markReadMutation = useMarkNotificationReadMutation();
@@ -48,6 +67,7 @@ export function InboxPage() {
   const [activeReplyId, setActiveReplyId] = useState<string | null>(null);
   const [replyText, setReplyText] = useState("");
   const [replyFiles, setReplyFiles] = useState<File[]>([]);
+  const [replyStageInfo, setReplyStageInfo] = useState<ReplyUploadStageInfo | null>(null);
   const [replyError, setReplyError] = useState<string | null>(null);
   const [repliedBanner, setRepliedBanner] = useState<string | null>(null);
 
@@ -58,6 +78,7 @@ export function InboxPage() {
     setActiveReplyId(item.id);
     setReplyText("");
     setReplyFiles([]);
+    setReplyStageInfo(null);
     setReplyError(null);
     setRepliedBanner(null);
   };
@@ -75,12 +96,14 @@ export function InboxPage() {
       return;
     }
 
+    setReplyStageInfo(null);
     try {
       await replyMutation.mutateAsync({
         claimId: item.claimId,
         notificationId: item.id,
         message: trimmed,
         files: replyFiles,
+        onStageChange: setReplyStageInfo,
       });
       setActiveReplyId(null);
       setReplyText("");
@@ -88,6 +111,8 @@ export function InboxPage() {
       setRepliedBanner(`Reply sent for ${item.claimNumber ?? item.claimId}.`);
     } catch {
       // Inline ErrorState displays replyMutation.error
+    } finally {
+      setReplyStageInfo(null);
     }
   };
 
@@ -264,11 +289,35 @@ export function InboxPage() {
                         />
                       ) : null}
 
+                      {replyMutation.isPending ? (
+                        <div
+                          role="status"
+                          aria-live="polite"
+                          className="border border-line bg-paper-2 px-3 py-2"
+                        >
+                          <Dot
+                            tone="medium"
+                            state="pulse"
+                            label={formatReplyStage(replyStageInfo)}
+                            className="font-mono text-meta"
+                          />
+                        </div>
+                      ) : null}
+
                       <div className="flex flex-wrap items-center gap-4">
                         <Button type="submit" disabled={replyMutation.isPending}>
-                          {replyMutation.isPending ? "Sending..." : "Send reply"}
+                          {replyMutation.isPending
+                            ? replyStageInfo?.phase === "uploading"
+                              ? `Uploading (${replyStageInfo.percent ?? 0}%)...`
+                              : "Posting reply..."
+                            : "Send reply"}
                         </Button>
-                        <Button type="button" variant="text" onClick={() => setActiveReplyId(null)}>
+                        <Button
+                          type="button"
+                          variant="text"
+                          disabled={replyMutation.isPending}
+                          onClick={() => setActiveReplyId(null)}
+                        >
                           Cancel
                         </Button>
                       </div>

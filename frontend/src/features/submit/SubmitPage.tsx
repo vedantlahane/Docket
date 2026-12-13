@@ -15,6 +15,7 @@ import {
   type QueuedSubmissionFile,
   SubmitFormSchema,
   type SubmitFormValues,
+  type SubmitUploadStageInfo,
   useBatchClaimsQuery,
   useClaimProcessingMonitor,
   useSubmitBatchMutation,
@@ -148,6 +149,24 @@ function getStageHeading(stage: string): string {
   }
 }
 
+function formatSubmitUploadLabel(info: SubmitUploadStageInfo | null): string {
+  if (!info) {
+    return "Preparing submission...";
+  }
+  const countPrefix =
+    info.total && info.total > 1 && info.index ? ` (${info.index}/${info.total})` : "";
+  switch (info.phase) {
+    case "creating":
+      return `Creating claim record${countPrefix}...`;
+    case "uploading":
+      return `Uploading ${info.filename ? sanitizeFilename(info.filename) : "file"}${countPrefix}${info.percent !== undefined ? ` · ${info.percent}%` : ""}...`;
+    case "uploaded":
+      return `Uploaded${info.filename ? ` ${sanitizeFilename(info.filename)}` : ""}${countPrefix}`;
+    case "starting_audit":
+      return "Uploaded · starting extraction & audit...";
+  }
+}
+
 function isFlaggedClaim(claim: ClaimDetail): boolean {
   return (
     claim.status === "non_compliant" ||
@@ -184,6 +203,7 @@ export function SubmitPage({ resumeClaimId, batchIdsParam }: SubmitPageProps) {
   const [expandedOverrideId, setExpandedOverrideId] = useState<string | null>(null);
   const [lineItems, setLineItems] = useState<DraftLineItem[]>([]);
   const [progressMap, setProgressMap] = useState<Record<string, number>>({});
+  const [uploadStageInfo, setUploadStageInfo] = useState<SubmitUploadStageInfo | null>(null);
   const [dropError, setDropError] = useState<string | null>(null);
   const [allBatchIds, setAllBatchIds] = useState<string[]>(initialAllIds);
   const [queueIds, setQueueIds] = useState<string[]>(initialQueueIds);
@@ -207,6 +227,29 @@ export function SubmitPage({ resumeClaimId, batchIdsParam }: SubmitPageProps) {
   });
 
   const submitBatchMutation = useSubmitBatchMutation();
+
+  const [filePreviews, setFilePreviews] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    if (typeof URL === "undefined" || typeof URL.createObjectURL !== "function") {
+      return;
+    }
+    const created: string[] = [];
+    const next: Record<string, string> = {};
+    for (const entry of files) {
+      if (!entry.samplePreset && entry.file.type.startsWith("image/") && entry.file.size > 0) {
+        const url = URL.createObjectURL(entry.file);
+        next[entry.localId] = url;
+        created.push(url);
+      }
+    }
+    setFilePreviews(next);
+    return () => {
+      for (const url of created) {
+        URL.revokeObjectURL?.(url);
+      }
+    };
+  }, [files]);
 
   const onDrop = (accepted: File[], rejected: FileRejection[]) => {
     setDropError(formatFileRejectError(rejected));
@@ -348,6 +391,7 @@ export function SubmitPage({ resumeClaimId, batchIdsParam }: SubmitPageProps) {
       return;
     }
     setDropError(null);
+    setUploadStageInfo(null);
     const hasSamplePreset = files.some((entry) => Boolean(entry.samplePreset));
     const effectiveMode = files.length > 1 && !hasSamplePreset ? submissionMode : "separate";
     try {
@@ -360,6 +404,9 @@ export function SubmitPage({ resumeClaimId, batchIdsParam }: SubmitPageProps) {
         onFileProgress: (localId, pct) => {
           setProgressMap((prev) => ({ ...prev, [localId]: pct }));
         },
+        onStageChange: (info) => {
+          setUploadStageInfo(info);
+        },
       });
       setAllBatchIds(result.claimIds);
       setQueueIds(result.claimIds);
@@ -367,6 +414,8 @@ export function SubmitPage({ resumeClaimId, batchIdsParam }: SubmitPageProps) {
       setPhase("processing");
     } catch {
       // Inline ErrorState displays submitBatchMutation.error
+    } finally {
+      setUploadStageInfo(null);
     }
   });
 
@@ -434,8 +483,36 @@ export function SubmitPage({ resumeClaimId, batchIdsParam }: SubmitPageProps) {
   const firstFlagged = flaggedClaims[0];
   const isEmployee = user?.role === "employee";
 
+  const handlePasteFiles = (event: React.ClipboardEvent<HTMLDivElement>) => {
+    const pastedFiles = Array.from(event.clipboardData?.files ?? []);
+    if (pastedFiles.length === 0) {
+      return;
+    }
+    const allowed: File[] = [];
+    let pasteError: string | null = null;
+    for (const file of pastedFiles) {
+      const okType =
+        file.type === "application/pdf" || file.type === "image/jpeg" || file.type === "image/png";
+      if (!okType) {
+        pasteError ??= `${file.name} was rejected. Only PDF, JPG, and PNG files are accepted.`;
+      } else if (file.size > MAX_INVOICE_SIZE_BYTES) {
+        pasteError ??= `${file.name} exceeds the 10 MB limit.`;
+      } else {
+        allowed.push(file);
+      }
+    }
+    setDropError(pasteError);
+    if (allowed.length > 0) {
+      const added: QueuedSubmissionFile[] = allowed.map((file, index) => ({
+        localId: `${file.name}-${Date.now()}-${index}`,
+        file,
+      }));
+      setFiles((prev) => [...prev, ...added]);
+    }
+  };
+
   return (
-    <section className="space-y-12">
+    <section className="space-y-12" onPaste={phase === "draft" ? handlePasteFiles : undefined}>
       <PageTitle title="What are you sending?" isMock={isFeatureMocked("claim_submit")} />
 
       {phase === "draft" ? (
@@ -443,8 +520,10 @@ export function SubmitPage({ resumeClaimId, batchIdsParam }: SubmitPageProps) {
           <div className="space-y-3">
             <div
               {...getRootProps()}
-              className={`border transition-colors duration-150 ${
-                isDragActive ? "border-ink bg-paper-2" : "border-line bg-paper"
+              className={`border border-dashed transition-colors duration-150 ${
+                isDragActive
+                  ? "border-ink bg-paper-2"
+                  : "border-ink-3/60 bg-paper hover:border-ink-2 hover:bg-paper-2/40"
               }`}
             >
               <input {...getInputProps()} aria-label="Choose invoice files" />
@@ -452,12 +531,15 @@ export function SubmitPage({ resumeClaimId, batchIdsParam }: SubmitPageProps) {
                 type="button"
                 onClick={open}
                 className={`flex w-full cursor-pointer flex-col items-start justify-center p-8 text-left focus-visible:outline-2 focus-visible:outline-ink focus-visible:outline-offset-2 ${
-                  files.length === 0 ? "min-h-64" : "min-h-32"
+                  files.length === 0 ? "min-h-60" : "min-h-32"
                 }`}
               >
+                <span className="mb-3 inline-flex size-8 items-center justify-center border border-line bg-paper-2 font-mono text-body text-ink">
+                  ↑
+                </span>
                 <span className="text-lead text-ink">Drop invoices here.</span>
                 <span className="mt-2 text-body text-ink-2">
-                  Click or drop PDF, JPG, or PNG files (up to 10 MB each).
+                  Click, drop, or paste PDF, JPG, or PNG files (up to 10 MB each).
                 </span>
               </button>
             </div>
@@ -521,29 +603,51 @@ export function SubmitPage({ resumeClaimId, batchIdsParam }: SubmitPageProps) {
                     const canOverride =
                       !entry.samplePreset && files.length > 1 && submissionMode === "separate";
                     const isOverrideOpen = canOverride && expandedOverrideId === entry.localId;
+                    const previewUrl = filePreviews[entry.localId];
+                    const isPdf = entry.file.type === "application/pdf";
                     return (
                       <li key={entry.localId} className="border-b border-line py-3">
                         <div className="flex items-center justify-between gap-4">
-                          <div className="min-w-0">
-                            <p className="truncate text-body text-ink">{safeName}</p>
-                            <p className="font-mono text-meta text-ink-2">
-                              {formatFileSize(entry.file.size)}
-                              {submissionMode === "single_claim" && files.length > 1
-                                ? idx === 0
-                                  ? " · primary invoice"
-                                  : " · supporting doc"
-                                : ""}
-                              {entry.samplePreset
-                                ? ` · ${entry.samplePreset.category} · ${formatAmount(entry.samplePreset.totalAmount, entry.samplePreset.currency)}`
-                                : ""}
-                              {!entry.samplePreset && entry.override?.category
-                                ? ` · ${entry.override.category}`
-                                : ""}
-                              {!entry.samplePreset && entry.override?.totalAmount
-                                ? ` · ${entry.override.totalAmount} ${watchedCurrency}`
-                                : ""}
-                              {pct !== undefined ? ` · ${pct}%` : ""}
-                            </p>
+                          <div className="flex min-w-0 items-center gap-3">
+                            {previewUrl ? (
+                              <img
+                                src={previewUrl}
+                                alt=""
+                                className="h-11 w-9 shrink-0 border border-line bg-paper-2 object-cover"
+                              />
+                            ) : (
+                              <span
+                                aria-hidden="true"
+                                className="inline-flex h-11 w-9 shrink-0 items-center justify-center border border-line bg-paper-2 font-mono text-[11px] uppercase text-ink-2"
+                              >
+                                {isPdf ? "PDF" : "IMG"}
+                              </span>
+                            )}
+                            <div className="min-w-0">
+                              <p className="truncate text-body text-ink">{safeName}</p>
+                              <p className="font-mono text-meta text-ink-2">
+                                {formatFileSize(entry.file.size)}
+                                {submissionMode === "single_claim" && files.length > 1
+                                  ? idx === 0
+                                    ? " · primary invoice"
+                                    : " · supporting doc"
+                                  : ""}
+                                {entry.samplePreset
+                                  ? ` · ${entry.samplePreset.category} · ${formatAmount(entry.samplePreset.totalAmount, entry.samplePreset.currency)}`
+                                  : ""}
+                                {!entry.samplePreset && entry.override?.category
+                                  ? ` · ${entry.override.category}`
+                                  : ""}
+                                {!entry.samplePreset && entry.override?.totalAmount
+                                  ? ` · ${entry.override.totalAmount} ${watchedCurrency}`
+                                  : ""}
+                                {pct !== undefined
+                                  ? pct >= 100
+                                    ? " · Uploaded (100%)"
+                                    : ` · Uploading ${pct}%`
+                                  : ""}
+                              </p>
+                            </div>
                           </div>
                           <div className="flex shrink-0 items-center gap-2">
                             {canOverride ? (
@@ -571,6 +675,14 @@ export function SubmitPage({ resumeClaimId, batchIdsParam }: SubmitPageProps) {
                             </button>
                           </div>
                         </div>
+                        {pct !== undefined ? (
+                          <div className="mt-2 h-0.5 w-full bg-line" aria-hidden="true">
+                            <div
+                              className="h-full bg-ink transition-[width] duration-150"
+                              style={{ width: `${Math.max(0, Math.min(100, pct))}%` }}
+                            />
+                          </div>
+                        ) : null}
                         {isOverrideOpen ? (
                           <div className="mt-3 grid gap-3 border-t border-line pt-3 sm:grid-cols-2">
                             <Field id={`override-cat-${entry.localId}`} label="File category">
@@ -700,6 +812,11 @@ export function SubmitPage({ resumeClaimId, batchIdsParam }: SubmitPageProps) {
                   <Field
                     id={amountId}
                     label="Claimed amount"
+                    hint={
+                      files.length > 1 && submissionMode === "separate" && !hasSampleBatch
+                        ? "Default amount unless overridden per file."
+                        : undefined
+                    }
                     error={form.formState.errors.totalAmount?.message}
                   >
                     <Input
@@ -974,9 +1091,31 @@ export function SubmitPage({ resumeClaimId, batchIdsParam }: SubmitPageProps) {
                   />
                 ) : null}
 
+                {submitBatchMutation.isPending ? (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="border border-line bg-paper-2 px-3 py-2"
+                  >
+                    <Dot
+                      tone="medium"
+                      state="pulse"
+                      label={formatSubmitUploadLabel(uploadStageInfo)}
+                      className="font-mono text-meta"
+                    />
+                  </div>
+                ) : null}
+
                 <div className="pt-2">
                   <Button type="submit" disabled={submitBatchMutation.isPending}>
-                    {submitBatchMutation.isPending ? "Sending..." : "Send"}
+                    {submitBatchMutation.isPending
+                      ? uploadStageInfo?.phase === "uploading"
+                        ? `Uploading (${uploadStageInfo.percent ?? 0}%)...`
+                        : uploadStageInfo?.phase === "uploaded" ||
+                            uploadStageInfo?.phase === "starting_audit"
+                          ? "Uploaded · starting audit..."
+                          : "Sending..."
+                      : "Send"}
                   </Button>
                 </div>
               </form>
@@ -997,6 +1136,73 @@ export function SubmitPage({ resumeClaimId, batchIdsParam }: SubmitPageProps) {
             </h2>
             {isStreamMocked ? <MockMarker /> : null}
           </div>
+
+          <ol
+            aria-label="Submission stages"
+            className="flex flex-wrap items-center gap-x-5 gap-y-2 border-b border-line pb-4"
+          >
+            <li>
+              <Dot tone="low" state="solid" label="1. Uploaded" className="font-mono text-meta" />
+            </li>
+            <li>
+              <Dot
+                tone={
+                  stream.stage === "error" ? "high" : stream.stage === "reading" ? "medium" : "low"
+                }
+                state={
+                  stream.stage === "error"
+                    ? "solid"
+                    : stream.stage === "reading"
+                      ? "pulse"
+                      : "solid"
+                }
+                label="2. Extracting"
+                className="font-mono text-meta"
+              />
+            </li>
+            <li>
+              <Dot
+                tone={
+                  stream.stage === "reading"
+                    ? "neutral"
+                    : stream.stage === "checking"
+                      ? "medium"
+                      : stream.stage === "error"
+                        ? "high"
+                        : "low"
+                }
+                state={
+                  stream.stage === "reading"
+                    ? "empty"
+                    : stream.stage === "checking"
+                      ? "pulse"
+                      : "solid"
+                }
+                label="3. Rule & duplicate checks"
+                className="font-mono text-meta"
+              />
+            </li>
+            <li>
+              <Dot
+                tone={
+                  stream.stage === "deciding"
+                    ? "medium"
+                    : stream.stage === "done" || stream.stage === "quality_gate"
+                      ? "low"
+                      : "neutral"
+                }
+                state={
+                  stream.stage === "deciding"
+                    ? "pulse"
+                    : stream.stage === "done" || stream.stage === "quality_gate"
+                      ? "solid"
+                      : "empty"
+                }
+                label="4. Final decision"
+                className="font-mono text-meta"
+              />
+            </li>
+          </ol>
 
           <ul aria-label="Audit agents" className="flex flex-wrap items-center gap-6">
             <li>

@@ -30,10 +30,37 @@ from backend.app.schemas.policy import PolicySearchHitOut, PolicySearchIn
 from backend.app.services.claim_service import compute_claim_fingerprint
 from backend.app.services.policy_service import PolicyService
 from backend.app.services.rule_service import RuleService
+from backend.app.utils.image_hash import dhash_hamming_distance
 
 _TOOL_LOGGER = get_logger("docket.tools")
 _TOut = TypeVar("_TOut")
 _WS_RE = re.compile(r"\s+")
+_LEGAL_VENDOR_WORDS_RE = re.compile(
+    r"\b(?:private|pvt|limited|ltd|llp|inc|llc|corp|corporation|co|company)\b"
+)
+
+
+def _normalize_vendor_key(name: str | None) -> str:
+    if not name:
+        return ""
+    cleaned = _LEGAL_VENDOR_WORDS_RE.sub(" ", name.lower())
+    return re.sub(r"[^a-z0-9]", "", cleaned)
+
+
+def _normalize_invoice_key(inv: str | None) -> str:
+    if not inv:
+        return ""
+    segments = re.findall(r"[A-Z]+|[0-9]+", inv.upper())
+    normalized = [seg.lstrip("0") or "0" if seg.isdigit() else seg for seg in segments]
+    return "".join(normalized)
+
+
+def _vendors_match(a_name: str, b_name: str) -> bool:
+    ka = _normalize_vendor_key(a_name)
+    kb = _normalize_vendor_key(b_name)
+    if not ka or not kb:
+        return False
+    return ka == kb or ka in kb or kb in ka
 
 
 def _run_tool_logged(
@@ -155,6 +182,9 @@ class ComputeTotalsIn(BaseModel):
     subtotal: Decimal = Decimal("0.00")
     tax_amount: Decimal = Decimal("0.00")
     total_amount: Decimal = Decimal("0.00")
+    discount: Decimal = Decimal("0.00")
+    round_off: Decimal = Decimal("0.00")
+    allow_tax_inclusive: bool = False
     currency: str = "USD"
     target_fx_currency: str = "INR"
     line_items: list[LineItemCalcIn] = Field(default_factory=list)
@@ -167,6 +197,7 @@ class ComputeTotalsOut(BaseModel):
     line_items_match: bool
     computed_total: Decimal
     totals_match: bool
+    tax_inclusive_detected: bool = False
     fx_target_currency: str
     fx_rate: Decimal
     fx_converted_total: Decimal
@@ -180,6 +211,8 @@ def compute_totals(payload: ComputeTotalsIn, *, db: Session | None = None) -> Co
         subtotal = payload.subtotal.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         tax = payload.tax_amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         total = payload.total_amount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        discount = payload.discount.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        round_off = payload.round_off.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         expected_base = subtotal if subtotal > Decimal("0.00") else (total - tax)
 
         line_sum: Decimal | None = None
@@ -192,11 +225,36 @@ def compute_totals(payload: ComputeTotalsIn, *, db: Session | None = None) -> Co
                 ),
                 Decimal("0.00"),
             )
-            line_match = abs(line_sum - expected_base) <= payload.math_tolerance
+            net_line_sum = (line_sum - discount).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            line_match = (
+                abs(line_sum - expected_base) <= payload.math_tolerance
+                or abs(net_line_sum - expected_base) <= payload.math_tolerance
+                or (
+                    payload.allow_tax_inclusive
+                    and tax > Decimal("0.00")
+                    and (
+                        abs(line_sum - total) <= payload.math_tolerance
+                        or abs(net_line_sum - total) <= payload.math_tolerance
+                    )
+                )
+            )
 
+        tax_inclusive_detected = False
         if subtotal > Decimal("0.00") or tax > Decimal("0.00"):
-            computed_total = (subtotal + tax).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
-            totals_match = abs(computed_total - total) <= payload.math_tolerance
+            base_computed = (subtotal + tax).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            if abs(base_computed - total) <= payload.math_tolerance:
+                computed_total = base_computed
+                totals_match = True
+            elif round_off != Decimal("0.00") and abs((base_computed + round_off) - total) <= payload.math_tolerance:
+                computed_total = (base_computed + round_off).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                totals_match = True
+            elif payload.allow_tax_inclusive and tax > Decimal("0.00") and abs(subtotal - total) <= payload.math_tolerance:
+                computed_total = total
+                totals_match = True
+                tax_inclusive_detected = True
+            else:
+                computed_total = base_computed
+                totals_match = False
         else:
             computed_total = total
             totals_match = True
@@ -214,6 +272,7 @@ def compute_totals(payload: ComputeTotalsIn, *, db: Session | None = None) -> Co
             line_items_match=line_match,
             computed_total=computed_total,
             totals_match=totals_match,
+            tax_inclusive_detected=tax_inclusive_detected,
             fx_target_currency=fx_res.target_currency,
             fx_rate=fx_res.rate,
             fx_converted_total=fx_res.target_amount,
@@ -362,10 +421,11 @@ class DuplicateCandidateOut(BaseModel):
     matched_claim_number: str
     matched_submitter_id: UUID
     cross_employee: bool
-    match_type: Literal["exact", "fuzzy", "document_hash"]
+    match_type: Literal["exact", "altered_copy", "fuzzy", "document_hash", "perceptual_hash"]
     similarity_score: float
     vendor_similarity: float
     invoice_similarity: float
+    image_distance: int | None = None
     vendor_name: str | None
     invoice_number: str | None
     invoice_date: date | None
@@ -383,6 +443,8 @@ class SearchFingerprintsIn(BaseModel):
     total_amount: Decimal = Decimal("0.00")
     currency: str = "USD"
     document_checksums: list[str] = Field(default_factory=list)
+    document_dhashes: list[str] = Field(default_factory=list)
+    max_image_distance: int = Field(default=12, ge=0, le=64)
     history_days: int = Field(default=365, ge=1)
 
 
@@ -463,46 +525,64 @@ def search_fingerprints(db: Session, payload: SearchFingerprintsIn) -> SearchFin
             ).all()
         )
         checksum_set = {c.strip().lower() for c in payload.document_checksums if c and c.strip()}
-        if not checksum_set:
-            checksum_set = {
-                doc.sha256_checksum.strip().lower()
-                for doc in db.scalars(
-                    select(ClaimDocument).where(ClaimDocument.claim_id == payload.claim_id)
-                ).all()
-            }
+        dhash_set = {h.strip().lower() for h in payload.document_dhashes if h and h.strip()}
+        if not checksum_set or not dhash_set:
+            cur_docs = list(
+                db.scalars(select(ClaimDocument).where(ClaimDocument.claim_id == payload.claim_id)).all()
+            )
+            if not checksum_set:
+                checksum_set = {d.sha256_checksum.strip().lower() for d in cur_docs if d.sha256_checksum}
+            if not dhash_set:
+                dhash_set = {d.image_dhash.strip().lower() for d in cur_docs if d.image_dhash}
 
         norm_vendor = vendor_clean.lower()
         norm_inv = inv_clean.lower()
+        inv_key = _normalize_invoice_key(inv_clean)
         matches: list[DuplicateCandidateOut] = []
 
         for other in candidates:
             other_vendor = (other.vendor_name or "").strip()
             other_inv = (other.invoice_number or "").strip()
+            other_inv_key = _normalize_invoice_key(other_inv)
             other_checksums = {d.sha256_checksum.strip().lower() for d in other.documents}
+            other_dhashes = [d.image_dhash.strip().lower() for d in other.documents if d.image_dhash]
+            min_img_dist: int | None = None
+            for cur_dh in dhash_set:
+                for oth_dh in other_dhashes:
+                    dist = dhash_hamming_distance(cur_dh, oth_dh)
+                    if dist is not None and (min_img_dist is None or dist < min_img_dist):
+                        min_img_dist = dist
+
             is_doc_hash_match = bool(checksum_set and (checksum_set & other_checksums))
             is_fp_match = fingerprint is not None and other.fingerprint == fingerprint
+            is_key_match = bool(
+                inv_key and other_inv_key and inv_key == other_inv_key and _vendors_match(vendor_clean, other_vendor)
+            )
             is_inv_match = bool(
                 norm_vendor
                 and norm_inv
-                and other_vendor.lower() == norm_vendor
-                and other_inv.lower() == norm_inv
+                and (
+                    (other_vendor.lower() == norm_vendor and other_inv.lower() == norm_inv)
+                    or is_key_match
+                )
             )
             cross_emp = payload.submitter_id is not None and other.submitter_id != payload.submitter_id
+            other_amount = Decimal(str(other.total_amount))
+            same_date = payload.invoice_date is None or other.invoice_date is None or payload.invoice_date == other.invoice_date
+            same_amt = abs(payload.total_amount - other_amount) <= Decimal("1.00")
 
-            if is_doc_hash_match or is_fp_match or is_inv_match:
-                m_type: Literal["exact", "fuzzy", "document_hash"] = (
-                    "document_hash" if is_doc_hash_match and not (is_fp_match or is_inv_match) else "exact"
-                )
+            if is_doc_hash_match:
                 matches.append(
                     DuplicateCandidateOut(
                         matched_claim_id=other.id,
                         matched_claim_number=other.claim_number,
                         matched_submitter_id=other.submitter_id,
                         cross_employee=cross_emp,
-                        match_type=m_type,
+                        match_type="document_hash",
                         similarity_score=1.0,
                         vendor_similarity=1.0 if other_vendor.lower() == norm_vendor else 0.0,
                         invoice_similarity=1.0 if other_inv.lower() == norm_inv else 0.0,
+                        image_distance=min_img_dist,
                         vendor_name=other.vendor_name,
                         invoice_number=other.invoice_number,
                         invoice_date=other.invoice_date,
@@ -519,7 +599,66 @@ def search_fingerprints(db: Session, payload: SearchFingerprintsIn) -> SearchFin
                 )
                 continue
 
-            other_amount = Decimal(str(other.total_amount))
+            if is_fp_match or is_inv_match:
+                m_type: Literal["exact", "altered_copy"] = (
+                    "exact" if (is_fp_match or (same_date and same_amt)) else "altered_copy"
+                )
+                matches.append(
+                    DuplicateCandidateOut(
+                        matched_claim_id=other.id,
+                        matched_claim_number=other.claim_number,
+                        matched_submitter_id=other.submitter_id,
+                        cross_employee=cross_emp,
+                        match_type=m_type,
+                        similarity_score=1.0,
+                        vendor_similarity=1.0 if _vendors_match(vendor_clean, other_vendor) else 0.0,
+                        invoice_similarity=1.0,
+                        image_distance=min_img_dist,
+                        vendor_name=other.vendor_name,
+                        invoice_number=other.invoice_number,
+                        invoice_date=other.invoice_date,
+                        total_amount=other.total_amount,
+                        currency=other.currency,
+                        differences=_build_field_diffs(
+                            cur_vendor=vendor_clean,
+                            cur_inv=inv_clean,
+                            cur_date=payload.invoice_date,
+                            cur_total=payload.total_amount,
+                            other=other,
+                        ),
+                    )
+                )
+                continue
+
+            if min_img_dist is not None and min_img_dist <= payload.max_image_distance:
+                img_sim = round(max(0.0, 1.0 - (min_img_dist / 256.0)), 4)
+                matches.append(
+                    DuplicateCandidateOut(
+                        matched_claim_id=other.id,
+                        matched_claim_number=other.claim_number,
+                        matched_submitter_id=other.submitter_id,
+                        cross_employee=cross_emp,
+                        match_type="perceptual_hash",
+                        similarity_score=img_sim,
+                        vendor_similarity=1.0 if _vendors_match(vendor_clean, other_vendor) else 0.0,
+                        invoice_similarity=1.0 if inv_key and inv_key == other_inv_key else 0.0,
+                        image_distance=min_img_dist,
+                        vendor_name=other.vendor_name,
+                        invoice_number=other.invoice_number,
+                        invoice_date=other.invoice_date,
+                        total_amount=other.total_amount,
+                        currency=other.currency,
+                        differences=_build_field_diffs(
+                            cur_vendor=vendor_clean,
+                            cur_inv=inv_clean,
+                            cur_date=payload.invoice_date,
+                            cur_total=payload.total_amount,
+                            other=other,
+                        ),
+                    )
+                )
+                continue
+
             if payload.total_amount <= Decimal("0.00") and other_amount <= Decimal("0.00"):
                 continue
 

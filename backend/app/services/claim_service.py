@@ -23,6 +23,7 @@ from backend.app.schemas.claim import ClaimCreateIn
 from backend.app.schemas.common import ActorType, ClaimStatus, RiskLevel, UserRole
 from backend.app.services.audit_service import AuditService
 from backend.app.services.ops_service import OpsService
+from backend.app.utils.gst import clean_gstin
 
 
 def compute_claim_fingerprint(
@@ -139,6 +140,8 @@ class ClaimService:
             total_amount=payload.total_amount,
             category=payload.category.strip().lower(),
             description=payload.description,
+            vendor_gstin=(clean_gstin(payload.vendor_gstin) or "")[:15] or None,
+            buyer_gstin=(clean_gstin(payload.buyer_gstin) or "")[:15] or None,
             fingerprint=fingerprint,
         )
         for item in payload.line_items:

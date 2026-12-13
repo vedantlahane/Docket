@@ -32,12 +32,16 @@ export function PageTitle({
         </div>
       ) : heroNumber !== undefined ? (
         <div className="space-y-1">
-          <p className="font-mono text-hero font-semibold tabular-nums text-ink">{heroNumber}</p>
+          <p className="font-mono text-[4rem] leading-none font-semibold tracking-tight tabular-nums text-ink sm:text-hero">
+            {heroNumber}
+          </p>
           {heroLabel ? <p className="text-lead text-ink-2">{heroLabel}</p> : null}
         </div>
       ) : null}
       <div className="flex flex-wrap items-baseline gap-4">
-        <h1 className="text-value font-semibold text-ink">{title}</h1>
+        <h1 className="text-[2rem] leading-[1.15] font-semibold tracking-tight text-ink sm:text-value">
+          {title}
+        </h1>
         <MockMarker isMock={isMock} feature={mockFeature} />
       </div>
       {subtitle ? <p className="text-body text-ink-2">{subtitle}</p> : null}

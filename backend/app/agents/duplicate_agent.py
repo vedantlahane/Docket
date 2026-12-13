@@ -68,6 +68,8 @@ def run_duplicate_agent(
             total_amount=_to_decimal(claim_ctx.get("total_amount")),
             currency=str(claim_ctx.get("currency") or "USD").strip().upper(),
             document_checksums=[str(c) for c in (claim_ctx.get("document_checksums") or []) if c],
+            document_dhashes=[str(h) for h in (claim_ctx.get("document_dhashes") or []) if h],
+            max_image_distance=cfg.duplicate_image_max_distance,
             history_days=cfg.duplicate_history_days,
         ),
     )
@@ -84,6 +86,7 @@ def run_duplicate_agent(
             "similarity_score": match.similarity_score,
             "vendor_similarity": match.vendor_similarity,
             "invoice_similarity": match.invoice_similarity,
+            "image_distance": match.image_distance,
             "matched_total_amount": str(match.total_amount),
             "matched_currency": match.currency,
             "differences": diffs_json,
@@ -125,6 +128,56 @@ def run_duplicate_agent(
                         f"vendor+invoice_number ({match.vendor_name or 'Unknown'} / "
                         f"{match.invoice_number or 'N/A'})"
                         + (" across different employees." if match.cross_employee else ".")
+                    ),
+                    "citations": [],
+                    "structured_output": structured,
+                }
+            )
+        elif match.match_type == "altered_copy":
+            prefix = (
+                "Cross-employee altered duplicate invoice"
+                if match.cross_employee
+                else "Altered duplicate invoice copy"
+            )
+            findings.append(
+                {
+                    "agent_type": AgentType.DUPLICATE.value,
+                    "severity": FindingSeverity.CRITICAL.value,
+                    "rule_code": "SAME_INVOICE_ALTERED_COPY",
+                    "source_field_key": "total_amount",
+                    "title": f"{prefix}: {match.matched_claim_number}",
+                    "explanation": (
+                        f"Invoice number {match.invoice_number or 'N/A'} from {match.vendor_name or 'same vendor'} "
+                        f"matches {match.matched_claim_number} but invoice date or amount differs "
+                        f"({match.invoice_date}, {match.total_amount:.2f} {match.currency})."
+                    ),
+                    "citations": [],
+                    "structured_output": structured,
+                }
+            )
+        elif match.match_type == "perceptual_hash":
+            any_diff = any(d["differs"] for d in diffs_json if d["field"] in {"invoiceDate", "totalAmount"})
+            severity = (
+                FindingSeverity.CRITICAL.value
+                if any_diff
+                else (FindingSeverity.VIOLATION.value if match.cross_employee else FindingSeverity.WARNING.value)
+            )
+            rule_code = "ALTERED_IMAGE_DUPLICATE" if any_diff else "NEAR_IDENTICAL_IMAGE_DUPLICATE"
+            dist_note = f"{match.image_distance}-bit Hamming distance" if match.image_distance is not None else "visual match"
+            findings.append(
+                {
+                    "agent_type": AgentType.DUPLICATE.value,
+                    "severity": severity,
+                    "rule_code": rule_code,
+                    "source_field_key": "total_amount" if any_diff else "vendor_name",
+                    "title": f"Near-identical bill image ({dist_note}): {match.matched_claim_number}",
+                    "explanation": (
+                        f"256-bit perceptual dHash matches {match.matched_claim_number} ({dist_note})"
+                        + (
+                            " with differing invoice date or amount (possible altered copy)."
+                            if any_diff
+                            else " (possible re-photographed or recompressed copy)."
+                        )
                     ),
                     "citations": [],
                     "structured_output": structured,

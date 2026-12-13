@@ -3,6 +3,7 @@ import { useEffect, useId, useRef, useState } from "react";
 import { DocketApiError } from "@/api/client";
 import { isFeatureMocked } from "@/api/features";
 import { useAskWhyMutation, useClaimChatMessagesQuery } from "@/features/chat/useAskWhy";
+import { ClaimSubnav } from "@/features/claim/ClaimSubnav";
 import { useClaimDetailQuery } from "@/features/claim/useClaim";
 import { formatTimestamp } from "@/lib/format";
 import {
@@ -114,6 +115,12 @@ export function AskWhyPage({ claimId }: AskWhyPageProps) {
             : undefined
         }
         isMock={isFeatureMocked("policy_chat")}
+      />
+
+      <ClaimSubnav
+        claimId={claimId}
+        active="ask"
+        showFixFields={claimQuery.data?.status === "needs_manual_correction"}
       />
 
       {messagesQuery.isError ? (

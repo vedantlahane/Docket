@@ -3,12 +3,16 @@ import { createRootRouteWithContext, Link, Outlet } from "@tanstack/react-router
 import { lazy, Suspense, useEffect, useState } from "react";
 import { ErrorBoundary, type FallbackProps } from "react-error-boundary";
 import { AppShell } from "@/features/shell/AppShell";
-import { PendingUndoBar } from "@/features/shell/PendingUndoBar";
 import { getHomeRouteForRole, useAuthStore } from "@/lib/auth";
+import { usePendingUndoStore } from "@/lib/pending-undo";
 import { useUiStore } from "@/lib/ui-store";
 import { Empty } from "@/ui/Empty";
 import { ErrorState } from "@/ui/ErrorState";
 import { TextLink } from "@/ui/TextLink";
+
+const LazyPendingUndoBar = lazy(() =>
+  import("@/features/shell/PendingUndoBar").then((mod) => ({ default: mod.PendingUndoBar })),
+);
 
 const LazyCommandPalette = lazy(() =>
   import("@/features/shell/CommandPalette").then((mod) => ({ default: mod.CommandPalette })),
@@ -55,6 +59,7 @@ function NotFoundPage() {
 function RootLayout() {
   const commandPaletteOpen = useUiStore((state) => state.commandPaletteOpen);
   const shortcutsOpen = useUiStore((state) => state.shortcutsOpen);
+  const hasPendingUndo = usePendingUndoStore((state) => Boolean(state.pending));
   const [paletteActivated, setPaletteActivated] = useState(false);
   const [shortcutsActivated, setShortcutsActivated] = useState(false);
 
@@ -71,7 +76,11 @@ function RootLayout() {
       <ErrorBoundary FallbackComponent={RouteErrorFallback}>
         <Outlet />
       </ErrorBoundary>
-      <PendingUndoBar />
+      {hasPendingUndo ? (
+        <Suspense fallback={null}>
+          <LazyPendingUndoBar />
+        </Suspense>
+      ) : null}
       {paletteActivated || commandPaletteOpen ? (
         <Suspense fallback={null}>
           <LazyCommandPalette />

@@ -13,7 +13,6 @@ import { Button } from "@/ui/Button";
 import { Dot, type DotTone } from "@/ui/Dot";
 import { Empty } from "@/ui/Empty";
 import { ErrorState } from "@/ui/ErrorState";
-import { Hairline } from "@/ui/Hairline";
 import { Input } from "@/ui/Input";
 import { Kbd } from "@/ui/Kbd";
 import { MockMarker } from "@/ui/MockMarker";
@@ -241,7 +240,7 @@ export function QueuePage({
           mockFeature="claim_list_detail"
         />
 
-        <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-4 border-t border-line pt-4">
           <p className="font-mono text-meta text-ink-2">
             Ordered by priority · <Kbd>J</Kbd> <Kbd>K</Kbd> move · <Kbd>Enter</Kbd> open
           </p>
@@ -258,13 +257,51 @@ export function QueuePage({
               className="min-h-11 w-56"
             />
             {showFilterTrigger ? (
-              <Button variant="text" size="compact" onClick={() => setFilterOpen(true)}>
+              <Button variant="outline" size="compact" onClick={() => setFilterOpen(true)}>
                 Filter
                 {statusFilter || riskFilter ? " (active)" : ""}
               </Button>
             ) : null}
           </div>
         </div>
+
+        {statusFilter || riskFilter || normalizedSearch ? (
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            {statusFilter ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="compact"
+                className="min-h-9 px-2.5 font-mono text-meta"
+                onClick={() => updateFilters({ status: undefined, risk: riskFilter })}
+              >
+                Status: {statusFilter.replaceAll("_", " ")} ×
+              </Button>
+            ) : null}
+            {riskFilter ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="compact"
+                className="min-h-9 px-2.5 font-mono text-meta"
+                onClick={() => updateFilters({ status: statusFilter, risk: undefined })}
+              >
+                Risk: {riskFilter} ×
+              </Button>
+            ) : null}
+            {normalizedSearch ? (
+              <Button
+                type="button"
+                variant="outline"
+                size="compact"
+                className="min-h-9 px-2.5 font-mono text-meta"
+                onClick={() => setSearchQuery("")}
+              >
+                Search: {searchQuery.trim()} ×
+              </Button>
+            ) : null}
+          </div>
+        ) : null}
       </div>
 
       {queueQuery.isError && queueQuery.data ? (
@@ -304,15 +341,26 @@ export function QueuePage({
           }
           action={
             statusFilter || riskFilter || normalizedSearch ? (
-              <Button
-                variant="outline"
-                onClick={() => {
-                  setSearchQuery("");
-                  updateFilters({});
-                }}
-              >
-                Clear filters
-              </Button>
+              <div className="flex flex-wrap items-center gap-3">
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    setSearchQuery("");
+                    updateFilters({});
+                  }}
+                >
+                  Clear filters
+                </Button>
+                {queueQuery.hasNextPage ? (
+                  <Button
+                    variant="text"
+                    disabled={queueQuery.isFetchingNextPage}
+                    onClick={() => void queueQuery.fetchNextPage()}
+                  >
+                    Load more items
+                  </Button>
+                ) : null}
+              </div>
             ) : undefined
           }
         />
@@ -379,8 +427,7 @@ export function QueuePage({
           ) : null}
 
           {!statusFilter && !riskFilter && compliantItems.length > 0 ? (
-            <div className="space-y-4 pt-4">
-              <Hairline />
+            <div className="space-y-4 border border-line bg-paper-2/50 p-5">
               <div className="flex flex-wrap items-center justify-between gap-4">
                 <button
                   type="button"

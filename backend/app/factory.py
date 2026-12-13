@@ -180,8 +180,13 @@ def build_runtime_container(settings: Settings | None = None) -> AppContainer:
         index_path=resolved.faiss_index_path,
         dimension=resolved.embedding_dimension,
     )
-    ocr = HybridOcrAdapter(mode=resolved.ocr_backend)
     llm = _build_llm(resolved, cache_backend=queue)
+    ocr = HybridOcrAdapter(
+        mode=resolved.ocr_backend,
+        max_pdf_pages=resolved.ocr_max_pdf_pages,
+        min_confidence=resolved.min_ocr_confidence,
+        vision_provider=llm,
+    )
 
     runtime = WorkflowRuntime(
         settings=resolved,

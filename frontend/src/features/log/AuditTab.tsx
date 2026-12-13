@@ -2,7 +2,7 @@ import { Link } from "@tanstack/react-router";
 import { createColumnHelper, flexRender, tableFeatures, useTable } from "@tanstack/react-table";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import Papa from "papaparse";
-import { Fragment, useMemo, useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { docketPorts } from "@/api";
 import { DocketApiError } from "@/api/client";
 import type { AuditEvent } from "@/api/schemas";
@@ -15,6 +15,11 @@ import {
   ErrorState,
   Input,
   MockMarker,
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
   Skeleton,
   useDelayedLoading,
 } from "@/ui";
@@ -328,12 +333,15 @@ export function AuditTab({ claimIdFilter, onClaimIdFilterChange }: AuditTabProps
           />
         ) : (
           <>
-            <div ref={scrollRef} className="max-h-96 overflow-auto border-t border-b border-line">
+            <div
+              ref={scrollRef}
+              className="max-h-[60vh] min-h-72 overflow-auto border-t border-b border-line"
+            >
               <table
                 aria-label="Audit events log"
                 className="w-full border-collapse text-left font-mono text-meta text-ink"
               >
-                <thead className="sticky top-0 bg-paper">
+                <thead className="sticky top-0 border-b border-line bg-paper">
                   {table.getHeaderGroups().map((headerGroup) => (
                     <tr key={headerGroup.id} className="border-b border-line text-ink-2">
                       {headerGroup.headers.map((header) => (
@@ -356,30 +364,20 @@ export function AuditTab({ claimIdFilter, onClaimIdFilterChange }: AuditTabProps
                     if (!row) {
                       return null;
                     }
-                    const ev = row.original;
-                    const isExpanded = expandedEventId === ev.id;
+                    const isSelected = expandedEventId === row.original.id;
                     return (
-                      <Fragment key={row.id}>
-                        <tr className="border-b border-line transition-colors duration-150 hover:bg-paper-2">
-                          {row.getAllCells().map((cell) => (
-                            <td key={cell.id} className="py-2.5 pr-4 align-top tabular-nums">
-                              {flexRender(cell.column.columnDef.cell, cell.getContext())}
-                            </td>
-                          ))}
-                        </tr>
-                        {isExpanded ? (
-                          <tr className="border-b border-line bg-paper-2">
-                            <td colSpan={columns.length} className="space-y-2 p-3">
-                              <p className="font-mono text-meta text-ink-2">
-                                hash: {ev.hash} · prev: {ev.prevHash}
-                              </p>
-                              <pre className="overflow-x-auto font-mono text-meta text-ink">
-                                {JSON.stringify(ev.payload, null, 2)}
-                              </pre>
-                            </td>
-                          </tr>
-                        ) : null}
-                      </Fragment>
+                      <tr
+                        key={row.id}
+                        className={`border-b border-line transition-colors duration-150 hover:bg-paper-2 ${
+                          isSelected ? "bg-paper-2" : ""
+                        }`}
+                      >
+                        {row.getAllCells().map((cell) => (
+                          <td key={cell.id} className="py-2.5 pr-4 align-top tabular-nums">
+                            {flexRender(cell.column.columnDef.cell, cell.getContext())}
+                          </td>
+                        ))}
+                      </tr>
                     );
                   })}
 
@@ -406,6 +404,47 @@ export function AuditTab({ claimIdFilter, onClaimIdFilterChange }: AuditTabProps
           </>
         )
       ) : null}
+
+      <Sheet
+        open={Boolean(expandedEventId)}
+        onOpenChange={(open) => {
+          if (!open) setExpandedEventId(null);
+        }}
+      >
+        <SheetContent>
+          {(() => {
+            const inspected = events.find((ev) => ev.id === expandedEventId);
+            if (!inspected) {
+              return null;
+            }
+            return (
+              <>
+                <SheetHeader>
+                  <SheetTitle className="font-mono">{inspected.eventType}</SheetTitle>
+                  <SheetDescription>
+                    {inspected.actorName ?? inspected.actorType} ·{" "}
+                    {formatTimestamp(inspected.createdAt, { includeZone: true })}
+                  </SheetDescription>
+                </SheetHeader>
+                <div className="space-y-5 pt-6">
+                  <div className="space-y-2 border border-line bg-paper-2 p-3 font-mono text-meta">
+                    <p className="break-all text-ink-2">prev: {inspected.prevHash}</p>
+                    <p className="break-all text-ink">hash: {inspected.hash}</p>
+                  </div>
+                  <div className="space-y-2">
+                    <p className="font-mono text-meta uppercase tracking-wider text-ink-2">
+                      Event payload
+                    </p>
+                    <pre className="overflow-x-auto border border-line bg-paper-2 p-3 font-mono text-meta text-ink">
+                      {JSON.stringify(inspected.payload, null, 2)}
+                    </pre>
+                  </div>
+                </div>
+              </>
+            );
+          })()}
+        </SheetContent>
+      </Sheet>
     </div>
   );
 }
