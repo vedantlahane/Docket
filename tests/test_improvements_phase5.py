@@ -6,12 +6,21 @@ import uuid
 from datetime import UTC, datetime
 from decimal import Decimal
 
+import httpx
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from backend.app.adapters.llm_resilience import tokenize_claim_context_for_llm
+from backend.app.adapters.llm import GeminiLLMProvider, OpenAICompatibleLLMProvider, VisionOcrOutput
+from backend.app.adapters.llm_resilience import (
+    ResilientLLMProvider,
+    compute_llm_cost_inr,
+    tokenize_claim_context_for_llm,
+)
+from backend.app.adapters.queue import InMemoryQueueBackend
+from backend.app.core.config import Settings
 from backend.app.core.logging import redact_value, scrub_pii_text
 from backend.app.db.models import AgentRun, Claim
+from backend.app.factory import _build_llm
 
 
 def test_claim_upload_magic_bytes_and_dangerous_payload_rejection(
@@ -229,3 +238,92 @@ def test_ops_agent_metrics_and_prometheus_observability(
     assert prom.status_code == 200
     assert "docket_workflow_duration_seconds" in prom.text
     assert "docket_agent_duration_seconds" in prom.text
+
+
+def test_groq_provider_wiring_cost_redaction_and_vision_non_poisoning() -> None:
+    cfg = Settings(
+        app_env="development",
+        llm_provider="groq",
+        llm_model="openai/gpt-oss-120b",
+        llm_api_key="gsk_testGroqApiKey1234567890",
+        llm_fallback_provider="gemini",
+        llm_fallback_model="gemini-flash-latest",
+        llm_fallback_api_key="AQ.testGeminiApiKey1234567890123456",
+        llm_tertiary_provider="openai",
+        llm_tertiary_model="gpt-4o-mini",
+        llm_tertiary_api_key="sk-testOpenAiKey1234567890",
+    )
+    resilient = _build_llm(cfg)
+    assert isinstance(resilient, ResilientLLMProvider)
+    assert isinstance(resilient.primary, OpenAICompatibleLLMProvider)
+    assert resilient.primary.base_url == "https://api.groq.com/openai/v1"
+    assert resilient.primary.model == "openai/gpt-oss-120b"
+    assert isinstance(resilient.fallback, GeminiLLMProvider)
+    assert isinstance(resilient.tertiary, OpenAICompatibleLLMProvider)
+    assert resilient.tertiary.base_url == "https://api.openai.com/v1"
+    assert resilient.tertiary.model == "gpt-4o-mini"
+    assert compute_llm_cost_inr("openai/gpt-oss-120b", 1000, 1000, cfg) == Decimal("0.0638")
+
+    redacted = redact_value({"msg": "auth using gsk_testGroqApiKey1234567890 in header"})
+    assert redacted["msg"] == "auth using [REDACTED_KEY] in header"
+
+    class _TextOnlyPrimary:
+        def analyze_policy_compliance(self, **kwargs):
+            raise AssertionError("not used")
+
+        def synthesize_audit(self, **kwargs):
+            raise AssertionError("not used")
+
+        def extract_receipt_vision(self, **kwargs):
+            resp = httpx.Response(
+                400,
+                json={"error": {"message": "messages[1].content must be a string"}},
+                request=httpx.Request("POST", "https://api.groq.com/openai/v1/chat/completions"),
+            )
+            raise httpx.HTTPStatusError("400 Bad Request", request=resp.request, response=resp)
+
+    class _VisionFallback:
+        def analyze_policy_compliance(self, **kwargs):
+            raise AssertionError("not used")
+
+        def synthesize_audit(self, **kwargs):
+            raise AssertionError("not used")
+
+        def extract_receipt_vision(self, **kwargs):
+            del kwargs
+            return VisionOcrOutput(
+                is_receipt=True,
+                vendor_name="Multimodal Fallback Vendor",
+                confidence=0.91,
+                token_usage={"prompt_tokens": 200, "completion_tokens": 100, "total_tokens": 300},
+            )
+
+    vision_guard = ResilientLLMProvider(
+        primary=_TextOnlyPrimary(),
+        primary_model="openai/gpt-oss-120b",
+        fallback=_VisionFallback(),
+        fallback_model="gemini-flash-latest",
+        settings=cfg,
+        cache_backend=InMemoryQueueBackend(),
+    )
+    vis = vision_guard.extract_receipt_vision(images_png=[b"fake-png"], filename="scan.png")
+    assert vis.used_fallback is True
+    assert vis.vendor_name == "Multimodal Fallback Vendor"
+    assert vision_guard.consecutive_failures == 0
+    assert vision_guard.in_cooldown is False
+
+    # Secondary failure falls cleanly through to tertiary before deterministic safe fallback
+    tertiary_guard = ResilientLLMProvider(
+        primary=_TextOnlyPrimary(),
+        primary_model="openai/gpt-oss-120b",
+        fallback=_TextOnlyPrimary(),
+        fallback_model="gemini-flash-latest",
+        tertiary=_VisionFallback(),
+        tertiary_model="gpt-4o-mini",
+        settings=cfg,
+        cache_backend=InMemoryQueueBackend(),
+    )
+    vis3 = tertiary_guard.extract_receipt_vision(images_png=[b"fake-png-2"], filename="scan2.png")
+    assert vis3.used_fallback is True
+    assert vis3.model_used == "gpt-4o-mini"
+    assert vis3.vendor_name == "Multimodal Fallback Vendor"

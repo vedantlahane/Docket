@@ -38,7 +38,7 @@ from backend.app.adapters.storage import (
 )
 from backend.app.adapters.vector_store import FaissPolicyVectorStore
 from backend.app.api.v1.router import api_v1_router
-from backend.app.core.config import Settings, get_settings
+from backend.app.core.config import Settings, get_settings, resolve_openai_compatible_base_url
 from backend.app.core.exceptions import DocketError, RateLimitExceededError
 from backend.app.core.logging import (
     bind_log_context,
@@ -105,13 +105,17 @@ def _build_single_llm(
     settings: Settings,
     *,
     api_key: str | None = None,
+    base_url: str | None = None,
 ) -> LLMProvider:
     resolved_key = (api_key if api_key is not None else settings.llm_api_key or "").strip()
-    if provider_name == "openai" and resolved_key:
+    if provider_name in {"openai", "groq"} and resolved_key:
         return OpenAICompatibleLLMProvider(
             api_key=resolved_key,
             model=model_name,
-            base_url=settings.llm_base_url,
+            base_url=resolve_openai_compatible_base_url(
+                provider_name,
+                base_url if base_url is not None else settings.llm_base_url,
+            ),
             timeout_seconds=settings.llm_timeout_seconds,
         )
     if provider_name == "gemini" and resolved_key:
@@ -132,14 +136,14 @@ def _build_llm(settings: Settings, *, cache_backend: QueueBackend | None = None)
     )
     primary_model = (
         settings.llm_model
-        if settings.llm_provider in {"openai", "gemini"} and settings.llm_api_key
+        if settings.llm_provider in {"openai", "gemini", "groq"} and settings.llm_api_key
         else "fallback"
     )
     fallback_provider: LLMProvider | None = None
     fallback_model = "fallback"
     fallback_key = (settings.llm_fallback_api_key or settings.llm_api_key or "").strip()
     if (
-        settings.llm_fallback_provider in {"openai", "gemini"}
+        settings.llm_fallback_provider in {"openai", "gemini", "groq"}
         and fallback_key
         and (
             settings.llm_fallback_provider != settings.llm_provider
@@ -154,11 +158,34 @@ def _build_llm(settings: Settings, *, cache_backend: QueueBackend | None = None)
         )
         fallback_model = settings.llm_fallback_model
 
+    tertiary_provider: LLMProvider | None = None
+    tertiary_model = "fallback"
+    tertiary_key = (settings.llm_tertiary_api_key or settings.llm_api_key or "").strip()
+    if (
+        settings.llm_tertiary_provider in {"openai", "gemini", "groq"}
+        and tertiary_key
+        and (settings.llm_tertiary_provider, settings.llm_tertiary_model)
+        not in {
+            (settings.llm_provider, settings.llm_model),
+            (settings.llm_fallback_provider, settings.llm_fallback_model),
+        }
+    ):
+        tertiary_provider = _build_single_llm(
+            settings.llm_tertiary_provider,
+            settings.llm_tertiary_model,
+            settings,
+            api_key=tertiary_key,
+            base_url=settings.llm_tertiary_base_url,
+        )
+        tertiary_model = settings.llm_tertiary_model
+
     return ResilientLLMProvider(
         primary=primary,
         primary_model=primary_model,
         fallback=fallback_provider,
         fallback_model=fallback_model,
+        tertiary=tertiary_provider,
+        tertiary_model=tertiary_model,
         settings=settings,
         cache_backend=cache_backend,
     )

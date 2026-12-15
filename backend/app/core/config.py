@@ -114,12 +114,16 @@ class Settings(BaseSettings):
     ocr_backend: Literal["auto", "hybrid", "tesseract", "text_only"] = "auto"
     ocr_max_pdf_pages: int = Field(default=5, ge=1, le=20)
     min_ocr_confidence: float = Field(default=0.5, ge=0.0, le=1.0)
-    llm_provider: Literal["fallback", "openai", "gemini"] = "fallback"
+    llm_provider: Literal["fallback", "openai", "gemini", "groq"] = "fallback"
     llm_api_key: str | None = None
     llm_model: str = "gpt-4o-mini"
-    llm_fallback_provider: Literal["fallback", "openai", "gemini"] = "fallback"
+    llm_fallback_provider: Literal["fallback", "openai", "gemini", "groq"] = "fallback"
     llm_fallback_model: str = "gpt-4o-mini"
     llm_fallback_api_key: str | None = None
+    llm_tertiary_provider: Literal["fallback", "openai", "gemini", "groq"] = "fallback"
+    llm_tertiary_model: str = "gpt-4o-mini"
+    llm_tertiary_api_key: str | None = None
+    llm_tertiary_base_url: str = "https://api.openai.com/v1"
     llm_base_url: str = "https://api.openai.com/v1"
     llm_timeout_seconds: float = Field(default=30.0, gt=0.0)
     llm_max_concurrent: int = Field(default=4, ge=1, le=64)
@@ -132,6 +136,9 @@ class Settings(BaseSettings):
         default_factory=lambda: {
             "gpt-4o-mini": 0.013,
             "gpt-4o": 0.21,
+            "openai/gpt-oss-120b": 0.0128,
+            "openai/gpt-oss-20b": 0.0064,
+            "qwen/qwen3.8-27b": 0.01,
             "gemini-2.5-flash": 0.008,
             "gemini-flash-latest": 0.008,
             "gemini-2.5-pro": 0.11,
@@ -142,6 +149,9 @@ class Settings(BaseSettings):
         default_factory=lambda: {
             "gpt-4o-mini": 0.051,
             "gpt-4o": 0.85,
+            "openai/gpt-oss-120b": 0.051,
+            "openai/gpt-oss-20b": 0.0255,
+            "qwen/qwen3.8-27b": 0.03,
             "gemini-2.5-flash": 0.034,
             "gemini-flash-latest": 0.034,
             "gemini-2.5-pro": 0.85,
@@ -186,14 +196,14 @@ class Settings(BaseSettings):
             raise ValueError("REDIS_URL must be non-empty when QUEUE_BACKEND='redis'.")
 
         if (
-            self.llm_provider in {"openai", "gemini"}
+            self.llm_provider in {"openai", "gemini", "groq"}
             and self.app_env != "test"
             and not (self.llm_api_key and self.llm_api_key.strip())
         ):
             raise ValueError(f"LLM_API_KEY must be configured when LLM_PROVIDER='{self.llm_provider}'.")
 
         if (
-            self.llm_fallback_provider in {"openai", "gemini"}
+            self.llm_fallback_provider in {"openai", "gemini", "groq"}
             and self.app_env != "test"
             and not (
                 (self.llm_fallback_api_key and self.llm_fallback_api_key.strip())
@@ -203,6 +213,19 @@ class Settings(BaseSettings):
             raise ValueError(
                 "LLM_FALLBACK_API_KEY or LLM_API_KEY must be configured when "
                 f"LLM_FALLBACK_PROVIDER='{self.llm_fallback_provider}'."
+            )
+
+        if (
+            self.llm_tertiary_provider in {"openai", "gemini", "groq"}
+            and self.app_env != "test"
+            and not (
+                (self.llm_tertiary_api_key and self.llm_tertiary_api_key.strip())
+                or (self.llm_api_key and self.llm_api_key.strip())
+            )
+        ):
+            raise ValueError(
+                "LLM_TERTIARY_API_KEY or LLM_API_KEY must be configured when "
+                f"LLM_TERTIARY_PROVIDER='{self.llm_tertiary_provider}'."
             )
 
         if self.cookie_samesite == "none" and not self.resolved_cookie_secure:
@@ -252,6 +275,16 @@ class Settings(BaseSettings):
         if self.allow_public_registration is not None:
             return self.allow_public_registration
         return self.app_env == "test"
+
+
+def resolve_openai_compatible_base_url(provider_name: str, configured_url: str) -> str:
+    """Resolve OpenAI-compatible API base URL for Groq or OpenAI cleanly."""
+    cleaned = configured_url.rstrip("/")
+    if provider_name == "groq" and ("openai.com" in cleaned or not cleaned):
+        return "https://api.groq.com/openai/v1"
+    if provider_name == "openai" and ("groq.com" in cleaned or not cleaned):
+        return "https://api.openai.com/v1"
+    return cleaned
 
 
 @lru_cache

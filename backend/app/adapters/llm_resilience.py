@@ -310,6 +310,8 @@ class ResilientLLMProvider:
         primary_model: str,
         fallback: LLMProvider | None = None,
         fallback_model: str = "fallback",
+        tertiary: LLMProvider | None = None,
+        tertiary_model: str = "fallback",
         safe_fallback: DeterministicFallbackLLMProvider | None = None,
         settings: Settings | None = None,
         cache_backend: QueueBackend | None = None,
@@ -322,6 +324,8 @@ class ResilientLLMProvider:
         self.primary_model = primary_model
         self.fallback = fallback
         self.fallback_model = fallback_model
+        self.tertiary = tertiary
+        self.tertiary_model = tertiary_model
         self.safe_fallback = safe_fallback or DeterministicFallbackLLMProvider()
         self.settings = settings or get_settings()
         self.cache_backend = cache_backend
@@ -516,7 +520,15 @@ class ResilientLLMProvider:
                     )
                 return enriched
             except Exception as exc:
-                self._record_primary_failure()
+                vision_unsupported = (
+                    task == "ocr_vision"
+                    and isinstance(exc, httpx.HTTPStatusError)
+                    and exc.response is not None
+                    and 400 <= exc.response.status_code < 500
+                    and exc.response.status_code != 429
+                )
+                if not vision_unsupported:
+                    self._record_primary_failure()
                 total_retries += max(1, self.settings.worker_step_retries)
                 _LOGGER.warning(
                     "llm.primary_failed",
@@ -534,18 +546,23 @@ class ResilientLLMProvider:
                 consecutive_failures=self.consecutive_failures,
             )
 
-        # 4) Try secondary fallback model if configured
-        if self.fallback is not None:
+        # 4) Try secondary and optional tertiary fallback models if configured
+        for tier_label, fb_provider, fb_model in (
+            ("secondary", self.fallback, self.fallback_model),
+            ("tertiary", self.tertiary, self.tertiary_model),
+        ):
+            if fb_provider is None:
+                continue
             try:
                 res, retries = self._call_with_retry_and_repair(
-                    provider=self.fallback,
-                    model_name=self.fallback_model,
+                    provider=fb_provider,
+                    model_name=fb_model,
                     output_cls=output_cls,
                     invoker=build_context_call,
                 )
                 usage = getattr(res, "token_usage", {}) or {}
                 cost_dec = compute_llm_cost_inr(
-                    self.fallback_model,
+                    fb_model,
                     int(usage.get("prompt_tokens", 0)),
                     int(usage.get("completion_tokens", 0)),
                     self.settings,
@@ -553,11 +570,11 @@ class ResilientLLMProvider:
                 self._cost_tracker.record_spend(cost_dec)
                 existing_limits = list(getattr(res, "limitations", []))
                 existing_limits.append(
-                    f"Primary model '{self.primary_model}' unavailable; fell back to '{self.fallback_model}'."
+                    f"Primary model '{self.primary_model}' unavailable; fell back to '{fb_model}' ({tier_label})."
                 )
                 return res.model_copy(
                     update={
-                        "model_used": self.fallback_model,
+                        "model_used": fb_model,
                         "prompt_version": prompt_tag,
                         "cost_inr": float(cost_dec),
                         "used_fallback": True,
@@ -569,9 +586,9 @@ class ResilientLLMProvider:
             except Exception as exc:
                 total_retries += 1
                 _LOGGER.warning(
-                    "llm.secondary_failed",
+                    f"llm.{tier_label}_failed",
                     task=task,
-                    model=self.fallback_model,
+                    model=fb_model,
                     error_type=type(exc).__name__,
                 )
 

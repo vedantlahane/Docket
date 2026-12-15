@@ -38,6 +38,10 @@ def test_settings(tmp_path: Path) -> Settings:
         embedding_dimension=384,
         llm_provider="fallback",
         llm_api_key=None,
+        llm_fallback_provider="fallback",
+        llm_fallback_api_key=None,
+        llm_tertiary_provider="fallback",
+        llm_tertiary_api_key=None,
     )
 
 

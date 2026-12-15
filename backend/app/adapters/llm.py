@@ -504,7 +504,8 @@ class OpenAICompatibleLLMProvider:
             "You are Docket Audit Synthesis Agent. Return strict JSON matching "
             "{'recommended_status': 'compliant|needs_information|non_compliant|escalated', "
             "'risk_level': 'low|medium|high|critical', 'summary': str, "
-            "'has_rule_conflict': bool, 'citations': [...]}."
+            "'has_rule_conflict': bool, 'citations': [{'policy_id': str, 'policy_title': str, "
+            "'version': str, 'section': str, 'page_number': int, 'chunk_id': str}]}."
         )
         raw_json, token_usage = self._chat_json(
             system_prompt,
@@ -670,7 +671,8 @@ class GeminiLLMProvider:
             "You are Docket Audit Synthesis Agent. Return strict JSON matching "
             "{'recommended_status': 'compliant|needs_information|non_compliant|escalated', "
             "'risk_level': 'low|medium|high|critical', 'summary': str, "
-            "'has_rule_conflict': bool, 'citations': [...]}."
+            "'has_rule_conflict': bool, 'citations': [{'policy_id': str, 'policy_title': str, "
+            "'version': str, 'section': str, 'page_number': int, 'chunk_id': str}]}."
         )
         raw_json, token_usage = self._generate_json(
             prompt,

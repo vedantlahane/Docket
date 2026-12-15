@@ -27,6 +27,7 @@ _SECRET_KEYS = frozenset(
         "api_key",
         "llm_api_key",
         "llm_fallback_api_key",
+        "llm_tertiary_api_key",
         "x-api-key",
         "x_api_key",
         "pan",
@@ -50,7 +51,9 @@ _OCR_TEXT_KEYS = frozenset(
     }
 )
 _BEARER_RE = re.compile(r"(?i)\bBearer\s+[A-Za-z0-9\-._~+/]+=*")
-_API_KEY_RE = re.compile(r"\b(?:sk-[A-Za-z0-9_-]{12,}|AIza[0-9A-Za-z_-]{20,}|AQ\.[0-9A-Za-z_-]{20,})\b")
+_API_KEY_RE = re.compile(
+    r"\b(?:sk-[A-Za-z0-9_-]{12,}|gsk_[A-Za-z0-9_-]{12,}|AIza[0-9A-Za-z_-]{20,}|AQ\.[0-9A-Za-z_-]{20,})\b"
+)
 _EMAIL_PII_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
 # Negative lookarounds preserve 15-char corporate GSTINs while masking standalone 10-char PANs.
 _PAN_RE = re.compile(r"(?<![0-9A-Za-z])[A-Z]{5}[0-9]{4}[A-Z](?![0-9A-Za-z])")

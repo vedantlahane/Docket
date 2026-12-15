@@ -15,7 +15,7 @@ from backend.app.adapters.queue import QueueBackend
 from backend.app.adapters.storage import ObjectStorageBackend
 from backend.app.adapters.vector_store import FaissPolicyVectorStore
 from backend.app.api.deps import get_app_settings, get_db, get_queue, get_storage, get_vector_store
-from backend.app.core.config import Settings
+from backend.app.core.config import Settings, resolve_openai_compatible_base_url
 from backend.app.core.metrics import render_prometheus_metrics
 
 router = APIRouter(tags=["Health"])
@@ -30,9 +30,10 @@ def _probe_llm_reachability(settings: Settings, custom_probe: Callable[[Settings
     timeout = min(settings.llm_timeout_seconds, 3.0)
     try:
         with httpx.Client(timeout=timeout) as client:
-            if settings.llm_provider == "openai":
+            if settings.llm_provider in {"openai", "groq"}:
+                base_url = resolve_openai_compatible_base_url(settings.llm_provider, settings.llm_base_url)
                 resp = client.get(
-                    f"{settings.llm_base_url.rstrip('/')}/models",
+                    f"{base_url}/models",
                     headers={"Authorization": f"Bearer {settings.llm_api_key or ''}"},
                 )
                 return resp.status_code < 500
