@@ -7,7 +7,6 @@ See the [docs/](docs/) directory for detailed specifications:
 - [DESIGN.md](docs/DESIGN.md) — Frontend design system and keyboard-first conventions
 - [FEATURES.md](docs/FEATURES.md) — Backend/frontend feature integration matrix
 - [TARGETS.md](docs/TARGETS.md) — Accuracy, retrieval, latency, and security targets
-- [SYSTEM_DESIGN.md](docs/SYSTEM_DESIGN.md) — Core data model and REST API catalog
 
 ## Implemented Components
 
@@ -15,8 +14,8 @@ See the [docs/](docs/) directory for detailed specifications:
 - **FastAPI API & Auth/RBAC** ([factory.py](backend/app/factory.py), [security.py](backend/app/core/security.py), [deps.py](backend/app/api/deps.py)): REST & SSE API (`/api/v1/*`), Argon2 password hashing, JWT bearer access tokens + rotating refresh/CSRF cookies, and role guards for `employee`, `reviewer`, and `admin`
 - **Database, Migrations & Audit Chain** ([models.py](backend/app/db/models.py), [session.py](backend/app/db/session.py), [alembic/](alembic/)): SQLAlchemy 2.x + Alembic migrations configured for **Supabase PostgreSQL** (`DATABASE_URL`) with SQLite fallback for offline tests, plus SHA-256 hash-chained append-only `audit_events` guarded by a Postgres immutability trigger
 - **Domain Services** ([services/](backend/app/services/)): `AuthService`, `ClaimService`, `DocumentService`, `ReviewService`, `PolicyService`, `RuleService`, `ChatService` (Ask-Why RAG Q&A), `InsightsService`, `OpsService`, `ChaosService`, `NotificationService`, and `AuditService`
-- **LangGraph Orchestrator & Worker** ([graph.py](backend/app/workflow/graph.py), [checkpointer.py](backend/app/workflow/checkpointer.py), [router.py](backend/app/workflow/router.py), [runner.py](backend/app/worker/runner.py)): Durable `PostgresSaver` checkpoints (or `MemorySaver` on SQLite), S3/local document retrieval, OCR extraction (`pypdf`, text, optional Tesseract), quality-gate interrupt/resume, SSE workflow streaming, bounded retries, and dead-letter queue (`DLQ`) tracking
-- **Parallel Audit Agents & LLM Resilience** ([validation_agent.py](backend/app/agents/validation_agent.py), [duplicate_agent.py](backend/app/agents/duplicate_agent.py), [policy_rag_agent.py](backend/app/agents/policy_rag_agent.py), [synthesis_agent.py](backend/app/agents/synthesis_agent.py), [llm.py](backend/app/adapters/llm.py), [llm_resilience.py](backend/app/adapters/llm_resilience.py)): Deterministic `Decimal` math & rule caps, exact/fuzzy/doc-hash duplicate screening, date-scoped FAISS retrieval with verbatim citation verification, OpenAI primary + Gemini (`X-goog-api-key`) secondary fallback + deterministic safe fallback, PII tokenization, and prompt-injection delimiters (`backend/prompts/`)
+- **LangGraph Orchestrator & Worker** ([graph.py](backend/app/workflow/graph.py), [checkpointer.py](backend/app/workflow/checkpointer.py), [router.py](backend/app/workflow/router.py), [runner.py](backend/app/worker/runner.py)): Durable `PostgresSaver` checkpoints (or `MemorySaver` on SQLite), S3/local document retrieval, OCR extraction (`pypdf`, `PyMuPDF`, plain text, optional Tesseract & Vision OCR), quality-gate interrupt/resume, SSE workflow streaming, bounded retries, and dead-letter queue (`DLQ`) tracking
+- **Parallel Audit Agents & LLM Resilience** ([validation_agent.py](backend/app/agents/validation_agent.py), [duplicate_agent.py](backend/app/agents/duplicate_agent.py), [policy_rag_agent.py](backend/app/agents/policy_rag_agent.py), [synthesis_agent.py](backend/app/agents/synthesis_agent.py), [llm.py](backend/app/adapters/llm.py), [llm_resilience.py](backend/app/adapters/llm_resilience.py)): Deterministic `Decimal` math, GSTIN validation & rule caps, exact/fuzzy/doc-hash/image-dHash duplicate screening, date-scoped FAISS retrieval with verbatim citation verification, configurable 3-tier LLM chain (`groq` / `openai` / `gemini` primary -> fallback -> tertiary -> deterministic safe fallback), PII tokenization, and prompt-injection delimiters (`backend/prompts/`)
 - **Policy Ingestion** ([extractor.py](backend/app/ingestion/extractor.py), [chunker.py](backend/app/ingestion/chunker.py), [rule_extractor.py](backend/app/ingestion/rule_extractor.py), [pipeline.py](backend/app/ingestion/pipeline.py)): Page-preserving extraction (`.pdf`, `.docx`, `.md`, `.txt`), section-aware chunking, FAISS indexing, and draft rule extraction for admin verification
 - **Evaluation Harness** ([eval/run.py](eval/run.py)): Offline synthetic benchmark suite and CI regression gate
 
@@ -52,7 +51,7 @@ If starting fresh without an `.env` file, copy [.env.example](.env.example) to `
 
 Then configure:
 - `SECRET_KEY` (32+ chars) and `DATABASE_URL` (e.g., Supabase PostgreSQL Session Pooler URI on port `5432` with `postgresql+psycopg://...` and `?sslmode=require`, or `sqlite:///./data/docket.db` for local SQLite).
-- LLM providers as needed (`LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY`, and optional `LLM_FALLBACK_PROVIDER`, `LLM_FALLBACK_MODEL`, `LLM_FALLBACK_API_KEY`).
+- LLM providers as needed (`LLM_PROVIDER`, `LLM_MODEL`, `LLM_API_KEY`, `LLM_BASE_URL`, plus optional `LLM_FALLBACK_*` and `LLM_TERTIARY_*` variables for `groq`, `gemini`, `openai`, or `fallback`).
 
 ### 2. Backend Setup & Start (from repo root)
 
@@ -152,5 +151,5 @@ The following accounts are provisioned in the connected Supabase PostgreSQL data
 | Admin | `admin@docket.com` | `Admin@1234` |
 | Employee | `employee@docket.com` | `Employee@1234` |
 
-- **Additional users**: Sign in as Admin and open **Policies -> Create user** (or open **Create user** from the account menu) to provision more `employee` or `admin` accounts.
+- **Additional users**: Sign in as Admin and open **Policies -> Create user** (or open **Create user** from the account menu) to provision more `employee`, `reviewer`, or `admin` accounts.
 - **Fresh empty database**: When zero admin accounts exist yet, `/login` automatically enables a one-time **First admin** setup tab.

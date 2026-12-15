@@ -89,7 +89,8 @@ export const FEATURE_DEFINITIONS: readonly FeatureDefinition[] = [
       { method: "get", path: "/api/v1/auth/me" },
     ],
     backendReady: true,
-    notes: "Real JWT bearer auth; logout clears in-memory session client-side.",
+    notes:
+      "JWT bearer auth with rotating httpOnly refresh + CSRF cookies; logout revokes session and clears client state.",
   },
   {
     key: "rbac",
@@ -123,7 +124,8 @@ export const FEATURE_DEFINITIONS: readonly FeatureDefinition[] = [
       { method: "get", path: "/api/v1/reviews/queue" },
     ],
     backendReady: true,
-    notes: "Offset pagination only (limit/offset); extracted_records lacks per-field bbox.",
+    notes:
+      "Supports cursor (next_cursor) and offset pagination (limit/offset); per-field bbox is mapped from extracted_fields/normalized_payload.",
   },
   {
     key: "claim_findings",
@@ -132,7 +134,8 @@ export const FEATURE_DEFINITIONS: readonly FeatureDefinition[] = [
     sectionRef: "5.5",
     requiredEndpoints: [{ method: "get", path: "/api/v1/claims/{claim_id}/findings" }],
     backendReady: true,
-    notes: "Citations omit effectiveDate/excerpt directly on AgentFindingOut.",
+    notes:
+      "AgentFindingOut includes citations JSON with effective_date, excerpt, cited_span, and in_force_on_claim_date.",
   },
   {
     key: "document_retrieval",
@@ -167,7 +170,8 @@ export const FEATURE_DEFINITIONS: readonly FeatureDefinition[] = [
       { method: "post", path: "/api/v1/policies/{policy_id}/deactivate" },
     ],
     backendReady: true,
-    notes: "Full CRUD, version metadata, FAISS search, and deactivation supported.",
+    notes:
+      "Policy upload, listing, metadata, version tracking, FAISS search, and deactivation supported.",
   },
   {
     key: "structured_rules",
@@ -190,7 +194,7 @@ export const FEATURE_DEFINITIONS: readonly FeatureDefinition[] = [
     sectionRef: "5.10",
     requiredEndpoints: [{ method: "get", path: "/api/v1/audit/events" }],
     backendReady: true,
-    notes: "Append-only events exist; AuditEventOut omits hash and prevHash.",
+    notes: "Append-only events exist; AuditEventOut exposes prev_hash and hash.",
   },
   {
     key: "notifications",
