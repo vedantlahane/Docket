@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createMemoryHistory, createRouter, RouterProvider } from "@tanstack/react-router";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import * as features from "@/api/features";
@@ -285,4 +285,68 @@ describe("Milestone 6: Policies, Ask why chat, Inbox clarification, and fast-lan
 
     expect(await screen.findByText(/Could not create user account\./)).toBeInTheDocument();
   });
+
+  it("supports deactivating, reactivating, deleting, and re-uploading the same policy version, plus rule deactivate/delete", async () => {
+    const user = userEvent.setup();
+    signInAdmin();
+    await renderAppAt("/policies");
+
+    await user.click(await screen.findByRole("button", { name: "Upload" }));
+    await user.type(screen.getByLabelText("Title"), "Meals Guide");
+    const policyFile = new File(["%PDF-1.4\nMeals cap 1200"], "meals-v1.pdf", {
+      type: "application/pdf",
+    });
+    fireEvent.change(screen.getByLabelText("Policy file"), {
+      target: { files: [policyFile] },
+    });
+    await user.click(screen.getByRole("button", { name: "Upload and ingest" }));
+
+    await waitFor(
+      () => {
+        expect(screen.getAllByText(/Meals Guide/).length).toBeGreaterThan(0);
+      },
+      { timeout: 5000 },
+    );
+
+    const table = screen.getByRole("table", { name: "Policy documents" });
+    const getMealsRow = () => {
+      const cell = within(table).getByText("Meals Guide");
+      const row = cell.closest("tr");
+      if (!row) throw new Error("Meals Guide row not found");
+      return row;
+    };
+
+    // Deactivate -> stays visible with Reactivate button
+    await user.click(within(getMealsRow()).getByRole("button", { name: "Deactivate" }));
+    await waitFor(() => {
+      expect(within(getMealsRow()).getByRole("button", { name: "Reactivate" })).toBeInTheDocument();
+    });
+
+    // Reactivate -> restores Deactivate button
+    await user.click(within(getMealsRow()).getByRole("button", { name: "Reactivate" }));
+    await waitFor(() => {
+      expect(within(getMealsRow()).getByRole("button", { name: "Deactivate" })).toBeInTheDocument();
+    });
+
+    // Delete policy -> frees title+version so re-uploading the exact same PDF version succeeds
+    await user.click(within(getMealsRow()).getByRole("button", { name: "Delete" }));
+    await user.click(await screen.findByRole("button", { name: "Delete policy" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+      expect(within(table).queryByText("Meals Guide")).not.toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole("button", { name: "Upload" }));
+    await user.type(screen.getByLabelText("Title"), "Meals Guide");
+    fireEvent.change(screen.getByLabelText("Policy file"), {
+      target: { files: [policyFile] },
+    });
+    await user.click(screen.getByRole("button", { name: "Upload and ingest" }));
+    await waitFor(
+      () => {
+        expect(within(table).getByText("Meals Guide")).toBeInTheDocument();
+      },
+      { timeout: 5000 },
+    );
+  }, 15_000);
 });

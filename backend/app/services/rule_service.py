@@ -200,3 +200,25 @@ class RuleService:
         elif is_verified is not None:
             stmt = stmt.where(PolicyRule.is_verified.is_(is_verified))
         return list(db.scalars(stmt).all())
+
+    @staticmethod
+    def delete_rule(db: Session, *, rule_id: UUID, actor: User) -> None:
+        """Delete a structured policy rule and record an audit trail entry."""
+        rule = db.get(PolicyRule, rule_id)
+        if rule is None:
+            raise NotFoundError(f"Policy rule '{rule_id}' not found.")
+
+        AuditService.record_event(
+            db,
+            event_type="rule.deleted",
+            actor_type=ActorType.USER,
+            actor_id=actor.id,
+            payload={
+                "rule_id": str(rule.id),
+                "rule_code": rule.rule_code,
+                "name": rule.name,
+                "was_verified": bool(rule.is_verified),
+            },
+        )
+        db.delete(rule)
+        db.commit()

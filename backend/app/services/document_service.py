@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import uuid
 from uuid import UUID
 
@@ -9,9 +10,9 @@ from sqlalchemy.orm import Session
 
 from backend.app.adapters.storage import ObjectStorageBackend, validate_and_prepare_upload
 from backend.app.core.config import Settings
-from backend.app.core.exceptions import AuthorizationError, NotFoundError
+from backend.app.core.exceptions import AuthorizationError, InvalidStateTransitionError, NotFoundError
 from backend.app.db.models import Claim, ClaimDocument, User
-from backend.app.schemas.common import ActorType, DocumentType, UserRole
+from backend.app.schemas.common import ActorType, ClaimStatus, DocumentType, UserRole
 from backend.app.services.audit_service import AuditService
 from backend.app.utils.image_hash import compute_image_dhash
 
@@ -102,3 +103,47 @@ class DocumentService:
 
         content = storage.get_object(document.storage_key)
         return document, content
+
+    @staticmethod
+    def delete_claim_document(
+        db: Session,
+        *,
+        claim: Claim,
+        document_id: UUID,
+        actor: User,
+        storage: ObjectStorageBackend,
+    ) -> None:
+        """Delete an uploaded attachment from a claim prior to final decision."""
+        if claim.submitter_id != actor.id and actor.role != UserRole.ADMIN:
+            raise AuthorizationError("Only the claim submitter or an admin may remove documents.")
+        if claim.status not in {
+            ClaimStatus.SUBMITTED,
+            ClaimStatus.NEEDS_MANUAL_CORRECTION,
+            ClaimStatus.CLARIFICATION_REQUESTED,
+        }:
+            raise InvalidStateTransitionError(
+                f"Cannot remove documents while claim is in '{claim.status.value}' status."
+            )
+
+        document = db.get(ClaimDocument, document_id)
+        if document is None or document.claim_id != claim.id:
+            raise NotFoundError(f"Document '{document_id}' not found on claim '{claim.id}'.")
+
+        storage_key = document.storage_key
+        AuditService.record_event(
+            db,
+            event_type="claim.document_deleted",
+            actor_type=ActorType.USER,
+            actor_id=actor.id,
+            claim_id=claim.id,
+            payload={
+                "document_id": str(document.id),
+                "filename": document.filename,
+                "document_type": document.document_type.value,
+            },
+        )
+        db.delete(document)
+        db.commit()
+
+        with contextlib.suppress(NotFoundError):
+            storage.delete_object(storage_key)

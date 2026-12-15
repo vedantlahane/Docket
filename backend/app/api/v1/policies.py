@@ -29,6 +29,7 @@ from backend.app.ingestion.pipeline import PolicyIngestionPipeline
 from backend.app.schemas.common import UserRole
 from backend.app.schemas.policy import (
     PolicyChunkOut,
+    PolicyDeleteOut,
     PolicyIndexChunksIn,
     PolicyIngestionResultOut,
     PolicyOut,
@@ -160,3 +161,32 @@ def deactivate_policy(
 ) -> Policy:
     """Deactivate a policy version (Admin only)."""
     return PolicyService.deactivate_policy(db, policy_id=policy_id, actor=admin_user)
+
+
+@router.post("/{policy_id}/activate", response_model=PolicyOut)
+def activate_policy(
+    policy_id: UUID,
+    db: Session = Depends(get_db),
+    admin_user: User = Depends(require_roles(UserRole.ADMIN)),
+) -> Policy:
+    """Reactivate a deactivated policy version (Admin only)."""
+    return PolicyService.activate_policy(db, policy_id=policy_id, actor=admin_user)
+
+
+@router.delete("/{policy_id}", response_model=PolicyDeleteOut)
+def delete_policy(
+    policy_id: UUID,
+    db: Session = Depends(get_db),
+    admin_user: User = Depends(require_roles(UserRole.ADMIN)),
+    storage: ObjectStorageBackend = Depends(get_storage),
+    vector_store: FaissPolicyVectorStore = Depends(get_vector_store),
+) -> PolicyDeleteOut:
+    """Delete a policy document, its chunks/FAISS vectors, unverified draft rules, and file (Admin only)."""
+    PolicyService.delete_policy(
+        db,
+        policy_id=policy_id,
+        actor=admin_user,
+        storage=storage,
+        vector_store=vector_store,
+    )
+    return PolicyDeleteOut(deleted=True, id=policy_id)

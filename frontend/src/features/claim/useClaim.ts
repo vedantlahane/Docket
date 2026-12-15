@@ -53,3 +53,34 @@ export function useSubmitDecisionMutation(claimId: string) {
     },
   });
 }
+
+export function useProcessClaimMutation(claimId: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: () => docketPorts.claims.process(claimId),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(["claims", "detail", claimId], updated);
+      void queryClient.invalidateQueries({ queryKey: ["claims", "detail", claimId] });
+      void queryClient.invalidateQueries({ queryKey: ["claims", "findings", claimId] });
+      void queryClient.invalidateQueries({ queryKey: ["claims"] });
+      void queryClient.invalidateQueries({ queryKey: ["reviews", "queue"] });
+      void queryClient.invalidateQueries({ queryKey: ["ops"] });
+      void queryClient.invalidateQueries({ queryKey: ["audit"] });
+      void queryClient.invalidateQueries({ queryKey: ["insights"] });
+    },
+  });
+}
+
+export function useDeleteClaimDocumentMutation(claimId: string) {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (documentId: string) => docketPorts.claims.deleteDocument(claimId, documentId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["claims", "detail", claimId] });
+      void queryClient.invalidateQueries({ queryKey: ["claims"] });
+      void queryClient.invalidateQueries({ queryKey: ["audit"] });
+    },
+  });
+}

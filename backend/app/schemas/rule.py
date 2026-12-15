@@ -61,3 +61,10 @@ class PolicyRuleOut(BaseModel):
     is_active: bool
     conditions_json: dict[str, Any]
     created_at: datetime
+
+
+class RuleDeleteOut(BaseModel):
+    """Confirmation payload after deleting a structured policy rule."""
+
+    deleted: bool = True
+    id: UUID

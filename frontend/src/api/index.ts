@@ -69,6 +69,11 @@ export const docketPorts: DocketPorts = {
         ? mockClaimsAdapter
         : realClaimsAdapter
       ).getDocumentObjectUrl(documentId),
+    deleteDocument: (claimId, documentId) =>
+      (isFeatureMocked("claim_submit") ? mockClaimsAdapter : realClaimsAdapter).deleteDocument(
+        claimId,
+        documentId,
+      ),
     process: (claimId) =>
       (isFeatureMocked("claim_submit") ? mockClaimsAdapter : realClaimsAdapter).process(claimId),
     getFindings: (claimId) =>
@@ -133,6 +138,14 @@ export const docketPorts: DocketPorts = {
       (isFeatureMocked("policy_management") ? mockPoliciesAdapter : realPoliciesAdapter).deactivate(
         policyId,
       ),
+    activate: (policyId) =>
+      (isFeatureMocked("policy_management") ? mockPoliciesAdapter : realPoliciesAdapter).activate(
+        policyId,
+      ),
+    remove: (policyId) =>
+      (isFeatureMocked("policy_management") ? mockPoliciesAdapter : realPoliciesAdapter).remove(
+        policyId,
+      ),
     search: (input) =>
       (isFeatureMocked("policy_management") ? mockPoliciesAdapter : realPoliciesAdapter).search(
         input,
@@ -152,6 +165,10 @@ export const docketPorts: DocketPorts = {
       ),
     verifyRule: (ruleId) =>
       (isFeatureMocked("structured_rules") ? mockPoliciesAdapter : realPoliciesAdapter).verifyRule(
+        ruleId,
+      ),
+    deleteRule: (ruleId) =>
+      (isFeatureMocked("structured_rules") ? mockPoliciesAdapter : realPoliciesAdapter).deleteRule(
         ruleId,
       ),
   },

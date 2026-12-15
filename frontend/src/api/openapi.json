@@ -331,7 +331,7 @@
           "Auth & RBAC"
         ],
         "summary": "Admin Create User",
-        "description": "Provision an employee or reviewer account (Admin only; additional admins blocked).",
+        "description": "Provision an employee, reviewer, or administrator account (Admin only).",
         "operationId": "admin_create_user_api_v1_auth_users_post",
         "requestBody": {
           "content": {
@@ -1160,6 +1160,65 @@
         }
       }
     },
+    "/api/v1/claims/{claim_id}/documents/{document_id}": {
+      "delete": {
+        "tags": [
+          "Documents"
+        ],
+        "summary": "Delete Claim Document",
+        "description": "Remove an uploaded attachment from a claim before final decision.",
+        "operationId": "delete_claim_document_api_v1_claims__claim_id__documents__document_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "claim_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Claim Id"
+            }
+          },
+          {
+            "name": "document_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Document Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ClaimDocumentDeleteOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/reviews/queue": {
       "get": {
         "tags": [
@@ -1690,6 +1749,53 @@
             }
           }
         }
+      },
+      "delete": {
+        "tags": [
+          "Policies & FAISS RAG"
+        ],
+        "summary": "Delete Policy",
+        "description": "Delete a policy document, its chunks/FAISS vectors, unverified draft rules, and file (Admin only).",
+        "operationId": "delete_policy_api_v1_policies__policy_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "policy_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Policy Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyDeleteOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/v1/policies/{policy_id}/chunks": {
@@ -1859,6 +1965,55 @@
         "summary": "Deactivate Policy",
         "description": "Deactivate a policy version (Admin only).",
         "operationId": "deactivate_policy_api_v1_policies__policy_id__deactivate_post",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "policy_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Policy Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/policies/{policy_id}/activate": {
+      "post": {
+        "tags": [
+          "Policies & FAISS RAG"
+        ],
+        "summary": "Activate Policy",
+        "description": "Reactivate a deactivated policy version (Admin only).",
+        "operationId": "activate_policy_api_v1_policies__policy_id__activate_post",
         "security": [
           {
             "HTTPBearer": []
@@ -2116,6 +2271,53 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/PolicyRuleOut"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "Structured Policy Rules"
+        ],
+        "summary": "Delete Rule",
+        "description": "Delete an obsolete or draft policy rule (Admin only).",
+        "operationId": "delete_rule_api_v1_rules__rule_id__delete",
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "rule_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Rule Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RuleDeleteOut"
                 }
               }
             }
@@ -2772,6 +2974,33 @@
         ]
       }
     },
+    "/api/v1/ops/agent-metrics": {
+      "get": {
+        "tags": [
+          "Ops & Chaos"
+        ],
+        "summary": "Get Agent Metrics",
+        "description": "Aggregate per-agent latency, retries, errors, token usage, and INR spend (Admin only).",
+        "operationId": "get_agent_metrics_api_v1_ops_agent_metrics_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentMetricsSummaryOut"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ]
+      }
+    },
     "/api/v1/worker/drain": {
       "post": {
         "tags": [
@@ -2959,6 +3188,123 @@
         ],
         "title": "AgentFindingOut",
         "description": "Structured audit finding produced by validation/duplicate/RAG/synthesis agents."
+      },
+      "AgentMetricBucketOut": {
+        "properties": {
+          "agent": {
+            "type": "string",
+            "title": "Agent"
+          },
+          "runs": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Runs"
+          },
+          "avgDurationMs": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Avgdurationms"
+          },
+          "p95DurationMs": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "P95Durationms"
+          },
+          "errorCount": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Errorcount"
+          },
+          "fallbackCount": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Fallbackcount"
+          },
+          "retriesTotal": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Retriestotal"
+          },
+          "tokensIn": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Tokensin"
+          },
+          "tokensOut": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Tokensout"
+          },
+          "costInr": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Costinr"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "agent",
+          "runs",
+          "avgDurationMs",
+          "p95DurationMs",
+          "errorCount",
+          "fallbackCount",
+          "retriesTotal",
+          "tokensIn",
+          "tokensOut",
+          "costInr"
+        ],
+        "title": "AgentMetricBucketOut",
+        "description": "Per-agent execution latency, error, fallback, token, and INR cost totals."
+      },
+      "AgentMetricsSummaryOut": {
+        "properties": {
+          "totalRuns": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Totalruns"
+          },
+          "totalTokens": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Totaltokens"
+          },
+          "totalCostInr": {
+            "type": "number",
+            "minimum": 0.0,
+            "title": "Totalcostinr"
+          },
+          "precheckSavedRuns": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Prechecksavedruns"
+          },
+          "injectedRunsExcluded": {
+            "type": "integer",
+            "minimum": 0.0,
+            "title": "Injectedrunsexcluded"
+          },
+          "agents": {
+            "items": {
+              "$ref": "#/components/schemas/AgentMetricBucketOut"
+            },
+            "type": "array",
+            "title": "Agents"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "totalRuns",
+          "totalTokens",
+          "totalCostInr",
+          "precheckSavedRuns",
+          "injectedRunsExcluded",
+          "agents"
+        ],
+        "title": "AgentMetricsSummaryOut",
+        "description": "Observability summary returned by `GET /api/v1/ops/agent-metrics`."
       },
       "AgentType": {
         "type": "string",
@@ -3506,6 +3852,30 @@
             ],
             "title": "Description"
           },
+          "vendor_gstin": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 18
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vendor Gstin"
+          },
+          "buyer_gstin": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 18
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buyer Gstin"
+          },
           "line_items": {
             "items": {
               "$ref": "#/components/schemas/ClaimLineItemIn"
@@ -3924,6 +4294,28 @@
             ],
             "title": "Description"
           },
+          "vendor_gstin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vendor Gstin"
+          },
+          "buyer_gstin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Buyer Gstin"
+          },
           "fingerprint": {
             "anyOf": [
               {
@@ -3934,6 +4326,17 @@
               }
             ],
             "title": "Fingerprint"
+          },
+          "matched_rule_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Matched Rule Id"
           },
           "line_items": {
             "items": {
@@ -4037,6 +4440,32 @@
         "title": "ClaimDocumentCamelOut",
         "description": "Document metadata serialized in frontend ClaimDocumentSchema format."
       },
+      "ClaimDocumentDeleteOut": {
+        "properties": {
+          "deleted": {
+            "type": "boolean",
+            "title": "Deleted",
+            "default": true
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "claim_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Claim Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "claim_id"
+        ],
+        "title": "ClaimDocumentDeleteOut",
+        "description": "Confirmation payload after removing an attached claim document."
+      },
       "ClaimDocumentOut": {
         "properties": {
           "id": {
@@ -4064,6 +4493,28 @@
           "sha256_checksum": {
             "type": "string",
             "title": "Sha256 Checksum"
+          },
+          "image_dhash": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Image Dhash"
+          },
+          "document_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Status"
           },
           "storage_key": {
             "type": "string",
@@ -5655,6 +6106,26 @@
         "title": "PolicyCitationCamelOut",
         "description": "Citation reference matching PolicyCitationSchema in BACKEND_GAPS.md."
       },
+      "PolicyDeleteOut": {
+        "properties": {
+          "deleted": {
+            "type": "boolean",
+            "title": "Deleted",
+            "default": true
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "PolicyDeleteOut",
+        "description": "Confirmation payload after deleting a policy document."
+      },
       "PolicyIndexChunksIn": {
         "properties": {
           "chunks": {
@@ -6672,6 +7143,26 @@
         ],
         "title": "RiskLevel",
         "description": "Risk stratification assigned by Audit Synthesis."
+      },
+      "RuleDeleteOut": {
+        "properties": {
+          "deleted": {
+            "type": "boolean",
+            "title": "Deleted",
+            "default": true
+          },
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "title": "RuleDeleteOut",
+        "description": "Confirmation payload after deleting a structured policy rule."
       },
       "TokenOut": {
         "properties": {

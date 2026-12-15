@@ -119,3 +119,10 @@ class PolicyWorkerDrainResultOut(BaseModel):
     dlq_count: int
     skipped_count: int
     results: list[PolicyIngestionResultOut] = Field(default_factory=list)
+
+
+class PolicyDeleteOut(BaseModel):
+    """Confirmation payload after deleting a policy document."""
+
+    deleted: bool = True
+    id: UUID

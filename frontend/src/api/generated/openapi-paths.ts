@@ -71,6 +71,9 @@ export const OPENAPI_PATHS: Record<string, readonly string[]> = {
   "/api/v1/documents/{document_id}": [
     "get"
   ],
+  "/api/v1/claims/{claim_id}/documents/{document_id}": [
+    "delete"
+  ],
   "/api/v1/reviews/queue": [
     "get"
   ],
@@ -91,6 +94,7 @@ export const OPENAPI_PATHS: Record<string, readonly string[]> = {
     "post"
   ],
   "/api/v1/policies/{policy_id}": [
+    "delete",
     "get"
   ],
   "/api/v1/policies/{policy_id}/chunks": [
@@ -105,11 +109,15 @@ export const OPENAPI_PATHS: Record<string, readonly string[]> = {
   "/api/v1/policies/{policy_id}/deactivate": [
     "post"
   ],
+  "/api/v1/policies/{policy_id}/activate": [
+    "post"
+  ],
   "/api/v1/rules": [
     "get",
     "post"
   ],
   "/api/v1/rules/{rule_id}": [
+    "delete",
     "patch"
   ],
   "/api/v1/rules/{rule_id}/verify": [
@@ -145,6 +153,9 @@ export const OPENAPI_PATHS: Record<string, readonly string[]> = {
   "/api/v1/ops/failure-simulation": [
     "get",
     "put"
+  ],
+  "/api/v1/ops/agent-metrics": [
+    "get"
   ],
   "/api/v1/worker/drain": [
     "post"

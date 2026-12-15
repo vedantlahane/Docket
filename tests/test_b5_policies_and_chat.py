@@ -443,3 +443,106 @@ def test_ask_why_chat_grounding_versioning_isolation_memory_and_sse(
     verify = client.get("/api/v1/audit/verify", headers=reviewer_headers)
     assert verify.status_code == 200
     assert verify.json()["intact"] is True
+
+
+def test_policy_deactivate_reactivate_delete_and_reupload_same_version(
+    app: FastAPI,
+    client: TestClient,
+    admin_headers: dict[str, str],
+) -> None:
+    up = client.post(
+        "/api/v1/policies",
+        headers=admin_headers,
+        data={
+            "title": "Meals Policy",
+            "category": "meals",
+            "version": "1.0",
+            "effective_date": "2026-01-01",
+        },
+        files={"file": ("meals.txt", b"Meals cap is 1200 INR per day.", "text/plain")},
+    )
+    assert up.status_code == 201
+    pol_id = up.json()["id"]
+
+    ing = client.post(f"/api/v1/policies/{pol_id}/ingest", headers=admin_headers)
+    assert ing.status_code == 200
+    assert ing.json()["chunks_indexed"] >= 1
+    assert app.state.vector_store.count() >= 1
+
+    # Deactivate policy -> hidden from active_only=true, visible when active_only=false
+    deact = client.post(f"/api/v1/policies/{pol_id}/deactivate", headers=admin_headers)
+    assert deact.status_code == 200
+    assert deact.json()["is_active"] is False
+    assert all(p["id"] != pol_id for p in client.get("/api/v1/policies", headers=admin_headers).json())
+    assert any(
+        p["id"] == pol_id
+        for p in client.get("/api/v1/policies?active_only=false", headers=admin_headers).json()
+    )
+
+    # Re-uploading same title+version while inactive gives actionable 409 conflict
+    dup = client.post(
+        "/api/v1/policies",
+        headers=admin_headers,
+        data={
+            "title": "Meals Policy",
+            "category": "meals",
+            "version": "1.0",
+            "effective_date": "2026-01-01",
+        },
+        files={"file": ("meals.txt", b"Meals cap is 1500 INR per day.", "text/plain")},
+    )
+    assert dup.status_code == 409
+    assert "Reactivate or delete" in dup.json()["error"]["message"]
+
+    # Reactivate restores active state
+    act = client.post(f"/api/v1/policies/{pol_id}/activate", headers=admin_headers)
+    assert act.status_code == 200
+    assert act.json()["is_active"] is True
+
+    # Delete removes policy, FAISS vectors, unverified draft rules, and allows re-uploading same version
+    deleted = client.delete(f"/api/v1/policies/{pol_id}", headers=admin_headers)
+    assert deleted.status_code == 200
+    assert deleted.json()["deleted"] is True
+    assert client.get(f"/api/v1/policies/{pol_id}", headers=admin_headers).status_code == 404
+    assert app.state.vector_store.count() == 0
+
+    reup = client.post(
+        "/api/v1/policies",
+        headers=admin_headers,
+        data={
+            "title": "Meals Policy",
+            "category": "meals",
+            "version": "1.0",
+            "effective_date": "2026-02-01",
+        },
+        files={"file": ("meals_v1.txt", b"Meals cap is 1500 INR per day.", "text/plain")},
+    )
+    assert reup.status_code == 201
+
+
+def test_rule_delete_endpoint(
+    client: TestClient,
+    admin_headers: dict[str, str],
+) -> None:
+    created = client.post(
+        "/api/v1/rules",
+        headers=admin_headers,
+        json={
+            "rule_code": "TEMP_MEAL_CAP",
+            "name": "Temp Meal Cap",
+            "category": "meals",
+            "max_amount": "50.00",
+            "currency": "USD",
+            "effective_date": "2026-01-01",
+        },
+    )
+    assert created.status_code == 201
+    rule_id = created.json()["id"]
+
+    deleted = client.delete(f"/api/v1/rules/{rule_id}", headers=admin_headers)
+    assert deleted.status_code == 200
+    assert deleted.json()["deleted"] is True
+    assert all(
+        r["id"] != rule_id
+        for r in client.get("/api/v1/rules?include_inactive=true", headers=admin_headers).json()
+    )

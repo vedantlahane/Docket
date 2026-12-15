@@ -160,6 +160,12 @@ export const mockClaimsAdapter: ClaimsPort = {
     return URL.createObjectURL(blob);
   },
 
+  async deleteDocument(claimId, documentId) {
+    await apiRequest<unknown>(`/api/v1/claims/${claimId}/documents/${documentId}`, {
+      method: "DELETE",
+    });
+  },
+
   async process(claimId) {
     const raw = await apiRequest<unknown>(`/api/v1/claims/${claimId}/process`, {
       method: "POST",
@@ -279,6 +285,19 @@ export const mockPoliciesAdapter: PoliciesPort = {
     return PolicyDocSchema.parse(raw);
   },
 
+  async activate(policyId) {
+    const raw = await apiRequest<unknown>(`/api/v1/policies/${policyId}/activate`, {
+      method: "POST",
+    });
+    return PolicyDocSchema.parse(raw);
+  },
+
+  async remove(policyId) {
+    await apiRequest<unknown>(`/api/v1/policies/${policyId}`, {
+      method: "DELETE",
+    });
+  },
+
   async search(input) {
     const raw = await apiRequest<unknown>("/api/v1/policies/search", {
       method: "POST",
@@ -321,6 +340,12 @@ export const mockPoliciesAdapter: PoliciesPort = {
       method: "POST",
     });
     return RuleSchema.parse(raw);
+  },
+
+  async deleteRule(ruleId) {
+    await apiRequest<unknown>(`/api/v1/rules/${ruleId}`, {
+      method: "DELETE",
+    });
   },
 };
 

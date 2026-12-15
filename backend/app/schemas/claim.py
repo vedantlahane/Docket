@@ -79,6 +79,14 @@ class ClaimDocumentOut(BaseModel):
     created_at: datetime
 
 
+class ClaimDocumentDeleteOut(BaseModel):
+    """Confirmation payload after removing an attached claim document."""
+
+    deleted: bool = True
+    id: UUID
+    claim_id: UUID
+
+
 class ExtractedDataOut(BaseModel):
     """OCR and normalization result persisted for a claim."""
 

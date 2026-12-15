@@ -1,15 +1,21 @@
 import { Link } from "@tanstack/react-router";
 import { lazy, Suspense, useEffect, useState } from "react";
 import { TransformComponent, TransformWrapper } from "react-zoom-pan-pinch";
+import { toast } from "sonner";
 import { DocketApiError } from "@/api/client";
 import { isFeatureMocked } from "@/api/features";
 import type { BoundingBox, ClaimDetail, ExtractedField, Finding } from "@/api/schemas";
 import { ClaimSubnav } from "@/features/claim/ClaimSubnav";
-import { useClaimDetailQuery, useClaimFindingsQuery } from "@/features/claim/useClaim";
+import {
+  useClaimDetailQuery,
+  useClaimFindingsQuery,
+  useDeleteClaimDocumentMutation,
+} from "@/features/claim/useClaim";
 import {
   buildOrderedFixFields,
   useDocumentPreviewUrlQuery,
 } from "@/features/fix-fields/useFixFields";
+import { useAuthStore } from "@/lib/auth";
 import { formatConfidence, sanitizeFilename } from "@/lib/format";
 import {
   Button,
@@ -58,8 +64,10 @@ function buildDisplayFields(claim: ClaimDetail): DisplayField[] {
 }
 
 export function DocumentPage({ claimId }: DocumentPageProps) {
+  const user = useAuthStore((state) => state.user);
   const claimQuery = useClaimDetailQuery(claimId);
   const findingsQuery = useClaimFindingsQuery(claimId);
+  const deleteDocumentMutation = useDeleteClaimDocumentMutation(claimId);
   const documents = claimQuery.data?.documents ?? [];
   const [selectedDocIndex, setSelectedDocIndex] = useState(0);
   const [manualPage, setManualPage] = useState<number | null>(null);
@@ -120,6 +128,28 @@ export function DocumentPage({ claimId }: DocumentPageProps) {
 
   const downloadHref = primaryDoc?.previewUrl ?? docUrlQuery.data;
   const safeFilename = sanitizeFilename(primaryDoc?.filename);
+  const canDeletePrimaryDoc = Boolean(
+    primaryDoc &&
+      claim &&
+      user &&
+      (user.id === claim.submitterId || user.role === "admin") &&
+      (claim.status === "submitted" ||
+        claim.status === "needs_manual_correction" ||
+        claim.status === "clarification_requested"),
+  );
+
+  const handleDeletePrimaryDoc = () => {
+    if (!primaryDoc) return;
+    deleteDocumentMutation.mutate(primaryDoc.id, {
+      onSuccess: () => {
+        setSelectedDocIndex(0);
+        toast.success(`Removed ${safeFilename}.`);
+      },
+      onError: (err) => {
+        toast.error(err instanceof Error ? err.message : "Could not remove document.");
+      },
+    });
+  };
 
   return (
     <section className="space-y-12">
@@ -137,15 +167,29 @@ export function DocumentPage({ claimId }: DocumentPageProps) {
           }
           isMock={isFeatureMocked("document_retrieval")}
         />
-        {primaryDoc && downloadHref ? (
-          <a
-            href={downloadHref}
-            download={safeFilename}
-            className="inline-flex min-h-11 items-center text-body text-ink-2 underline underline-offset-4 hover:text-ink focus-visible:outline-2 focus-visible:outline-ink focus-visible:outline-offset-2"
-          >
-            Download original
-          </a>
-        ) : null}
+        <div className="flex flex-wrap items-center gap-4">
+          {primaryDoc && downloadHref ? (
+            <a
+              href={downloadHref}
+              download={safeFilename}
+              className="inline-flex min-h-11 items-center text-body text-ink-2 underline underline-offset-4 hover:text-ink focus-visible:outline-2 focus-visible:outline-ink focus-visible:outline-offset-2"
+            >
+              Download original
+            </a>
+          ) : null}
+          {canDeletePrimaryDoc ? (
+            <Button
+              type="button"
+              variant="text"
+              size="compact"
+              className="text-risk-high"
+              disabled={deleteDocumentMutation.isPending}
+              onClick={handleDeletePrimaryDoc}
+            >
+              {deleteDocumentMutation.isPending ? "Removing..." : "Remove document"}
+            </Button>
+          ) : null}
+        </div>
       </div>
 
       <ClaimSubnav

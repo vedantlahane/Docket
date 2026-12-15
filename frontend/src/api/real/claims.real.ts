@@ -86,6 +86,18 @@ export const realClaimsAdapter: ClaimsPort = {
     return URL.createObjectURL(blob);
   },
 
+  async deleteDocument(claimId, documentId) {
+    const { data, response } = await apiClient.DELETE(
+      "/api/v1/claims/{claim_id}/documents/{document_id}",
+      {
+        params: { path: { claim_id: claimId, document_id: documentId } },
+      },
+    );
+    if (!data) {
+      throw await parseErrorResponse(response);
+    }
+  },
+
   async process(claimId) {
     const { data, response } = await apiClient.POST("/api/v1/claims/{claim_id}/process", {
       params: { path: { claim_id: claimId } },

@@ -235,7 +235,7 @@ export interface paths {
         put?: never;
         /**
          * Admin Create User
-         * @description Provision an employee or reviewer account (Admin only; additional admins blocked).
+         * @description Provision an employee, reviewer, or administrator account (Admin only).
          */
         post: operations["admin_create_user_api_v1_auth_users_post"];
         delete?: never;
@@ -472,6 +472,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/claims/{claim_id}/documents/{document_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Claim Document
+         * @description Remove an uploaded attachment from a claim before final decision.
+         */
+        delete: operations["delete_claim_document_api_v1_claims__claim_id__documents__document_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/reviews/queue": {
         parameters: {
             query?: never;
@@ -610,7 +630,11 @@ export interface paths {
         get: operations["get_policy_api_v1_policies__policy_id__get"];
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete Policy
+         * @description Delete a policy document, its chunks/FAISS vectors, unverified draft rules, and file (Admin only).
+         */
+        delete: operations["delete_policy_api_v1_policies__policy_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -696,6 +720,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/policies/{policy_id}/activate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Activate Policy
+         * @description Reactivate a deactivated policy version (Admin only).
+         */
+        post: operations["activate_policy_api_v1_policies__policy_id__activate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/rules": {
         parameters: {
             query?: never;
@@ -730,7 +774,11 @@ export interface paths {
         get?: never;
         put?: never;
         post?: never;
-        delete?: never;
+        /**
+         * Delete Rule
+         * @description Delete an obsolete or draft policy rule (Admin only).
+         */
+        delete: operations["delete_rule_api_v1_rules__rule_id__delete"];
         options?: never;
         head?: never;
         /**
@@ -964,6 +1012,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ops/agent-metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Agent Metrics
+         * @description Aggregate per-agent latency, retries, errors, token usage, and INR spend (Admin only).
+         */
+        get: operations["get_agent_metrics_api_v1_ops_agent_metrics_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/worker/drain": {
         parameters: {
             query?: never;
@@ -1050,6 +1118,50 @@ export interface components {
              * Format: date-time
              */
             created_at: string;
+        };
+        /**
+         * AgentMetricBucketOut
+         * @description Per-agent execution latency, error, fallback, token, and INR cost totals.
+         */
+        AgentMetricBucketOut: {
+            /** Agent */
+            agent: string;
+            /** Runs */
+            runs: number;
+            /** Avgdurationms */
+            avgDurationMs: number;
+            /** P95Durationms */
+            p95DurationMs: number;
+            /** Errorcount */
+            errorCount: number;
+            /** Fallbackcount */
+            fallbackCount: number;
+            /** Retriestotal */
+            retriesTotal: number;
+            /** Tokensin */
+            tokensIn: number;
+            /** Tokensout */
+            tokensOut: number;
+            /** Costinr */
+            costInr: number;
+        };
+        /**
+         * AgentMetricsSummaryOut
+         * @description Observability summary returned by `GET /api/v1/ops/agent-metrics`.
+         */
+        AgentMetricsSummaryOut: {
+            /** Totalruns */
+            totalRuns: number;
+            /** Totaltokens */
+            totalTokens: number;
+            /** Totalcostinr */
+            totalCostInr: number;
+            /** Prechecksavedruns */
+            precheckSavedRuns: number;
+            /** Injectedrunsexcluded */
+            injectedRunsExcluded: number;
+            /** Agents */
+            agents: components["schemas"]["AgentMetricBucketOut"][];
         };
         /**
          * AgentType
@@ -1263,6 +1375,10 @@ export interface components {
             category: string;
             /** Description */
             description?: string | null;
+            /** Vendor Gstin */
+            vendor_gstin?: string | null;
+            /** Buyer Gstin */
+            buyer_gstin?: string | null;
             /** Line Items */
             line_items?: components["schemas"]["ClaimLineItemIn"][];
             /**
@@ -1386,8 +1502,14 @@ export interface components {
             tax_amount: string;
             /** Description */
             description: string | null;
+            /** Vendor Gstin */
+            vendor_gstin?: string | null;
+            /** Buyer Gstin */
+            buyer_gstin?: string | null;
             /** Fingerprint */
             fingerprint: string | null;
+            /** Matched Rule Id */
+            matched_rule_id?: string | null;
             /** Line Items */
             line_items?: components["schemas"]["ClaimLineItemOut"][];
             /** Documents */
@@ -1420,6 +1542,27 @@ export interface components {
             createdAt: string;
         };
         /**
+         * ClaimDocumentDeleteOut
+         * @description Confirmation payload after removing an attached claim document.
+         */
+        ClaimDocumentDeleteOut: {
+            /**
+             * Deleted
+             * @default true
+             */
+            deleted: boolean;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+            /**
+             * Claim Id
+             * Format: uuid
+             */
+            claim_id: string;
+        };
+        /**
          * ClaimDocumentOut
          * @description Metadata for a claim attachment stored in S3/local object storage.
          */
@@ -1442,6 +1585,10 @@ export interface components {
             size_bytes: number;
             /** Sha256 Checksum */
             sha256_checksum: string;
+            /** Image Dhash */
+            image_dhash?: string | null;
+            /** Document Status */
+            document_status?: string | null;
             /** Storage Key */
             storage_key: string;
             document_type: components["schemas"]["DocumentType"];
@@ -2057,6 +2204,22 @@ export interface components {
             inForceOnClaimDate?: boolean | null;
         };
         /**
+         * PolicyDeleteOut
+         * @description Confirmation payload after deleting a policy document.
+         */
+        PolicyDeleteOut: {
+            /**
+             * Deleted
+             * @default true
+             */
+            deleted: boolean;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+        };
+        /**
          * PolicyIndexChunksIn
          * @description Batch of policy chunks to persist and index in FAISS.
          */
@@ -2470,6 +2633,22 @@ export interface components {
          * @enum {string}
          */
         RiskLevel: "low" | "medium" | "high" | "critical";
+        /**
+         * RuleDeleteOut
+         * @description Confirmation payload after deleting a structured policy rule.
+         */
+        RuleDeleteOut: {
+            /**
+             * Deleted
+             * @default true
+             */
+            deleted: boolean;
+            /**
+             * Id
+             * Format: uuid
+             */
+            id: string;
+        };
         /**
          * TokenOut
          * @description JWT bearer token response.
@@ -3344,6 +3523,38 @@ export interface operations {
             };
         };
     };
+    delete_claim_document_api_v1_claims__claim_id__documents__document_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                claim_id: string;
+                document_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ClaimDocumentDeleteOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_review_queue_api_v1_reviews_queue_get: {
         parameters: {
             query?: {
@@ -3614,6 +3825,37 @@ export interface operations {
             };
         };
     };
+    delete_policy_api_v1_policies__policy_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                policy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyDeleteOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     index_policy_chunks_api_v1_policies__policy_id__chunks_post: {
         parameters: {
             query?: never;
@@ -3744,6 +3986,37 @@ export interface operations {
             };
         };
     };
+    activate_policy_api_v1_policies__policy_id__activate_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                policy_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PolicyOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_rules_api_v1_rules_get: {
         parameters: {
             query?: {
@@ -3800,6 +4073,37 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["PolicyRuleOut"];
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_rule_api_v1_rules__rule_id__delete: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                rule_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RuleDeleteOut"];
                 };
             };
             /** @description Validation Error */
@@ -4194,6 +4498,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_agent_metrics_api_v1_ops_agent_metrics_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentMetricsSummaryOut"];
                 };
             };
         };

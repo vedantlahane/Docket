@@ -175,3 +175,77 @@ def test_claim_idempotency_conflict_and_cursor_pagination(
 
     bad_cursor = client.get("/api/v1/claims?cursor=not-a-valid-cursor", headers=employee_headers)
     assert bad_cursor.status_code == 422
+
+
+def test_claim_document_delete_before_final_decision(
+    client: TestClient,
+    employee_headers: dict[str, str],
+    employee2_headers: dict[str, str],
+    reviewer_headers: dict[str, str],
+) -> None:
+    claim_resp = client.post(
+        "/api/v1/claims",
+        headers=employee_headers,
+        json={
+            "vendor_name": "Metro Cab",
+            "invoice_number": "CAB-77",
+            "invoice_date": "2026-12-01",
+            "currency": "INR",
+            "subtotal": "500.00",
+            "tax_amount": "0.00",
+            "total_amount": "500.00",
+            "category": "ground_transport",
+            "enqueue_processing": False,
+        },
+    )
+    assert claim_resp.status_code == 201
+    claim_id = claim_resp.json()["id"]
+
+    up = client.post(
+        f"/api/v1/claims/{claim_id}/documents",
+        headers=employee_headers,
+        files={"file": ("wrong.pdf", b"%PDF-1.4\n%%EOF\n", "application/pdf")},
+        data={"document_type": "invoice"},
+    )
+    assert up.status_code == 201
+    doc_id = up.json()["id"]
+
+    # Non-owner cannot delete
+    forbidden = client.delete(f"/api/v1/claims/{claim_id}/documents/{doc_id}", headers=employee2_headers)
+    assert forbidden.status_code == 403
+
+    # Owner can delete while claim is still submitted
+    deleted = client.delete(f"/api/v1/claims/{claim_id}/documents/{doc_id}", headers=employee_headers)
+    assert deleted.status_code == 200
+    assert deleted.json()["deleted"] is True
+
+    detail = client.get(f"/api/v1/claims/{claim_id}", headers=employee_headers).json()
+    assert detail["documents"] == []
+
+    # After processing and approving, deleting a new document is blocked (409)
+    up2 = client.post(
+        f"/api/v1/claims/{claim_id}/documents",
+        headers=employee_headers,
+        files={
+            "file": (
+                "right.txt",
+                b"Vendor: Metro Cab\nInvoice: CAB-77\nDate: 2026-12-01\nTotal: 500.00 INR\nCategory: ground_transport\n",
+                "text/plain",
+            )
+        },
+        data={"document_type": "invoice"},
+    )
+    assert up2.status_code == 201
+    doc2_id = up2.json()["id"]
+
+    proc = client.post(f"/api/v1/claims/{claim_id}/process", headers=employee_headers)
+    assert proc.status_code == 200
+    dec = client.post(
+        f"/api/v1/reviews/claims/{claim_id}/decision",
+        headers=reviewer_headers,
+        json={"action": "approve", "notes": "Valid cab receipt"},
+    )
+    assert dec.status_code == 200
+
+    blocked = client.delete(f"/api/v1/claims/{claim_id}/documents/{doc2_id}", headers=employee_headers)
+    assert blocked.status_code == 409

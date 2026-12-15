@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import uuid
 from datetime import date
 from uuid import UUID
@@ -15,7 +16,7 @@ from backend.app.adapters.storage import ObjectStorageBackend, validate_and_prep
 from backend.app.adapters.vector_store import FaissPolicyVectorStore, chunk_uuid_to_faiss_id
 from backend.app.core.config import Settings
 from backend.app.core.exceptions import ConflictError, NotFoundError
-from backend.app.db.models import Policy, PolicyChunk, PolicyVersion, User
+from backend.app.db.models import Policy, PolicyChunk, PolicyRule, PolicyVersion, User
 from backend.app.schemas.common import ActorType, PolicyStatus
 from backend.app.schemas.policy import (
     PolicyChunkIn,
@@ -54,7 +55,16 @@ class PolicyService:
             select(Policy).where(Policy.title == clean_title, Policy.version == clean_version)
         )
         if existing is not None:
-            raise ConflictError(f"Policy '{clean_title}' version '{clean_version}' already exists.")
+            if existing.deleted_at is not None:
+                db.delete(existing)
+                db.flush()
+            elif not existing.is_active:
+                raise ConflictError(
+                    f"Policy '{clean_title}' version '{clean_version}' already exists (inactive). "
+                    "Reactivate or delete it before re-uploading."
+                )
+            else:
+                raise ConflictError(f"Policy '{clean_title}' version '{clean_version}' already exists.")
 
         safe_name, resolved_type, checksum = validate_and_prepare_upload(
             filename=filename,
@@ -446,3 +456,80 @@ class PolicyService:
         db.commit()
         db.refresh(policy)
         return policy
+
+    @staticmethod
+    def activate_policy(db: Session, *, policy_id: UUID, actor: User) -> Policy:
+        """Reactivate a previously deactivated policy version."""
+        policy = db.get(Policy, policy_id)
+        if policy is None or policy.deleted_at is not None:
+            raise NotFoundError(f"Policy '{policy_id}' not found.")
+        policy.is_active = True
+        pv = db.scalar(
+            select(PolicyVersion).where(
+                PolicyVersion.policy_id == policy.id,
+                PolicyVersion.version == policy.version,
+            )
+        )
+        if pv is not None:
+            pv.is_active = True
+        AuditService.record_event(
+            db,
+            event_type="policy.activated",
+            actor_type=ActorType.USER,
+            actor_id=actor.id,
+            payload={"policy_id": str(policy.id), "version": policy.version},
+        )
+        db.commit()
+        db.refresh(policy)
+        return policy
+
+    @staticmethod
+    def delete_policy(
+        db: Session,
+        *,
+        policy_id: UUID,
+        actor: User,
+        storage: ObjectStorageBackend,
+        vector_store: FaissPolicyVectorStore,
+    ) -> None:
+        """Delete a policy document, its chunks/FAISS vectors, unverified draft rules, and stored file."""
+        policy = db.get(Policy, policy_id)
+        if policy is None or policy.deleted_at is not None:
+            raise NotFoundError(f"Policy '{policy_id}' not found.")
+
+        storage_key = policy.storage_key
+        chunk_rows = list(db.scalars(select(PolicyChunk).where(PolicyChunk.policy_id == policy.id)).all())
+        faiss_ids = [c.faiss_index_id for c in chunk_rows]
+        if faiss_ids:
+            vector_store.remove_ids(faiss_ids)
+
+        draft_rules = list(
+            db.scalars(
+                select(PolicyRule).where(
+                    PolicyRule.policy_id == policy.id,
+                    PolicyRule.is_verified.is_(False),
+                )
+            ).all()
+        )
+        for rule in draft_rules:
+            db.delete(rule)
+
+        AuditService.record_event(
+            db,
+            event_type="policy.deleted",
+            actor_type=ActorType.USER,
+            actor_id=actor.id,
+            payload={
+                "policy_id": str(policy.id),
+                "title": policy.title,
+                "version": policy.version,
+                "filename": policy.filename,
+                "removed_chunks": len(chunk_rows),
+                "removed_draft_rules": len(draft_rules),
+            },
+        )
+        db.delete(policy)
+        db.commit()
+
+        with contextlib.suppress(NotFoundError):
+            storage.delete_object(storage_key)

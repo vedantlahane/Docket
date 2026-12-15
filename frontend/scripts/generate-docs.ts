@@ -42,10 +42,11 @@ const FEATURE_DETAILS: Record<FeatureKey, FeatureDetailSpec> = {
     allEndpoints: [
       "`POST /api/v1/claims`",
       "`POST /api/v1/claims/{claim_id}/documents`",
+      "`DELETE /api/v1/claims/{claim_id}/documents/{document_id}`",
       "`POST /api/v1/claims/{claim_id}/process`",
     ],
     implementationNotes:
-      "Supports `Idempotency-Key` deduplication per `(submitter_id, idempotency_key)`, line items, `vendor_gstin`/`buyer_gstin`, and optional immediate enqueueing (`enqueue_processing`). Multipart document uploads enforce `MAX_UPLOAD_SIZE_BYTES` (`10 MB`), allowed extensions (`.pdf`, `.png`, `.jpg`, `.jpeg`, `.docx`, `.txt`, `.md`), blocked script/executable magic-byte checks, SHA-256 checksums, and perceptual `image_dhash` calculation (`LocalObjectStorage` or `S3ObjectStorage`).",
+      "Supports `Idempotency-Key` deduplication per `(submitter_id, idempotency_key)`, line items, `vendor_gstin`/`buyer_gstin`, and optional immediate enqueueing (`enqueue_processing`). Multipart document uploads enforce `MAX_UPLOAD_SIZE_BYTES` (`10 MB`), allowed extensions (`.pdf`, `.png`, `.jpg`, `.jpeg`, `.docx`, `.txt`, `.md`), blocked script/executable magic-byte checks, SHA-256 checksums, and perceptual `image_dhash` calculation (`LocalObjectStorage` or `S3ObjectStorage`). Attachments can be removed prior to final decision (`DocumentPage`), and `submitted` claims expose a `Run audit` action on `ClaimPage`.",
   },
   claim_list_detail: {
     group: "2. Claim Submission, Extraction & Processing",
@@ -161,9 +162,11 @@ const FEATURE_DETAILS: Record<FeatureKey, FeatureDetailSpec> = {
       "`POST /api/v1/policies/{policy_id}/chunks`",
       "`POST /api/v1/policies/search`",
       "`POST /api/v1/policies/{policy_id}/deactivate`",
+      "`POST /api/v1/policies/{policy_id}/activate`",
+      "`DELETE /api/v1/policies/{policy_id}`",
     ],
     implementationNotes:
-      "Supports policy file upload (`.pdf`, `.docx`, `.md`, `.txt`), version tracking (`UniqueConstraint('title', 'version')`), soft deactivation, and hybrid FAISS + lexical search (`0.72 * cosine + 0.28 * lexical + clause_bonus`) scoped by `category`, `version`, or `effective_on`.",
+      "Supports policy file upload (`.pdf`, `.docx`, `.md`, `.txt`), version tracking (`UniqueConstraint('title', 'version')`), deactivate/reactivate, permanent policy deletion (cleaning up FAISS vectors, stored files, and unverified draft rules so the same title+version can be re-uploaded), re-ingestion, and hybrid FAISS + lexical search (`0.72 * cosine + 0.28 * lexical + clause_bonus`) scoped by `category`, `version`, or `effective_on`.",
   },
   policy_ingestion: {
     group: "5. Policy Knowledge Base & Structured Rules",
@@ -185,9 +188,10 @@ const FEATURE_DETAILS: Record<FeatureKey, FeatureDetailSpec> = {
       "`POST /api/v1/rules`",
       "`PATCH /api/v1/rules/{rule_id}`",
       "`POST /api/v1/rules/{rule_id}/verify`",
+      "`DELETE /api/v1/rules/{rule_id}`",
     ],
     implementationNotes:
-      "Only `is_verified=True` rules are enforced by `validation_agent` and `policy_rag_agent`. While `PATCH /rules/{rule_id}` updates a rule in place, the UI (`useSaveRuleVersionMutation`) deactivates the prior rule via `PATCH` and creates a new version with the same `ruleCode` and `conditionsJson.supersedes_rule_id` via `POST`.",
+      "Only `is_verified=True` rules are enforced by `validation_agent` and `policy_rag_agent`. While `PATCH /rules/{rule_id}` updates a rule in place (or toggles `is_active`), the UI (`useSaveRuleVersionMutation`) deactivates the prior rule via `PATCH` and creates a new version with the same `ruleCode` and `conditionsJson.supersedes_rule_id` via `POST`, and supports direct rule deactivation/reactivation and deletion (`DELETE /rules/{rule_id}`).",
   },
   audit_events: {
     group: "6. Audit Trail, Insights & Operations",

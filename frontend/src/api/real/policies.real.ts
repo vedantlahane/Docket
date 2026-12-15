@@ -63,6 +63,25 @@ export const realPoliciesAdapter: PoliciesPort = {
     return mapPolicy(data);
   },
 
+  async activate(policyId) {
+    const { data, response } = await apiClient.POST("/api/v1/policies/{policy_id}/activate", {
+      params: { path: { policy_id: policyId } },
+    });
+    if (!data) {
+      throw await parseErrorResponse(response);
+    }
+    return mapPolicy(data);
+  },
+
+  async remove(policyId) {
+    const { data, response } = await apiClient.DELETE("/api/v1/policies/{policy_id}", {
+      params: { path: { policy_id: policyId } },
+    });
+    if (!data) {
+      throw await parseErrorResponse(response);
+    }
+  },
+
   async search(input) {
     const { data, response } = await apiClient.POST("/api/v1/policies/search", {
       body: {
@@ -148,5 +167,14 @@ export const realPoliciesAdapter: PoliciesPort = {
       throw await parseErrorResponse(response);
     }
     return mapRule(data);
+  },
+
+  async deleteRule(ruleId) {
+    const { data, response } = await apiClient.DELETE("/api/v1/rules/{rule_id}", {
+      params: { path: { rule_id: ruleId } },
+    });
+    if (!data) {
+      throw await parseErrorResponse(response);
+    }
   },
 };

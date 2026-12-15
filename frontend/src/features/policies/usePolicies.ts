@@ -36,7 +36,7 @@ export function formatPolicyIngestionStage(
 export function usePoliciesListQuery() {
   return useQuery({
     queryKey: ["policies"],
-    queryFn: () => docketPorts.policies.list(),
+    queryFn: () => docketPorts.policies.list({ activeOnly: false }),
     refetchInterval: (query) => {
       const hasInFlight = (query.state.data ?? []).some(
         (policy) => policy.status === "uploaded" || policy.status === "ingesting",
@@ -135,6 +135,31 @@ export function useDeactivatePolicyMutation() {
   });
 }
 
+export function useActivatePolicyMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (policyId: string) => docketPorts.policies.activate(policyId),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["policies"] });
+    },
+  });
+}
+
+export function useDeletePolicyMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (policyId: string) => docketPorts.policies.remove(policyId),
+    onSuccess: async () => {
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ["policies"] }),
+        queryClient.invalidateQueries({ queryKey: ["rules"] }),
+      ]);
+    },
+  });
+}
+
 export function useRetryPolicyIngestMutation() {
   const queryClient = useQueryClient();
 
@@ -171,6 +196,29 @@ export function useVerifyRuleMutation() {
 
   return useMutation({
     mutationFn: (ruleId: string) => docketPorts.policies.verifyRule(ruleId),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["rules"] });
+    },
+  });
+}
+
+export function useToggleRuleActiveMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: ({ ruleId, isActive }: { ruleId: string; isActive: boolean }) =>
+      docketPorts.policies.updateRule(ruleId, { isActive }),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["rules"] });
+    },
+  });
+}
+
+export function useDeleteRuleMutation() {
+  const queryClient = useQueryClient();
+
+  return useMutation({
+    mutationFn: (ruleId: string) => docketPorts.policies.deleteRule(ruleId),
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["rules"] });
     },

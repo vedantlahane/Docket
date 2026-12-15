@@ -16,14 +16,18 @@ import { useAdminCreateUserMutation } from "@/features/auth/useAuth";
 import {
   formatPolicyIngestionStage,
   type PolicyUploadStage,
+  useActivatePolicyMutation,
   useCreateRuleMutation,
   useDeactivatePolicyMutation,
+  useDeletePolicyMutation,
+  useDeleteRuleMutation,
   usePoliciesListQuery,
   usePolicyIngestionPollQuery,
   usePolicySearchMutation,
   useRetryPolicyIngestMutation,
   useRulesListQuery,
   useSaveRuleVersionMutation,
+  useToggleRuleActiveMutation,
   useUploadPolicyMutation,
   useVerifyRuleMutation,
 } from "@/features/policies/usePolicies";
@@ -284,9 +288,14 @@ function CreateUserDialog({
   );
 }
 
+function todayIsoDate(): string {
+  return new Date().toLocaleDateString("en-CA");
+}
+
 export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageProps) {
   const navigate = useNavigate();
-  const effectiveCheckDate = asOfDate || "2026-12-10";
+  const defaultToday = todayIsoDate();
+  const effectiveCheckDate = asOfDate || defaultToday;
 
   const dateFilterId = useId();
   const uploadTitleId = useId();
@@ -330,7 +339,7 @@ export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageP
   const [newRuleMaxAmount, setNewRuleMaxAmount] = useState("");
   const [newRuleReceiptOver, setNewRuleReceiptOver] = useState("");
   const [newRuleRole, setNewRuleRole] = useState<UserRole>("reviewer");
-  const [newRuleEffectiveDate, setNewRuleEffectiveDate] = useState("2026-12-10");
+  const [newRuleEffectiveDate, setNewRuleEffectiveDate] = useState(defaultToday);
   const [newRuleError, setNewRuleError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -341,7 +350,7 @@ export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageP
   const [uploadTitle, setUploadTitle] = useState("");
   const [uploadCategory, setUploadCategory] = useState("lodging");
   const [uploadVersion, setUploadVersion] = useState("2.2");
-  const [uploadEffectiveDate, setUploadEffectiveDate] = useState("2026-12-10");
+  const [uploadEffectiveDate, setUploadEffectiveDate] = useState(defaultToday);
   const [uploadFile, setUploadFile] = useState<File | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [uploadStage, setUploadStage] = useState<PolicyUploadStage>("idle");
@@ -367,8 +376,10 @@ export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageP
   const [editMaxAmount, setEditMaxAmount] = useState("");
   const [editReceiptOver, setEditReceiptOver] = useState("");
   const [editRole, setEditRole] = useState<UserRole>("reviewer");
-  const [editEffectiveDate, setEditEffectiveDate] = useState("2026-12-10");
+  const [editEffectiveDate, setEditEffectiveDate] = useState(defaultToday);
   const [editError, setEditError] = useState<string | null>(null);
+  const [confirmDeletePolicy, setConfirmDeletePolicy] = useState<PolicyDoc | null>(null);
+  const [confirmDeleteRule, setConfirmDeleteRule] = useState<Rule | null>(null);
 
   const policiesQuery = usePoliciesListQuery();
   const rulesQuery = useRulesListQuery({
@@ -406,10 +417,14 @@ export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageP
 
   const uploadMutation = useUploadPolicyMutation();
   const deactivateMutation = useDeactivatePolicyMutation();
+  const activateMutation = useActivatePolicyMutation();
+  const deletePolicyMutation = useDeletePolicyMutation();
   const retryIngestMutation = useRetryPolicyIngestMutation();
   const searchMutation = usePolicySearchMutation();
   const createRuleMutation = useCreateRuleMutation();
   const verifyRuleMutation = useVerifyRuleMutation();
+  const toggleRuleActiveMutation = useToggleRuleActiveMutation();
+  const deleteRuleMutation = useDeleteRuleMutation();
   const saveRuleVersionMutation = useSaveRuleVersionMutation();
 
   const policies = policiesQuery.data ?? [];
@@ -453,7 +468,7 @@ export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageP
       return;
     }
     if (!uploadFile) {
-      setUploadError("Choose a policy document (PDF, MD, or TXT).");
+      setUploadError("Choose a policy document (PDF, DOCX, MD, or TXT).");
       return;
     }
 
@@ -684,6 +699,57 @@ export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageP
     });
   };
 
+  const handleActivatePolicy = (policy: PolicyDoc) => {
+    activateMutation.mutate(policy.id, {
+      onSuccess: () => {
+        toast.success(`Reactivated ${policy.title}.`);
+      },
+    });
+  };
+
+  const handleConfirmDeletePolicy = async () => {
+    if (!confirmDeletePolicy) {
+      return;
+    }
+    const target = confirmDeletePolicy;
+    try {
+      await deletePolicyMutation.mutateAsync(target.id);
+      setConfirmDeletePolicy(null);
+      toast.success(`Deleted ${target.title} (v${target.version}).`);
+    } catch {
+      // Displayed inline via deletePolicyMutation.error
+    }
+  };
+
+  const handleToggleRuleActive = (rule: Rule) => {
+    const nextActive = !rule.isActive;
+    toggleRuleActiveMutation.mutate(
+      { ruleId: rule.id, isActive: nextActive },
+      {
+        onSuccess: () => {
+          toast.success(`${nextActive ? "Activated" : "Deactivated"} ${rule.ruleCode}.`);
+        },
+        onError: (err) => {
+          toast.error(err instanceof Error ? err.message : "Could not update rule status.");
+        },
+      },
+    );
+  };
+
+  const handleConfirmDeleteRule = async () => {
+    if (!confirmDeleteRule) {
+      return;
+    }
+    const target = confirmDeleteRule;
+    try {
+      await deleteRuleMutation.mutateAsync(target.id);
+      setConfirmDeleteRule(null);
+      toast.success(`Deleted ${target.ruleCode}.`);
+    } catch {
+      // Displayed inline via deleteRuleMutation.error
+    }
+  };
+
   const activePollingPolicy =
     pollingQuery.data &&
     (pollingQuery.data.status === "uploaded" || pollingQuery.data.status === "ingesting")
@@ -860,7 +926,9 @@ export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageP
                         <p className="text-body text-ink-2">{policy.ingestionError}</p>
                       ) : null}
                       <div className="flex flex-wrap items-center gap-4">
-                        {policy.status === "failed" ? (
+                        {policy.status === "failed" ||
+                        policy.status === "uploaded" ||
+                        policy.status === "indexed" ? (
                           <Button
                             type="button"
                             variant="text"
@@ -868,7 +936,11 @@ export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageP
                             disabled={retryIngestMutation.isPending}
                             onClick={() => void handleRetryIngest(policy)}
                           >
-                            {retryIngestMutation.isPending ? "Retrying..." : "Retry ingestion"}
+                            {retryIngestMutation.isPending
+                              ? "Ingesting..."
+                              : policy.status === "failed"
+                                ? "Retry ingestion"
+                                : "Re-ingest"}
                           </Button>
                         ) : null}
                         {policy.isActive ? (
@@ -881,7 +953,27 @@ export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageP
                           >
                             Deactivate
                           </Button>
-                        ) : null}
+                        ) : (
+                          <Button
+                            type="button"
+                            variant="text"
+                            size="compact"
+                            disabled={activateMutation.isPending}
+                            onClick={() => handleActivatePolicy(policy)}
+                          >
+                            Reactivate
+                          </Button>
+                        )}
+                        <Button
+                          type="button"
+                          variant="text"
+                          size="compact"
+                          className="text-risk-high"
+                          disabled={deletePolicyMutation.isPending}
+                          onClick={() => setConfirmDeletePolicy(policy)}
+                        >
+                          Delete
+                        </Button>
                       </div>
                     </li>
                   );
@@ -946,7 +1038,9 @@ export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageP
                         </TableCell>
                         <TableCell>
                           <div className="flex flex-wrap items-center gap-3">
-                            {policy.status === "failed" ? (
+                            {policy.status === "failed" ||
+                            policy.status === "uploaded" ||
+                            policy.status === "indexed" ? (
                               <Button
                                 type="button"
                                 variant="text"
@@ -954,7 +1048,11 @@ export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageP
                                 disabled={retryIngestMutation.isPending}
                                 onClick={() => void handleRetryIngest(policy)}
                               >
-                                {retryIngestMutation.isPending ? "Retrying..." : "Retry ingestion"}
+                                {retryIngestMutation.isPending
+                                  ? "Ingesting..."
+                                  : policy.status === "failed"
+                                    ? "Retry ingestion"
+                                    : "Re-ingest"}
                               </Button>
                             ) : null}
                             {policy.isActive ? (
@@ -967,9 +1065,27 @@ export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageP
                               >
                                 Deactivate
                               </Button>
-                            ) : policy.status !== "failed" ? (
-                              <span className="font-mono text-meta text-ink-2">—</span>
-                            ) : null}
+                            ) : (
+                              <Button
+                                type="button"
+                                variant="text"
+                                size="compact"
+                                disabled={activateMutation.isPending}
+                                onClick={() => handleActivatePolicy(policy)}
+                              >
+                                Reactivate
+                              </Button>
+                            )}
+                            <Button
+                              type="button"
+                              variant="text"
+                              size="compact"
+                              className="text-risk-high"
+                              disabled={deletePolicyMutation.isPending}
+                              onClick={() => setConfirmDeletePolicy(policy)}
+                            >
+                              Delete
+                            </Button>
                           </div>
                         </TableCell>
                       </TableRow>
@@ -1191,7 +1307,7 @@ export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageP
                       · Role {rule.approvalRoleRequired} · Effective{" "}
                       {formatShortDate(rule.effectiveDate)}
                     </p>
-                    <div className="flex items-center gap-4">
+                    <div className="flex flex-wrap items-center gap-4">
                       {!rule.isVerified ? (
                         <Button
                           type="button"
@@ -1210,6 +1326,25 @@ export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageP
                         onClick={() => openEditRule(rule)}
                       >
                         Edit
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="text"
+                        size="compact"
+                        disabled={toggleRuleActiveMutation.isPending}
+                        onClick={() => handleToggleRuleActive(rule)}
+                      >
+                        {rule.isActive ? "Deactivate" : "Activate"}
+                      </Button>
+                      <Button
+                        type="button"
+                        variant="text"
+                        size="compact"
+                        className="text-risk-high"
+                        disabled={deleteRuleMutation.isPending}
+                        onClick={() => setConfirmDeleteRule(rule)}
+                      >
+                        Delete
                       </Button>
                     </div>
                   </li>
@@ -1263,7 +1398,7 @@ export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageP
                         />
                       </TableCell>
                       <TableCell>
-                        <div className="flex items-center gap-3">
+                        <div className="flex flex-wrap items-center gap-3">
                           {!rule.isVerified ? (
                             <Button
                               type="button"
@@ -1282,6 +1417,25 @@ export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageP
                             onClick={() => openEditRule(rule)}
                           >
                             Edit
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="text"
+                            size="compact"
+                            disabled={toggleRuleActiveMutation.isPending}
+                            onClick={() => handleToggleRuleActive(rule)}
+                          >
+                            {rule.isActive ? "Deactivate" : "Activate"}
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="text"
+                            size="compact"
+                            className="text-risk-high"
+                            disabled={deleteRuleMutation.isPending}
+                            onClick={() => setConfirmDeleteRule(rule)}
+                          >
+                            Delete
                           </Button>
                         </div>
                       </TableCell>
@@ -1349,7 +1503,7 @@ export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageP
               <Input
                 id={uploadFileId}
                 type="file"
-                accept=".pdf,.md,.txt"
+                accept=".pdf,.docx,.md,.txt"
                 onChange={(e) => setUploadFile(e.target.files?.[0] ?? null)}
               />
             </Field>
@@ -1707,6 +1861,111 @@ export function PoliciesPage({ asOfDate, openCreateUser = false }: PoliciesPageP
               </Button>
             </DialogFooter>
           </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={Boolean(confirmDeletePolicy)}
+        onOpenChange={(open) => {
+          if (!open && !deletePolicyMutation.isPending) {
+            setConfirmDeletePolicy(null);
+          }
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Delete policy document?</DialogTitle>
+            <DialogDescription>
+              This permanently removes {confirmDeletePolicy?.title} (v{confirmDeletePolicy?.version}
+              ), its FAISS vectors, stored file, and unverified draft rules. Verified rules are
+              preserved.
+            </DialogDescription>
+          </DialogHeader>
+          {deletePolicyMutation.isError ? (
+            <ErrorState
+              message="Could not delete policy."
+              cause={
+                deletePolicyMutation.error instanceof Error
+                  ? deletePolicyMutation.error.message
+                  : undefined
+              }
+              requestId={
+                deletePolicyMutation.error instanceof DocketApiError
+                  ? deletePolicyMutation.error.requestId
+                  : undefined
+              }
+            />
+          ) : null}
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="text"
+              disabled={deletePolicyMutation.isPending}
+              onClick={() => setConfirmDeletePolicy(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={deletePolicyMutation.isPending}
+              onClick={() => void handleConfirmDeletePolicy()}
+            >
+              {deletePolicyMutation.isPending ? "Deleting..." : "Delete policy"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={Boolean(confirmDeleteRule)}
+        onOpenChange={(open) => {
+          if (!open && !deleteRuleMutation.isPending) {
+            setConfirmDeleteRule(null);
+          }
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Delete rule {confirmDeleteRule?.ruleCode}?</DialogTitle>
+            <DialogDescription>
+              This removes the rule from future policy evaluations. You can recreate it or re-ingest
+              the source policy later.
+            </DialogDescription>
+          </DialogHeader>
+          {deleteRuleMutation.isError ? (
+            <ErrorState
+              message="Could not delete rule."
+              cause={
+                deleteRuleMutation.error instanceof Error
+                  ? deleteRuleMutation.error.message
+                  : undefined
+              }
+              requestId={
+                deleteRuleMutation.error instanceof DocketApiError
+                  ? deleteRuleMutation.error.requestId
+                  : undefined
+              }
+            />
+          ) : null}
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="text"
+              disabled={deleteRuleMutation.isPending}
+              onClick={() => setConfirmDeleteRule(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={deleteRuleMutation.isPending}
+              onClick={() => void handleConfirmDeleteRule()}
+            >
+              {deleteRuleMutation.isPending ? "Deleting..." : "Delete rule"}
+            </Button>
+          </DialogFooter>
         </DialogContent>
       </Dialog>
 

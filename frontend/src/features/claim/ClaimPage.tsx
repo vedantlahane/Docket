@@ -18,6 +18,7 @@ import {
   useClaimDecisionsQuery,
   useClaimDetailQuery,
   useClaimFindingsQuery,
+  useProcessClaimMutation,
   useReplyClarificationMutation,
   useSubmitDecisionMutation,
 } from "@/features/claim/useClaim";
@@ -136,6 +137,7 @@ export function ClaimPage({ claimId }: { claimId: string }) {
   const findingsQuery = useClaimFindingsQuery(claimId);
   const decisionsQuery = useClaimDecisionsQuery(claimId);
   const submitDecision = useSubmitDecisionMutation(claimId);
+  const processClaim = useProcessClaimMutation(claimId);
   const replyClarification = useReplyClarificationMutation(claimId);
 
   const pendingUndo = usePendingUndoStore((state) => state.pending);
@@ -502,6 +504,27 @@ export function ClaimPage({ claimId }: { claimId: string }) {
                   Send reply
                 </Button>
               </form>
+            ) : null}
+          </div>
+        ) : claim.status === "submitted" ? (
+          <div className="flex flex-wrap items-center justify-between gap-4 border border-line bg-paper-2/70 p-4">
+            <div className="space-y-1">
+              <p className="text-body font-semibold text-ink">Ready for automated audit</p>
+              {processClaim.isError ? (
+                <p role="alert" className="text-body text-risk-high">
+                  {formatApiError(processClaim.error).message}
+                </p>
+              ) : null}
+            </div>
+            {user && (user.id === claim.submitterId || canReview) ? (
+              <Button
+                type="button"
+                variant="primary"
+                loading={processClaim.isPending}
+                onClick={() => processClaim.mutate()}
+              >
+                Run audit
+              </Button>
             ) : null}
           </div>
         ) : claim.status === "needs_manual_correction" ? (

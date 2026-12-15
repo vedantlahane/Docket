@@ -30,6 +30,7 @@ export interface ClaimsPort {
     onProgress?: (percent: number) => void,
   ): Promise<ClaimDocument>;
   getDocumentObjectUrl(documentId: string): Promise<string>;
+  deleteDocument(claimId: string, documentId: string): Promise<void>;
   process(claimId: string): Promise<ClaimDetail>;
   getFindings(claimId: string): Promise<Finding[]>;
   getTrace(claimId: string): Promise<ClaimTrace>;

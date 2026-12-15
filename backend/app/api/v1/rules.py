@@ -11,7 +11,12 @@ from sqlalchemy.orm import Session
 from backend.app.api.deps import get_current_user, get_db, require_roles
 from backend.app.db.models import PolicyRule, User
 from backend.app.schemas.common import UserRole
-from backend.app.schemas.rule import PolicyRuleCreateIn, PolicyRuleOut, PolicyRuleUpdateIn
+from backend.app.schemas.rule import (
+    PolicyRuleCreateIn,
+    PolicyRuleOut,
+    PolicyRuleUpdateIn,
+    RuleDeleteOut,
+)
 from backend.app.services.rule_service import RuleService
 
 router = APIRouter(prefix="/rules", tags=["Structured Policy Rules"])
@@ -69,3 +74,14 @@ def verify_rule(
 ) -> PolicyRule:
     """Approve and verify an extracted or drafted policy rule (Admin only)."""
     return RuleService.verify_rule(db, rule_id=rule_id, actor=admin_user)
+
+
+@router.delete("/{rule_id}", response_model=RuleDeleteOut)
+def delete_rule(
+    rule_id: UUID,
+    db: Session = Depends(get_db),
+    admin_user: User = Depends(require_roles(UserRole.ADMIN)),
+) -> RuleDeleteOut:
+    """Delete an obsolete or draft policy rule (Admin only)."""
+    RuleService.delete_rule(db, rule_id=rule_id, actor=admin_user)
+    return RuleDeleteOut(deleted=True, id=rule_id)

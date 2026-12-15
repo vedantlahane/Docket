@@ -71,8 +71,8 @@ Implemented in [frontend/src/api/features.ts](../frontend/src/api/features.ts) (
 - **Env Override**: `VITE_MOCK_CLAIM_SUBMIT`
 - **RBAC / Access**: Authenticated (`employee`, `reviewer`, `admin`); document upload restricted to Claim Owner or `admin`
 - **UI Surfaces**: `/submit` (`SubmitPage`)
-- **Endpoints**: `POST /api/v1/claims`, `POST /api/v1/claims/{claim_id}/documents`, `POST /api/v1/claims/{claim_id}/process`
-- **Behavior & Contracts**: Supports `Idempotency-Key` deduplication per `(submitter_id, idempotency_key)`, line items, `vendor_gstin`/`buyer_gstin`, and optional immediate enqueueing (`enqueue_processing`). Multipart document uploads enforce `MAX_UPLOAD_SIZE_BYTES` (`10 MB`), allowed extensions (`.pdf`, `.png`, `.jpg`, `.jpeg`, `.docx`, `.txt`, `.md`), blocked script/executable magic-byte checks, SHA-256 checksums, and perceptual `image_dhash` calculation (`LocalObjectStorage` or `S3ObjectStorage`).
+- **Endpoints**: `POST /api/v1/claims`, `POST /api/v1/claims/{claim_id}/documents`, `DELETE /api/v1/claims/{claim_id}/documents/{document_id}`, `POST /api/v1/claims/{claim_id}/process`
+- **Behavior & Contracts**: Supports `Idempotency-Key` deduplication per `(submitter_id, idempotency_key)`, line items, `vendor_gstin`/`buyer_gstin`, and optional immediate enqueueing (`enqueue_processing`). Multipart document uploads enforce `MAX_UPLOAD_SIZE_BYTES` (`10 MB`), allowed extensions (`.pdf`, `.png`, `.jpg`, `.jpeg`, `.docx`, `.txt`, `.md`), blocked script/executable magic-byte checks, SHA-256 checksums, and perceptual `image_dhash` calculation (`LocalObjectStorage` or `S3ObjectStorage`). Attachments can be removed prior to final decision (`DocumentPage`), and `submitted` claims expose a `Run audit` action on `ClaimPage`.
 
 #### 5.4 Claim list and detail (`claim_list_detail` — **REAL**)
 - **Env Override**: `VITE_MOCK_CLAIM_LIST_DETAIL`
@@ -161,15 +161,15 @@ Implemented in [frontend/src/api/features.ts](../frontend/src/api/features.ts) (
 - **Env Override**: `VITE_MOCK_POLICY_MANAGEMENT`
 - **RBAC / Access**: `admin` for upload/search-admin/deactivation; Authenticated for `GET /policies*` and `POST /policies/search`
 - **UI Surfaces**: `/policies` (`PoliciesPage`)
-- **Endpoints**: `POST /api/v1/policies`, `GET /api/v1/policies`, `GET /api/v1/policies/{policy_id}`, `POST /api/v1/policies/{policy_id}/chunks`, `POST /api/v1/policies/search`, `POST /api/v1/policies/{policy_id}/deactivate`
-- **Behavior & Contracts**: Supports policy file upload (`.pdf`, `.docx`, `.md`, `.txt`), version tracking (`UniqueConstraint('title', 'version')`), soft deactivation, and hybrid FAISS + lexical search (`0.72 * cosine + 0.28 * lexical + clause_bonus`) scoped by `category`, `version`, or `effective_on`.
+- **Endpoints**: `POST /api/v1/policies`, `GET /api/v1/policies`, `GET /api/v1/policies/{policy_id}`, `POST /api/v1/policies/{policy_id}/chunks`, `POST /api/v1/policies/search`, `POST /api/v1/policies/{policy_id}/deactivate`, `POST /api/v1/policies/{policy_id}/activate`, `DELETE /api/v1/policies/{policy_id}`
+- **Behavior & Contracts**: Supports policy file upload (`.pdf`, `.docx`, `.md`, `.txt`), version tracking (`UniqueConstraint('title', 'version')`), deactivate/reactivate, permanent policy deletion (cleaning up FAISS vectors, stored files, and unverified draft rules so the same title+version can be re-uploaded), re-ingestion, and hybrid FAISS + lexical search (`0.72 * cosine + 0.28 * lexical + clause_bonus`) scoped by `category`, `version`, or `effective_on`.
 
 #### 5.9 Structured rules lookup & verification (`structured_rules` — **REAL**)
 - **Env Override**: `VITE_MOCK_STRUCTURED_RULES`
 - **RBAC / Access**: Authenticated (`GET /api/v1/rules`); `admin` (`POST`, `PATCH`, `POST /verify`)
 - **UI Surfaces**: `/policies` (`PoliciesPage` rules table, create, edit-as-new-version, verify)
-- **Endpoints**: `GET /api/v1/rules`, `POST /api/v1/rules`, `PATCH /api/v1/rules/{rule_id}`, `POST /api/v1/rules/{rule_id}/verify`
-- **Behavior & Contracts**: Only `is_verified=True` rules are enforced by `validation_agent` and `policy_rag_agent`. While `PATCH /rules/{rule_id}` updates a rule in place, the UI (`useSaveRuleVersionMutation`) deactivates the prior rule via `PATCH` and creates a new version with the same `ruleCode` and `conditionsJson.supersedes_rule_id` via `POST`.
+- **Endpoints**: `GET /api/v1/rules`, `POST /api/v1/rules`, `PATCH /api/v1/rules/{rule_id}`, `POST /api/v1/rules/{rule_id}/verify`, `DELETE /api/v1/rules/{rule_id}`
+- **Behavior & Contracts**: Only `is_verified=True` rules are enforced by `validation_agent` and `policy_rag_agent`. While `PATCH /rules/{rule_id}` updates a rule in place (or toggles `is_active`), the UI (`useSaveRuleVersionMutation`) deactivates the prior rule via `PATCH` and creates a new version with the same `ruleCode` and `conditionsJson.supersedes_rule_id` via `POST`, and supports direct rule deactivation/reactivation and deletion (`DELETE /rules/{rule_id}`).
 
 #### 5.12 Policy ingestion status & rule verify (`policy_ingestion` — **REAL**)
 - **Env Override**: `VITE_MOCK_POLICY_INGESTION`

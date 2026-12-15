@@ -922,6 +922,44 @@ export const handlers = [
     }),
   ),
 
+  http.delete(
+    "*/api/v1/claims/:claimId/documents/:documentId",
+    gateFeature("claim_submit", async ({ request, params }) => {
+      const fault = await applyFaultMiddleware();
+      if (fault) return fault;
+      const user = getRequestUser(request);
+      if (!user) return errorJson(401, "AUTHENTICATION_ERROR", "Authentication required.");
+
+      const claimId = String(params.claimId);
+      const docId = String(params.documentId);
+      const claim = db.claim.findFirst({ where: { id: { equals: claimId } } });
+      if (!claim) return errorJson(404, "NOT_FOUND", "Claim not found.");
+      if (claim.submitterId !== user.id && user.role !== "admin") {
+        return errorJson(
+          403,
+          "AUTHORIZATION_ERROR",
+          "Only the claim submitter or an admin may remove documents.",
+        );
+      }
+      if (
+        claim.status !== "submitted" &&
+        claim.status !== "needs_manual_correction" &&
+        claim.status !== "clarification_requested"
+      ) {
+        return errorJson(
+          409,
+          "INVALID_STATE_TRANSITION",
+          `Cannot remove documents while claim is in '${claim.status}' status.`,
+        );
+      }
+      const deleted = db.document.delete({
+        where: { id: { equals: docId }, claimId: { equals: claimId } },
+      });
+      if (!deleted) return errorJson(404, "NOT_FOUND", "Document not found.");
+      return HttpResponse.json({ deleted: true, id: docId, claimId });
+    }),
+  ),
+
   http.get(
     "*/api/v1/documents/:documentId",
     gateFeature("document_retrieval", async ({ request, params }) => {
@@ -1627,11 +1665,25 @@ export const handlers = [
         return errorJson(403, "AUTHORIZATION_ERROR", "Admin role required.");
 
       const { fields, filename } = await extractMultipartFields(request, "policy.pdf");
+      const title = (fields.title || "Untitled Policy").trim();
+      const version = (fields.version || "1.0").trim();
+      const duplicate = db.policy.findFirst({
+        where: { title: { equals: title }, version: { equals: version } },
+      });
+      if (duplicate) {
+        return errorJson(
+          409,
+          "CONFLICT",
+          duplicate.isActive
+            ? `Policy '${title}' version '${version}' already exists.`
+            : `Policy '${title}' version '${version}' already exists (inactive). Reactivate or delete it before re-uploading.`,
+        );
+      }
       const created = db.policy.create({
         id: crypto.randomUUID(),
-        title: fields.title || "Untitled Policy",
-        category: fields.category || "general",
-        version: fields.version || "1.0",
+        title,
+        category: (fields.category || "general").trim().toLowerCase(),
+        version,
         effectiveDate: fields.effective_date || "2026-12-01",
         isActive: true,
         status: "uploaded",
@@ -1723,6 +1775,45 @@ export const handlers = [
       });
       if (!updated) return errorJson(404, "NOT_FOUND", "Policy not found.");
       return HttpResponse.json(updated);
+    }),
+  ),
+
+  http.post(
+    "*/api/v1/policies/:policyId/activate",
+    gateFeature("policy_management", async ({ request, params }) => {
+      const fault = await applyFaultMiddleware();
+      if (fault) return fault;
+      const user = getRequestUser(request);
+      if (!user) return errorJson(401, "AUTHENTICATION_ERROR", "Authentication required.");
+      if (user.role !== "admin")
+        return errorJson(403, "AUTHORIZATION_ERROR", "Admin role required.");
+
+      const updated = db.policy.update({
+        where: { id: { equals: String(params.policyId) } },
+        data: { isActive: true },
+      });
+      if (!updated) return errorJson(404, "NOT_FOUND", "Policy not found.");
+      return HttpResponse.json(updated);
+    }),
+  ),
+
+  http.delete(
+    "*/api/v1/policies/:policyId",
+    gateFeature("policy_management", async ({ request, params }) => {
+      const fault = await applyFaultMiddleware();
+      if (fault) return fault;
+      const user = getRequestUser(request);
+      if (!user) return errorJson(401, "AUTHENTICATION_ERROR", "Authentication required.");
+      if (user.role !== "admin")
+        return errorJson(403, "AUTHORIZATION_ERROR", "Admin role required.");
+
+      const policyId = String(params.policyId);
+      const deleted = db.policy.delete({ where: { id: { equals: policyId } } });
+      if (!deleted) return errorJson(404, "NOT_FOUND", "Policy not found.");
+      db.rule.deleteMany({
+        where: { policyId: { equals: policyId }, isVerified: { equals: false } },
+      });
+      return HttpResponse.json({ deleted: true, id: policyId });
     }),
   ),
 
@@ -1855,6 +1946,23 @@ export const handlers = [
         ...updated,
         conditionsJson: parseJson<Record<string, unknown>>(updated.conditionsJson, {}),
       });
+    }),
+  ),
+
+  http.delete(
+    "*/api/v1/rules/:ruleId",
+    gateFeature("structured_rules", async ({ request, params }) => {
+      const fault = await applyFaultMiddleware();
+      if (fault) return fault;
+      const user = getRequestUser(request);
+      if (!user) return errorJson(401, "AUTHENTICATION_ERROR", "Authentication required.");
+      if (user.role !== "admin")
+        return errorJson(403, "AUTHORIZATION_ERROR", "Admin role required.");
+
+      const ruleId = String(params.ruleId);
+      const deleted = db.rule.delete({ where: { id: { equals: ruleId } } });
+      if (!deleted) return errorJson(404, "NOT_FOUND", "Rule not found.");
+      return HttpResponse.json({ deleted: true, id: ruleId });
     }),
   ),
 
