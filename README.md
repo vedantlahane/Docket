@@ -4,6 +4,7 @@ Docket combines deterministic financial validation, duplicate detection, **FAISS
 
 See the [docs/](docs/) directory for detailed specifications:
 - [ARCHITECTURE.md](docs/ARCHITECTURE.md) — Current architecture, LangGraph flow, memory layers, typed tools, LLM resilience, security controls, and evaluation benchmarks
+- [SYSTEM_DESIGN.md](docs/SYSTEM_DESIGN.md) — Complete data model, state machines, sequence flows, configuration reference, and REST/SSE API catalog
 - [DESIGN.md](docs/DESIGN.md) — Frontend design system and keyboard-first conventions
 - [FEATURES.md](docs/FEATURES.md) — Backend/frontend feature integration matrix
 - [TARGETS.md](docs/TARGETS.md) — Accuracy, retrieval, latency, and security targets
