@@ -4,6 +4,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import { ErrorBoundary, type FallbackProps } from "react-error-boundary";
 import { AppShell } from "@/features/shell/AppShell";
 import { getHomeRouteForRole, useAuthStore } from "@/lib/auth";
+import { isChunkLoadError, reloadOnceForChunkError } from "@/lib/chunk-reload";
 import { usePendingUndoStore } from "@/lib/pending-undo";
 import { useUiStore } from "@/lib/ui-store";
 import { Empty } from "@/ui/Empty";
@@ -27,7 +28,28 @@ export interface RouterContext {
 }
 
 function RouteErrorFallback({ error, resetErrorBoundary }: FallbackProps) {
+  const chunkError = isChunkLoadError(error);
   const cause = error instanceof Error ? error.message : "An unexpected rendering error occurred.";
+
+  useEffect(() => {
+    if (chunkError) {
+      reloadOnceForChunkError();
+    }
+  }, [chunkError]);
+
+  if (chunkError) {
+    return (
+      <div className="pt-8">
+        <ErrorState
+          message="A new version of Docket is available."
+          cause="Reload this page to fetch the latest app files."
+          retryLabel="Reload page"
+          onRetry={() => window.location.reload()}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="pt-8">
       <ErrorState
@@ -98,16 +120,37 @@ function RootLayout() {
   );
 }
 
+function RootErrorComponent({ error, reset }: { error: unknown; reset: () => void }) {
+  const chunkError = isChunkLoadError(error);
+
+  useEffect(() => {
+    if (chunkError) {
+      reloadOnceForChunkError();
+    }
+  }, [chunkError]);
+
+  return (
+    <AppShell>
+      {chunkError ? (
+        <ErrorState
+          message="A new version of Docket is available."
+          cause="Reload this page to fetch the latest app files."
+          retryLabel="Reload page"
+          onRetry={() => window.location.reload()}
+        />
+      ) : (
+        <ErrorState
+          message="Could not load this route."
+          cause={error instanceof Error ? error.message : "Unexpected route error."}
+          onRetry={reset}
+        />
+      )}
+    </AppShell>
+  );
+}
+
 export const Route = createRootRouteWithContext<RouterContext>()({
   component: RootLayout,
   notFoundComponent: NotFoundPage,
-  errorComponent: ({ error, reset }) => (
-    <AppShell>
-      <ErrorState
-        message="Could not load this route."
-        cause={error instanceof Error ? error.message : "Unexpected route error."}
-        onRetry={reset}
-      />
-    </AppShell>
-  ),
+  errorComponent: RootErrorComponent,
 });

@@ -11,7 +11,14 @@ import { createRoot } from "react-dom/client";
 import { docketPorts } from "@/api";
 import { isAnyMockEnabled, isFeatureMocked } from "@/api/features";
 import { useAuthStore } from "@/lib/auth";
+import { reloadOnceForChunkError } from "@/lib/chunk-reload";
 import { createAppRouter } from "@/router";
+
+window.addEventListener("vite:preloadError", (event) => {
+  if (reloadOnceForChunkError()) {
+    event.preventDefault();
+  }
+});
 
 const loadMotionFeatures = () => import("motion/react").then((mod) => mod.domAnimation);
 
