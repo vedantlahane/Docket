@@ -52,7 +52,11 @@ class PolicyService:
         clean_category = category.strip().lower()
 
         existing = db.scalar(
-            select(Policy).where(Policy.title == clean_title, Policy.version == clean_version)
+            select(Policy).where(
+                Policy.tenant_id == admin.tenant_id,
+                Policy.title == clean_title,
+                Policy.version == clean_version,
+            )
         )
         if existing is not None:
             if existing.deleted_at is not None:
@@ -74,11 +78,12 @@ class PolicyService:
         )
 
         policy_id = uuid.uuid4()
-        storage_key = f"policies/{policy_id}/{clean_version}/{safe_name}"
+        storage_key = f"tenants/{admin.tenant_id}/policies/{policy_id}/{clean_version}/{safe_name}"
         canonical_key = storage.put_object(storage_key, data, content_type=resolved_type)
 
         policy = Policy(
             id=policy_id,
+            tenant_id=admin.tenant_id,
             title=clean_title,
             category=clean_category,
             version=clean_version,
@@ -95,6 +100,7 @@ class PolicyService:
         job_record_id = uuid.uuid4()
         OpsService.create_queued_job(
             db,
+            tenant_id=admin.tenant_id,
             job_id=job_record_id,
             job_type="policy_ingestion",
             target_id=str(policy_id),
@@ -106,6 +112,7 @@ class PolicyService:
         job_id = queue.enqueue(
             settings.policy_ingestion_queue,
             {
+                "tenant_id": str(admin.tenant_id),
                 "policy_id": str(policy_id),
                 "storage_key": canonical_key,
                 "version": clean_version,
@@ -115,6 +122,7 @@ class PolicyService:
         )
         AuditService.record_event(
             db,
+            tenant_id=admin.tenant_id,
             event_type="policy.uploaded",
             actor_type=ActorType.USER,
             actor_id=admin.id,
@@ -136,6 +144,7 @@ class PolicyService:
     def list_policies(
         db: Session,
         *,
+        tenant_id: UUID | None = None,
         category: str | None = None,
         active_only: bool = True,
         limit: int = 50,
@@ -147,6 +156,8 @@ class PolicyService:
             .where(Policy.deleted_at.is_(None))
             .order_by(Policy.effective_date.desc(), Policy.created_at.desc())
         )
+        if tenant_id is not None:
+            stmt = stmt.where(Policy.tenant_id == tenant_id)
         if active_only:
             stmt = stmt.where(Policy.is_active.is_(True))
         if category is not None:
@@ -154,10 +165,12 @@ class PolicyService:
         return list(db.scalars(stmt.offset(offset).limit(limit)).all())
 
     @staticmethod
-    def get_policy(db: Session, *, policy_id: UUID) -> Policy:
+    def get_policy(db: Session, *, policy_id: UUID, tenant_id: UUID | None = None) -> Policy:
         """Retrieve a single policy metadata record."""
         policy = db.get(Policy, policy_id)
         if policy is None or policy.deleted_at is not None:
+            raise NotFoundError(f"Policy '{policy_id}' not found.")
+        if tenant_id is not None and policy.tenant_id != tenant_id:
             raise NotFoundError(f"Policy '{policy_id}' not found.")
         return policy
 
@@ -174,6 +187,8 @@ class PolicyService:
         """Embed section-aware policy chunks and index them in FAISS + relational DB."""
         policy = db.get(Policy, policy_id)
         if policy is None:
+            raise NotFoundError(f"Policy '{policy_id}' not found.")
+        if actor is not None and policy.tenant_id != actor.tenant_id:
             raise NotFoundError(f"Policy '{policy_id}' not found.")
 
         existing_chunks = list(
@@ -200,6 +215,7 @@ class PolicyService:
             chunk_hash = hashlib.sha256(clean_content.encode("utf-8")).hexdigest()
             chunk = PolicyChunk(
                 id=chunk_id,
+                tenant_id=policy.tenant_id,
                 policy_id=policy.id,
                 faiss_index_id=faiss_id,
                 version=policy.version,
@@ -327,6 +343,11 @@ class PolicyService:
             .join(Policy, PolicyChunk.policy_id == Policy.id)
             .where(Policy.deleted_at.is_(None))
         )
+        if payload.tenant_id is not None:
+            stmt = stmt.where(
+                Policy.tenant_id == payload.tenant_id,
+                PolicyChunk.tenant_id == payload.tenant_id,
+            )
         if payload.version is not None:
             stmt = stmt.where(PolicyChunk.version == payload.version.strip())
         elif payload.effective_on is not None:
@@ -435,7 +456,7 @@ class PolicyService:
     def deactivate_policy(db: Session, *, policy_id: UUID, actor: User) -> Policy:
         """Mark a policy version inactive so new default RAG queries exclude it."""
         policy = db.get(Policy, policy_id)
-        if policy is None:
+        if policy is None or policy.tenant_id != actor.tenant_id:
             raise NotFoundError(f"Policy '{policy_id}' not found.")
         policy.is_active = False
         pv = db.scalar(
@@ -461,7 +482,7 @@ class PolicyService:
     def activate_policy(db: Session, *, policy_id: UUID, actor: User) -> Policy:
         """Reactivate a previously deactivated policy version."""
         policy = db.get(Policy, policy_id)
-        if policy is None or policy.deleted_at is not None:
+        if policy is None or policy.deleted_at is not None or policy.tenant_id != actor.tenant_id:
             raise NotFoundError(f"Policy '{policy_id}' not found.")
         policy.is_active = True
         pv = db.scalar(
@@ -494,7 +515,7 @@ class PolicyService:
     ) -> None:
         """Delete a policy document, its chunks/FAISS vectors, unverified draft rules, and stored file."""
         policy = db.get(Policy, policy_id)
-        if policy is None or policy.deleted_at is not None:
+        if policy is None or policy.deleted_at is not None or policy.tenant_id != actor.tenant_id:
             raise NotFoundError(f"Policy '{policy_id}' not found.")
 
         storage_key = policy.storage_key

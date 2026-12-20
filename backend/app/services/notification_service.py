@@ -26,6 +26,7 @@ class NotificationService:
     ) -> Notification:
         """Create a persistent notification for the target user (defaults to claim submitter)."""
         notification = Notification(
+            tenant_id=claim.tenant_id,
             recipient_id=recipient_id or claim.submitter_id,
             claim_id=claim.id,
             claim_number=claim.claim_number,

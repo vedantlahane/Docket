@@ -14,6 +14,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, selectinload
 
 from backend.app.adapters.queue import QueueBackend
+from backend.app.config_engine.resolver import resolve_submission_contract
 from backend.app.core.config import Settings
 from backend.app.core.exceptions import AuthorizationError, ConflictError, NotFoundError
 from backend.app.core.pagination import decode_time_uuid_cursor, encode_time_uuid_cursor
@@ -119,14 +120,30 @@ class ClaimService:
             if existing_claim is not None:
                 return existing_claim, False
 
+        tenant_id = submitter.tenant_id
         fingerprint = compute_claim_fingerprint(
             vendor_name=payload.vendor_name,
             total_amount=payload.total_amount,
             invoice_date=payload.invoice_date,
             invoice_number=payload.invoice_number,
         )
+        contract = resolve_submission_contract(
+            db,
+            tenant_id=tenant_id,
+            category=payload.category.strip().lower(),
+            currency=payload.currency,
+            total_amount=payload.total_amount,
+            expense_date=payload.invoice_date or date.today(),
+            employee=submitter,
+            vendor_gstin=payload.vendor_gstin,
+            has_receipt=False,
+            fields=payload.metadata_json,
+            declarations={k: bool(v) for k, v in (payload.declarations_json or {}).items()},
+        )
+        approval_snapshot = [m.model_dump(mode="json") for m in contract.approval_chain]
 
         claim = Claim(
+            tenant_id=tenant_id,
             claim_number=cls._generate_claim_number(),
             submitter_id=submitter.id,
             idempotency_key=clean_key,
@@ -140,6 +157,15 @@ class ClaimService:
             total_amount=payload.total_amount,
             category=payload.category.strip().lower(),
             description=payload.description,
+            department=payload.department.strip() if payload.department else submitter.department,
+            cost_center_code=(
+                payload.cost_center_code.strip() if payload.cost_center_code else submitter.cost_center_code
+            ),
+            config_version_id=UUID(contract.config_version_id) if contract.config_version_id else None,
+            config_version=contract.config_version,
+            metadata_json=dict(payload.metadata_json or {}),
+            declarations_json=dict(payload.declarations_json or {}),
+            approval_chain_snapshot=approval_snapshot,
             vendor_gstin=(clean_gstin(payload.vendor_gstin) or "")[:15] or None,
             buyer_gstin=(clean_gstin(payload.buyer_gstin) or "")[:15] or None,
             fingerprint=fingerprint,
@@ -222,6 +248,7 @@ class ClaimService:
             job_record_id = uuid.uuid4()
             OpsService.create_queued_job(
                 db,
+                tenant_id=tenant_id,
                 job_id=job_record_id,
                 job_type="claim_processing",
                 target_id=str(claim.id),
@@ -233,6 +260,7 @@ class ClaimService:
             job_id = queue.enqueue(
                 settings.claim_processing_queue,
                 {
+                    "tenant_id": str(tenant_id),
                     "claim_id": str(claim.id),
                     "submitter_id": str(submitter.id),
                     "idempotency_key": clean_key,
@@ -261,7 +289,9 @@ class ClaimService:
     def get_claim_for_actor(cls, db: Session, *, claim_id: UUID, actor: User) -> Claim:
         """Fetch detailed claim after enforcing submitter/reviewer/admin RBAC."""
         claim = cls._load_claim_detail(db, claim_id)
-        if claim is None:
+        if claim is None or claim.tenant_id != actor.tenant_id:
+            if claim is not None:
+                raise AuthorizationError("You do not have permission to view this claim.")
             raise NotFoundError(f"Claim '{claim_id}' not found.")
         if claim.submitter_id != actor.id and actor.role not in {UserRole.REVIEWER, UserRole.ADMIN}:
             raise AuthorizationError("You do not have permission to view this claim.")
@@ -279,8 +309,8 @@ class ClaimService:
         cursor: str | None = None,
     ) -> tuple[list[Claim], int, str | None]:
         """List claims visible to the actor with cursor or offset pagination."""
-        base_stmt = select(Claim)
-        count_stmt = select(func.count(Claim.id))
+        base_stmt = select(Claim).where(Claim.tenant_id == actor.tenant_id)
+        count_stmt = select(func.count(Claim.id)).where(Claim.tenant_id == actor.tenant_id)
 
         if actor.role == UserRole.EMPLOYEE:
             base_stmt = base_stmt.where(Claim.submitter_id == actor.id)

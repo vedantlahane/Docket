@@ -44,6 +44,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const isWideTableRoute =
     pathname.startsWith("/log") ||
     pathname.startsWith("/policies") ||
+    pathname.startsWith("/org-config") ||
+    pathname.startsWith("/submit") ||
     pathname.endsWith("/document") ||
     pathname.endsWith("/fix-fields");
   const homePath = user ? getHomeRouteForRole(user.role) : "/login";
@@ -108,6 +110,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             {hasAnyRole(user, ["admin"]) ? (
               <TextLink asChild active={pathname.startsWith("/policies")}>
                 <Link to="/policies">Policies</Link>
+              </TextLink>
+            ) : null}
+
+            {hasAnyRole(user, ["admin"]) ? (
+              <TextLink asChild active={pathname.startsWith("/org-config")}>
+                <Link to="/org-config">Org config</Link>
               </TextLink>
             ) : null}
 

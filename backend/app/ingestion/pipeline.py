@@ -59,6 +59,7 @@ class PolicyIngestionPipeline:
             default_category = policy.category
             effective_date = policy.effective_date
             version = policy.version
+            tenant_id = policy.tenant_id
 
         try:
             raw_bytes = self.storage.get_object(storage_key)
@@ -112,6 +113,7 @@ class PolicyIngestionPipeline:
                     if (
                         db.scalar(
                             select(PolicyRule).where(
+                                PolicyRule.tenant_id == tenant_id,
                                 PolicyRule.rule_code == candidate.rule_code,
                                 PolicyRule.is_active.is_(True),
                             )
@@ -120,17 +122,21 @@ class PolicyIngestionPipeline:
                     ):
                         continue
                     rule = PolicyRule(
+                        tenant_id=tenant_id,
                         policy_id=policy_id,
                         rule_code=candidate.rule_code,
                         name=candidate.name,
                         category=candidate.category,
                         max_amount=candidate.max_amount,
                         currency=candidate.currency,
+                        per_unit=candidate.per_unit,
                         requires_receipt_over=candidate.requires_receipt_over,
                         approval_role_required=candidate.approval_role_required,
                         effective_date=effective_date,
                         is_verified=False,
                         is_active=True,
+                        scope_predicate=candidate.scope_predicate,
+                        source_excerpt=candidate.source_excerpt,
                         conditions_json=candidate.conditions_json,
                     )
                     db.add(rule)
@@ -143,6 +149,7 @@ class PolicyIngestionPipeline:
 
                 AuditService.record_event(
                     db,
+                    tenant_id=tenant_id,
                     event_type="policy.ingested",
                     actor_type=ActorType.USER if actor is not None else ActorType.WORKER,
                     actor_id=actor.id if actor is not None else None,

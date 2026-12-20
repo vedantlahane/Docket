@@ -41,11 +41,12 @@ def list_rules(
     is_verified: bool | None = Query(default=None),
     include_inactive: bool = Query(default=False),
     db: Session = Depends(get_db),
-    _user: User = Depends(get_current_user),
+    user: User = Depends(get_current_user),
 ) -> list[PolicyRule]:
     """Query active structured rules and numeric thresholds."""
     return RuleService.lookup_active_rules(
         db,
+        tenant_id=user.tenant_id,
         policy_id=policy_id,
         category=category,
         as_of_date=as_of_date,

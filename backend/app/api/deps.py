@@ -11,13 +11,15 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session, sessionmaker
 
 from backend.app.adapters.embeddings import EmbeddingProvider
+from backend.app.adapters.llm import LLMProvider
+from backend.app.adapters.ocr import OcrAdapter
 from backend.app.adapters.queue import QueueBackend
 from backend.app.adapters.storage import ObjectStorageBackend
 from backend.app.adapters.vector_store import FaissPolicyVectorStore
 from backend.app.core.config import Settings
 from backend.app.core.exceptions import AuthenticationError, AuthorizationError
 from backend.app.core.security import decode_access_token
-from backend.app.db.models import User
+from backend.app.db.models import Organization, User
 from backend.app.db.session import yield_db_session
 from backend.app.ingestion.pipeline import PolicyIngestionPipeline
 from backend.app.schemas.common import UserRole
@@ -50,6 +52,16 @@ def get_queue(request: Request) -> QueueBackend:
 def get_embedder(request: Request) -> EmbeddingProvider:
     """Return configured text embedding provider."""
     return cast(EmbeddingProvider, request.app.state.embedder)
+
+
+def get_ocr(request: Request) -> OcrAdapter:
+    """Return configured OCR adapter."""
+    return cast(OcrAdapter, request.app.state.ocr)
+
+
+def get_llm(request: Request) -> LLMProvider:
+    """Return configured LLM provider wrapper."""
+    return cast(LLMProvider, request.app.state.llm)
 
 
 def get_vector_store(request: Request) -> FaissPolicyVectorStore:
@@ -88,6 +100,12 @@ def authenticate_bearer_token(db: Session, *, token: str, settings: Settings) ->
     user = db.get(User, user_id)
     if user is None or not user.is_active:
         raise AuthenticationError("User account does not exist or is inactive.")
+    token_tenant = claims.get("tenant_id")
+    if token_tenant is not None and str(token_tenant) != str(user.tenant_id):
+        raise AuthenticationError("Access token tenant mismatch.")
+    org = db.get(Organization, user.tenant_id)
+    if org is not None and not org.is_active:
+        raise AuthenticationError("Organization is inactive.")
     return user
 
 

@@ -21,7 +21,9 @@ from backend.app.schemas.auth import (
     UserRegisterIn,
 )
 from backend.app.schemas.common import UserRole
+from backend.app.schemas.org_config import OrgOnboardIn, OrgOnboardOut
 from backend.app.services.auth_service import AuthService
+from backend.app.services.org_config_service import OrgConfigService
 
 router = APIRouter(prefix="/auth", tags=["Auth & RBAC"])
 
@@ -180,16 +182,34 @@ def bootstrap_first_admin(
     return AuthService.bootstrap_first_admin(db, payload=payload)
 
 
+@router.post("/register-org", response_model=OrgOnboardOut, status_code=status.HTTP_201_CREATED)
+def register_organization(
+    payload: OrgOnboardIn,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_app_settings),
+) -> OrgOnboardOut:
+    """Onboard a brand-new isolated organization and its initial administrator account."""
+    if not settings.resolved_allow_public_registration:
+        raise AuthorizationError("Self-service organization onboarding is disabled in this environment.")
+    org_out, admin_user = OrgConfigService.onboard_organization(db, payload=payload)
+    return OrgOnboardOut(
+        organization=org_out,
+        admin_user_id=admin_user.id,
+        admin_email=admin_user.email,
+    )
+
+
 @router.post("/users", response_model=UserOut, status_code=status.HTTP_201_CREATED)
 def admin_create_user(
     payload: UserRegisterIn,
     db: Session = Depends(get_db),
     admin_user: User = Depends(require_roles(UserRole.ADMIN)),
 ) -> User:
-    """Provision an employee, reviewer, or administrator account (Admin only)."""
+    """Provision an employee, reviewer, or administrator account within the admin's organization."""
     return AuthService.create_user(
         db,
         payload=payload,
         allow_privileged_roles=True,
         actor_id=admin_user,
+        tenant_id=admin_user.tenant_id,
     )

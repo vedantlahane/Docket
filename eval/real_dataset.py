@@ -98,6 +98,9 @@ def run_capstone_real_benchmark(
             store = FaissPolicyVectorStore(index_path=tmp_path / "policies.index", dimension=384)
 
             with SessionLocal() as db:
+                from backend.app.config_engine.defaults import ensure_default_organization
+
+                ensure_default_organization(db)
                 admin = User(
                     id=uuid.uuid4(),
                     email="eval.admin@example.com",

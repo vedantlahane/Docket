@@ -47,6 +47,10 @@ class ClaimCreateIn(BaseModel):
     total_amount: Decimal = Field(..., ge=0)
     category: str = Field(..., min_length=1, max_length=64)
     description: str | None = Field(default=None, max_length=1000)
+    department: str | None = Field(default=None, max_length=80)
+    cost_center_code: str | None = Field(default=None, max_length=64)
+    metadata_json: dict[str, Any] = Field(default_factory=dict)
+    declarations_json: dict[str, Any] = Field(default_factory=dict)
     vendor_gstin: str | None = Field(default=None, max_length=18)
     buyer_gstin: str | None = Field(default=None, max_length=18)
     line_items: list[ClaimLineItemIn] = Field(default_factory=list)
@@ -108,6 +112,7 @@ class ClaimSummaryOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
+    tenant_id: UUID | None = None
     claim_number: str
     submitter_id: UUID
     status: ClaimStatus
@@ -129,6 +134,13 @@ class ClaimDetailOut(ClaimSummaryOut):
     subtotal: Decimal
     tax_amount: Decimal
     description: str | None
+    department: str | None = None
+    cost_center_code: str | None = None
+    config_version_id: UUID | None = None
+    config_version: int | None = None
+    metadata_json: dict[str, Any] = Field(default_factory=dict)
+    declarations_json: dict[str, Any] = Field(default_factory=dict)
+    approval_chain_snapshot: list[dict[str, Any]] = Field(default_factory=list)
     vendor_gstin: str | None = None
     buyer_gstin: str | None = None
     fingerprint: str | None

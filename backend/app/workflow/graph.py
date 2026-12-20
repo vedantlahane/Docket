@@ -115,6 +115,7 @@ class WorkflowRuntime:
 
 def _serialize_claim(claim: Claim) -> dict[str, Any]:
     return {
+        "tenant_id": str(claim.tenant_id),
         "claim_id": str(claim.id),
         "claim_number": claim.claim_number,
         "submitter_id": str(claim.submitter_id),
@@ -127,6 +128,11 @@ def _serialize_claim(claim: Claim) -> dict[str, Any]:
         "total_amount": f"{claim.total_amount:.2f}",
         "category": claim.category,
         "description": claim.description,
+        "department": claim.department,
+        "cost_center_code": claim.cost_center_code,
+        "config_version": claim.config_version,
+        "metadata_json": dict(claim.metadata_json or {}),
+        "declarations_json": dict(claim.declarations_json or {}),
         "vendor_gstin": claim.vendor_gstin,
         "buyer_gstin": claim.buyer_gstin,
         "document_checksums": [
@@ -139,6 +145,7 @@ def _serialize_claim(claim: Claim) -> dict[str, Any]:
             {
                 "document_id": str(doc.id),
                 "filename": doc.filename,
+                "document_type": doc.document_type.value if doc.document_type else "invoice",
                 "document_status": doc.document_status or "original",
                 "evidence": doc.document_status_evidence,
             }
@@ -367,6 +374,7 @@ class ClaimWorkflowOrchestrator:
                 with runtime.session_factory() as db:
                     cur_claim = db.get(Claim, claim_uuid)
                     cur_submitter_id = cur_claim.submitter_id if cur_claim else None
+                    cur_tenant_id = cur_claim.tenant_id if cur_claim else None
                     cur_docs = list(
                         db.scalars(select(ClaimDocument).where(ClaimDocument.claim_id == claim_uuid)).all()
                     )
@@ -375,18 +383,19 @@ class ClaimWorkflowOrchestrator:
                     }
                     if unique_checksums:
                         matched_checksums: set[str] = set()
-                        prior_rows = list(
-                            db.execute(
-                                select(ClaimDocument, Claim)
-                                .join(Claim, ClaimDocument.claim_id == Claim.id)
-                                .where(
-                                    Claim.id != claim_uuid,
-                                    Claim.status != ClaimStatus.REJECTED,
-                                    ClaimDocument.sha256_checksum.in_(list(unique_checksums)),
-                                )
-                                .order_by(Claim.created_at.asc())
-                            ).all()
+                        prior_stmt = (
+                            select(ClaimDocument, Claim)
+                            .join(Claim, ClaimDocument.claim_id == Claim.id)
+                            .where(
+                                Claim.id != claim_uuid,
+                                Claim.status != ClaimStatus.REJECTED,
+                                ClaimDocument.sha256_checksum.in_(list(unique_checksums)),
+                            )
+                            .order_by(Claim.created_at.asc())
                         )
+                        if cur_tenant_id is not None:
+                            prior_stmt = prior_stmt.where(Claim.tenant_id == cur_tenant_id)
+                        prior_rows = list(db.execute(prior_stmt).all())
                         seen_prior_claims: set[UUID] = set()
                         for prior_doc, prior_claim in prior_rows:
                             matched_checksums.add(prior_doc.sha256_checksum.strip().lower())

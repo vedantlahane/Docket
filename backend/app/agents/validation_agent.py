@@ -5,8 +5,10 @@ from __future__ import annotations
 from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any
+from uuid import UUID
 
 from dateutil import parser as date_parser
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.app.agents.tools import (
@@ -16,7 +18,12 @@ from backend.app.agents.tools import (
     compute_totals,
     lookup_rules,
 )
+from backend.app.config_engine.resolver import (
+    build_rule_eval_context,
+    compute_per_unit_multiplier,
+)
 from backend.app.core.config import Settings, get_settings
+from backend.app.db.models import ExpenseCategory, User
 from backend.app.schemas.common import AgentType, FindingSeverity
 from backend.app.utils.gst import (
     STATE_CODES,
@@ -195,8 +202,21 @@ def run_validation_agent(
             )
         )
 
-    # V1c: Category whitelist check
-    allowed_categories = {c.strip().lower() for c in cfg.allowed_categories}
+    # V1c: Category whitelist check (tenant-configured ExpenseCategory table takes precedence)
+    raw_tenant_id = claim_ctx.get("tenant_id")
+    tenant_id: UUID | None = UUID(str(raw_tenant_id)) if raw_tenant_id else None
+    tenant_cats: set[str] = set()
+    if tenant_id is not None:
+        tenant_cats = {
+            c.strip().lower()
+            for c in db.scalars(
+                select(ExpenseCategory.code).where(
+                    ExpenseCategory.tenant_id == tenant_id,
+                    ExpenseCategory.is_active.is_(True),
+                )
+            ).all()
+        }
+    allowed_categories = tenant_cats if tenant_cats else {c.strip().lower() for c in cfg.allowed_categories}
     if category and category not in allowed_categories:
         findings.append(
             _finding(
@@ -337,45 +357,146 @@ def run_validation_agent(
                 )
             )
 
-    # V4: Verified active policy rules on claim date (`as_of_date`)
+    # V4: Verified active policy rules on claim date (`as_of_date`), scoped by tenant & predicates
     if category and currency in supported_currencies:
+        metadata_fields = dict(claim_ctx.get("metadata_json") or {})
+        declarations_map = {str(k): bool(v) for k, v in (claim_ctx.get("declarations_json") or {}).items()}
+        attached_doc_types = [
+            str(dm.get("document_type") or "").strip().lower()
+            for dm in (claim_ctx.get("document_statuses") or [])
+            if isinstance(dm, dict) and dm.get("document_type")
+        ]
+        custom_doc_keys = metadata_fields.get("attached_doc_keys")
+        if isinstance(custom_doc_keys, list):
+            for dk in custom_doc_keys:
+                clean_dk = str(dk or "").strip().lower()
+                if clean_dk and clean_dk not in attached_doc_types:
+                    attached_doc_types.append(clean_dk)
+        employee_obj: User | None = None
+        if claim_ctx.get("submitter_id"):
+            try:
+                employee_obj = db.get(User, UUID(str(claim_ctx["submitter_id"])))
+            except ValueError:
+                employee_obj = None
+        eval_ctx = build_rule_eval_context(
+            employee=employee_obj,
+            category=category,
+            currency=currency,
+            total_amount=total,
+            expense_date=as_of_date,
+            vendor_gstin=claim_ctx.get("vendor_gstin"),
+            has_receipt=(documents_count > 0),
+            attached_doc_types=attached_doc_types,
+            fields=metadata_fields,
+            declarations=declarations_map,
+            db=db,
+        )
         rules_out = lookup_rules(
             db,
             LookupRulesIn(
+                tenant_id=tenant_id,
                 category=category,
                 as_of_date=as_of_date,
                 claim_currency=currency,
                 verified_only=True,
+                eval_context=eval_ctx,
             ),
         )
         for rule in rules_out.rules:
-            if rule.converted_max_amount is not None and total > rule.converted_max_amount:
-                findings.append(
-                    _finding(
-                        severity=FindingSeverity.VIOLATION,
-                        rule_code=rule.rule_code,
-                        source_field_key="total_amount",
-                        title=f"Amount exceeds policy rule '{rule.name}'",
-                        explanation=(
-                            f"Claim total {total:.2f} {currency} exceeds verified cap "
-                            f"{rule.converted_max_amount:.2f} {currency} "
-                            f"(rule {rule.rule_code}: {rule.max_amount:.2f} {rule.currency}, "
-                            f"effective {rule.effective_date.isoformat()}, FX rate {rule.fx_rate_used})."
-                        ),
-                        structured_output={
-                            "rule_id": str(rule.id),
-                            "rule_code": rule.rule_code,
-                            "claim_total": str(total),
-                            "claim_currency": currency,
-                            "rule_max_amount": str(rule.max_amount),
-                            "rule_currency": rule.currency,
-                            "converted_max_amount": str(rule.converted_max_amount),
-                            "fx_rate_used": str(rule.fx_rate_used),
-                            "approval_role_required": rule.approval_role_required.value,
-                            "effective_date": rule.effective_date.isoformat(),
-                        },
-                    )
+            if rule.converted_max_amount is not None:
+                multiplier = compute_per_unit_multiplier(rule.per_unit, metadata_fields)
+                effective_cap = (
+                    (rule.converted_max_amount * multiplier).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+                    if multiplier is not None
+                    else rule.converted_max_amount
                 )
+                unit_suffix = (
+                    f" ({rule.converted_max_amount:.2f} {currency} x {multiplier} {rule.per_unit})"
+                    if rule.per_unit and rule.per_unit != "total" and multiplier is not None
+                    else (f" ({rule.per_unit})" if rule.per_unit and rule.per_unit != "total" else "")
+                )
+                if total > effective_cap:
+                    findings.append(
+                        _finding(
+                            severity=FindingSeverity.VIOLATION,
+                            rule_code=rule.rule_code,
+                            source_field_key="total_amount",
+                            title=f"Amount exceeds policy rule '{rule.name}'",
+                            explanation=(
+                                f"Claim total {total:.2f} {currency} exceeds verified cap "
+                                f"{effective_cap:.2f} {currency}{unit_suffix} "
+                                f"(rule {rule.rule_code}: {rule.max_amount:.2f} {rule.currency}, "
+                                f"effective {rule.effective_date.isoformat()}, FX rate {rule.fx_rate_used})."
+                            ),
+                            structured_output={
+                                "rule_id": str(rule.id),
+                                "rule_code": rule.rule_code,
+                                "claim_total": str(total),
+                                "claim_currency": currency,
+                                "rule_max_amount": str(rule.max_amount),
+                                "rule_currency": rule.currency,
+                                "per_unit": rule.per_unit,
+                                "effective_cap": str(effective_cap),
+                                "converted_max_amount": str(rule.converted_max_amount),
+                                "fx_rate_used": str(rule.fx_rate_used),
+                                "approval_role_required": rule.approval_role_required.value,
+                                "effective_date": rule.effective_date.isoformat(),
+                            },
+                        )
+                    )
+
+            for req_field in rule.required_fields_json or []:
+                fval = metadata_fields.get(req_field)
+                if fval is None or (isinstance(fval, str) and not fval.strip()):
+                    findings.append(
+                        _finding(
+                            severity=FindingSeverity.WARNING,
+                            rule_code="MISSING_POLICY_REQUIRED_FIELD",
+                            source_field_key=req_field,
+                            title=f"Missing required field '{req_field}' ({rule.rule_code})",
+                            explanation=(
+                                f"Verified policy rule '{rule.name}' ({rule.rule_code}) requires "
+                                f"'{req_field}' to be provided."
+                            ),
+                            structured_output={"rule_code": rule.rule_code, "field_key": req_field},
+                        )
+                    )
+
+            for req_decl in rule.required_declarations_json or []:
+                if declarations_map.get(req_decl) is not True:
+                    findings.append(
+                        _finding(
+                            severity=FindingSeverity.WARNING,
+                            rule_code="MISSING_REQUIRED_DECLARATION",
+                            source_field_key=req_decl,
+                            title=f"Missing compliance declaration '{req_decl}' ({rule.rule_code})",
+                            explanation=(
+                                f"Verified policy rule '{rule.name}' ({rule.rule_code}) requires "
+                                f"explicit acknowledgement of '{req_decl}'."
+                            ),
+                            structured_output={"rule_code": rule.rule_code, "declaration_key": req_decl},
+                        )
+                    )
+
+            for req_doc in rule.required_doc_types_json or []:
+                if req_doc.strip().lower() not in attached_doc_types:
+                    findings.append(
+                        _finding(
+                            severity=FindingSeverity.WARNING,
+                            rule_code="MISSING_REQUIRED_SUPPORTING_DOC",
+                            source_field_key="total_amount",
+                            title=f"Missing required document '{req_doc}' ({rule.rule_code})",
+                            explanation=(
+                                f"Verified policy rule '{rule.name}' ({rule.rule_code}) requires "
+                                f"an attached '{req_doc}' document."
+                            ),
+                            structured_output={
+                                "rule_code": rule.rule_code,
+                                "required_doc_type": req_doc,
+                                "attached_doc_types": attached_doc_types,
+                            },
+                        )
+                    )
 
             if (
                 rule.converted_requires_receipt_over is not None

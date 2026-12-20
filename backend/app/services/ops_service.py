@@ -12,10 +12,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from backend.app.adapters.queue import QueueBackend
+from backend.app.config_engine.constants import DEFAULT_TENANT_ID
 from backend.app.core.config import Settings
 from backend.app.core.exceptions import ConflictError, NotFoundError
 from backend.app.db.base import ensure_utc, utcnow
-from backend.app.db.models import AgentRun, FailedJob, JobRecord, User
+from backend.app.db.models import AgentRun, Claim, FailedJob, JobRecord, User
 from backend.app.schemas.common import ActorType
 from backend.app.schemas.ops import (
     AgentMetricBucketOut,
@@ -62,6 +63,7 @@ class OpsService:
     def create_queued_job(
         db: Session,
         *,
+        tenant_id: UUID | None = None,
         job_id: UUID | None = None,
         job_type: JobType,
         target_id: str,
@@ -73,6 +75,7 @@ class OpsService:
         resolved_id = job_id or uuid.uuid4()
         row = JobRecord(
             id=resolved_id,
+            tenant_id=tenant_id or DEFAULT_TENANT_ID,
             job_type=job_type if job_type in _VALID_JOB_TYPES else "claim_processing",
             target_id=target_id,
             target_label=target_label[:120],
@@ -85,15 +88,14 @@ class OpsService:
         return row
 
     @staticmethod
-    def list_jobs(db: Session, *, limit: int = 100) -> JobsListCamelOut:
+    def list_jobs(db: Session, *, tenant_id: UUID | None = None, limit: int = 100) -> JobsListCamelOut:
         """Return recent background worker and DLQ job records sorted newest first."""
-        rows = list(
-            db.scalars(
-                select(JobRecord)
-                .order_by(JobRecord.updated_at.desc(), JobRecord.created_at.desc())
-                .limit(limit)
-            ).all()
+        stmt = (
+            select(JobRecord).order_by(JobRecord.updated_at.desc(), JobRecord.created_at.desc()).limit(limit)
         )
+        if tenant_id is not None:
+            stmt = stmt.where(JobRecord.tenant_id == tenant_id)
+        rows = list(db.scalars(stmt).all())
         return JobsListCamelOut(items=[job_to_camel(row) for row in rows])
 
     @staticmethod
@@ -107,7 +109,7 @@ class OpsService:
     ) -> JobCamelOut:
         """Reset a failed/retrying job, resolve open DLQ records, and re-enqueue work."""
         job = db.get(JobRecord, job_id)
-        if job is None:
+        if job is None or job.tenant_id != actor.tenant_id:
             raise NotFoundError(f"Job '{job_id}' not found.")
 
         if job.status not in {"failed", "retrying"}:
@@ -165,9 +167,12 @@ class OpsService:
         return job_to_camel(job)
 
     @staticmethod
-    def get_agent_metrics(db: Session) -> AgentMetricsSummaryOut:
+    def get_agent_metrics(db: Session, *, tenant_id: UUID | None = None) -> AgentMetricsSummaryOut:
         """Aggregate per-agent runtime telemetry, token consumption, errors, and cost from `AgentRun`."""
-        rows = list(db.scalars(select(AgentRun)).all())
+        stmt = select(AgentRun)
+        if tenant_id is not None:
+            stmt = stmt.join(Claim, AgentRun.claim_id == Claim.id).where(Claim.tenant_id == tenant_id)
+        rows = list(db.scalars(stmt).all())
         by_agent: dict[str, list[AgentRun]] = defaultdict(list)
         injected_excluded = 0
 

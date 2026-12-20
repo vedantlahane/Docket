@@ -61,6 +61,36 @@ _ADMIN_APPROVAL_PATTERN = re.compile(r"(?i)\b(?:admin|vp|vice president|executiv
 _MANAGER_APPROVAL_PATTERN = re.compile(
     r"(?i)\b(?:manager|dept_head|department\s+head|finance(?:\s+head)?)\s+approval\b"
 )
+_PER_UNIT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("per_night", re.compile(r"(?i)\b(?:per|a)\s+night\b|/night\b|\bnightly\b")),
+    ("per_day", re.compile(r"(?i)\b(?:per|a)\s+day\b|/day\b|\bdaily\b")),
+    ("per_person", re.compile(r"(?i)\b(?:per|a)\s+(?:person|attendee|guest|head|employee)\b|/person\b")),
+    ("per_km", re.compile(r"(?i)\b(?:per|a)\s+(?:km|kilometer|kilometre)\b|/km\b")),
+)
+_GRADE_CODE_PATTERN = re.compile(
+    r"\b(?:grade|band|level)\s+([A-Z]\d{1,2}|L\d{1,2}|E\d{1,2}|M\d{1,2})\b", re.I
+)
+
+
+def detect_per_unit(text: str) -> str | None:
+    """Detect structured spend-limit unit basis from policy prose."""
+    for unit, pattern in _PER_UNIT_PATTERNS:
+        if pattern.search(text):
+            return unit
+    return None
+
+
+def detect_grade_scope(text: str) -> list[str]:
+    """Detect explicit employee grade/level tokens mentioned in a policy sentence."""
+    matches = _GRADE_CODE_PATTERN.findall(text)
+    if not matches:
+        return []
+    seen: list[str] = []
+    for token in matches:
+        up = token.upper()
+        if up not in seen:
+            seen.append(up)
+    return seen
 
 
 @dataclass(frozen=True)
@@ -75,6 +105,11 @@ class ExtractedRuleCandidate:
     requires_receipt_over: Decimal | None
     approval_role_required: UserRole
     conditions_json: dict[str, Any] = field(default_factory=dict)
+    per_unit: str | None = None
+    scope_predicate: dict[str, Any] | None = None
+    source_excerpt: str | None = None
+    source_section: str | None = None
+    source_page: int | None = None
 
 
 def _parse_money(prefix: str | None, raw_number: str, suffix: str | None) -> tuple[Decimal | None, str]:
@@ -108,7 +143,7 @@ def extract_policy_rules(
 ) -> list[ExtractedRuleCandidate]:
     """Identify numeric spend limits, receipt thresholds, and approval roles from chunks."""
     short_policy = policy_id.hex[:6].upper()
-    merged_by_key: dict[tuple[str, str], dict[str, Any]] = {}
+    merged_by_key: dict[tuple[str, str, tuple[str, ...]], dict[str, Any]] = {}
 
     for chunk in chunks:
         section_fallback = _infer_category(chunk.section, default_category)
@@ -154,7 +189,18 @@ def extract_policy_rules(
                 else ("manager" if _MANAGER_APPROVAL_PATTERN.search(sentence) else "standard")
             )
 
-            key = (category, currency)
+            per_unit = detect_per_unit(sentence)
+            grades = detect_grade_scope(sentence)
+            scope_predicate: dict[str, Any] | None = None
+            if grades:
+                scope_predicate = (
+                    {"op": "eq", "field": "employee.grade", "value": grades[0]}
+                    if len(grades) == 1
+                    else {"op": "in", "field": "employee.grade", "value": grades}
+                )
+            excerpt = sentence[:320]
+
+            key = (category, currency, tuple(grades))
             entry = merged_by_key.get(key)
             if entry is None:
                 merged_by_key[key] = {
@@ -164,6 +210,9 @@ def extract_policy_rules(
                     "requires_receipt_over": requires_receipt_over,
                     "approval_role_required": approval_role,
                     "approval_tier": approval_tier,
+                    "per_unit": per_unit,
+                    "scope_predicate": scope_predicate,
+                    "source_excerpt": excerpt,
                     "section": chunk.section,
                     "page_number": chunk.page_number,
                 }
@@ -172,6 +221,11 @@ def extract_policy_rules(
                     entry["max_amount"] is None or max_amount < entry["max_amount"]
                 ):
                     entry["max_amount"] = max_amount
+                    entry["source_excerpt"] = excerpt
+                    if per_unit is not None:
+                        entry["per_unit"] = per_unit
+                elif entry["per_unit"] is None and per_unit is not None:
+                    entry["per_unit"] = per_unit
                 if requires_receipt_over is not None and (
                     entry["requires_receipt_over"] is None
                     or requires_receipt_over < entry["requires_receipt_over"]
@@ -194,6 +248,11 @@ def extract_policy_rules(
                 currency=entry["currency"],
                 requires_receipt_over=entry["requires_receipt_over"],
                 approval_role_required=entry["approval_role_required"],
+                per_unit=entry["per_unit"],
+                scope_predicate=entry["scope_predicate"],
+                source_excerpt=entry["source_excerpt"],
+                source_section=entry["section"],
+                source_page=entry["page_number"],
                 conditions_json={
                     "auto_extracted": True,
                     "source_section": entry["section"],

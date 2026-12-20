@@ -21,6 +21,7 @@ from backend.app.adapters.ocr import OcrAdapter
 from backend.app.adapters.storage import ObjectStorageBackend
 from backend.app.adapters.vector_store import FaissPolicyVectorStore
 from backend.app.agents.fx import STATIC_FX_VERSION, convert_currency
+from backend.app.config_engine.predicates import evaluate_predicate
 from backend.app.core.exceptions import TransientProcessingError
 from backend.app.core.logging import get_logger, redact_value
 from backend.app.db.base import utcnow
@@ -301,6 +302,8 @@ class LookupRulesIn(BaseModel):
     as_of_date: date
     claim_currency: str = "USD"
     verified_only: bool = True
+    tenant_id: UUID | None = None
+    eval_context: dict[str, Any] | None = None
 
 
 class ResolvedRuleOut(BaseModel):
@@ -309,6 +312,8 @@ class ResolvedRuleOut(BaseModel):
     name: str
     category: str
     currency: str
+    per_unit: str | None = None
+    priority: int = 100
     max_amount: Decimal | None
     converted_max_amount: Decimal | None
     requires_receipt_over: Decimal | None
@@ -316,6 +321,12 @@ class ResolvedRuleOut(BaseModel):
     fx_rate_used: Decimal
     approval_role_required: UserRole
     effective_date: date
+    scope_predicate: dict[str, Any] | None = None
+    required_fields_json: list[str] = Field(default_factory=list)
+    required_doc_types_json: list[str] = Field(default_factory=list)
+    required_declarations_json: list[str] = Field(default_factory=list)
+    source_chunk_id: UUID | None = None
+    source_excerpt: str | None = None
 
 
 class LookupRulesOut(BaseModel):
@@ -323,11 +334,12 @@ class LookupRulesOut(BaseModel):
 
 
 def lookup_rules(db: Session, payload: LookupRulesIn) -> LookupRulesOut:
-    """Look up verified active rules on `as_of_date` with static FX limit conversion."""
+    """Look up verified active rules on `as_of_date` scoped by tenant and optional predicate context."""
 
     def _query() -> LookupRulesOut:
         raw_rules = RuleService.lookup_active_rules(
             db,
+            tenant_id=payload.tenant_id,
             category=payload.category,
             as_of_date=payload.as_of_date,
             verified_only=payload.verified_only,
@@ -337,6 +349,7 @@ def lookup_rules(db: Session, payload: LookupRulesIn) -> LookupRulesOut:
             # fall back to the historical non-deleted rules that were effective on `as_of_date`.
             all_active_for_cat = RuleService.lookup_active_rules(
                 db,
+                tenant_id=payload.tenant_id,
                 category=payload.category,
                 as_of_date=None,
                 verified_only=payload.verified_only,
@@ -346,6 +359,7 @@ def lookup_rules(db: Session, payload: LookupRulesIn) -> LookupRulesOut:
             if has_newer_active:
                 hist_candidates = RuleService.lookup_active_rules(
                     db,
+                    tenant_id=payload.tenant_id,
                     category=payload.category,
                     as_of_date=payload.as_of_date,
                     verified_only=payload.verified_only,
@@ -360,6 +374,10 @@ def lookup_rules(db: Session, payload: LookupRulesIn) -> LookupRulesOut:
                     if cand.rule_code not in latest_by_code:
                         latest_by_code[cand.rule_code] = cand
                 raw_rules = list(latest_by_code.values())
+
+        if payload.eval_context is not None:
+            raw_rules = [r for r in raw_rules if evaluate_predicate(r.scope_predicate, payload.eval_context)]
+
         claim_ccy = payload.claim_currency.strip().upper()
         resolved: list[ResolvedRuleOut] = []
         for rule in raw_rules:
@@ -394,6 +412,8 @@ def lookup_rules(db: Session, payload: LookupRulesIn) -> LookupRulesOut:
                     name=rule.name,
                     category=rule.category,
                     currency=rule_ccy,
+                    per_unit=rule.per_unit,
+                    priority=rule.priority,
                     max_amount=rule.max_amount,
                     converted_max_amount=conv_max,
                     requires_receipt_over=rule.requires_receipt_over,
@@ -401,6 +421,12 @@ def lookup_rules(db: Session, payload: LookupRulesIn) -> LookupRulesOut:
                     fx_rate_used=rate,
                     approval_role_required=rule.approval_role_required,
                     effective_date=rule.effective_date,
+                    scope_predicate=rule.scope_predicate,
+                    required_fields_json=list(rule.required_fields_json or []),
+                    required_doc_types_json=list(rule.required_doc_types_json or []),
+                    required_declarations_json=list(rule.required_declarations_json or []),
+                    source_chunk_id=rule.source_chunk_id,
+                    source_excerpt=rule.source_excerpt,
                 )
             )
         return LookupRulesOut(rules=resolved)
@@ -443,6 +469,7 @@ class DuplicateCandidateOut(BaseModel):
 
 class SearchFingerprintsIn(BaseModel):
     claim_id: UUID
+    tenant_id: UUID | None = None
     submitter_id: UUID | None = None
     vendor_name: str | None = None
     invoice_number: str | None = None
@@ -520,17 +547,18 @@ def search_fingerprints(db: Session, payload: SearchFingerprintsIn) -> SearchFin
             invoice_number=inv_clean or None,
         )
 
-        candidates = list(
-            db.scalars(
-                select(Claim)
-                .where(
-                    Claim.id != payload.claim_id,
-                    Claim.status != ClaimStatus.REJECTED,
-                    Claim.created_at >= cutoff,
-                )
-                .options(selectinload(Claim.documents))
-            ).all()
+        cand_stmt = (
+            select(Claim)
+            .where(
+                Claim.id != payload.claim_id,
+                Claim.status != ClaimStatus.REJECTED,
+                Claim.created_at >= cutoff,
+            )
+            .options(selectinload(Claim.documents))
         )
+        if payload.tenant_id is not None:
+            cand_stmt = cand_stmt.where(Claim.tenant_id == payload.tenant_id)
+        candidates = list(db.scalars(cand_stmt).all())
         checksum_set = {c.strip().lower() for c in payload.document_checksums if c and c.strip()}
         dhash_set = {h.strip().lower() for h in payload.document_dhashes if h and h.strip()}
         if not checksum_set or not dhash_set:
@@ -737,6 +765,7 @@ def search_fingerprints(db: Session, payload: SearchFingerprintsIn) -> SearchFin
 # ---------------------------------------------------------------------------
 class RetrievePolicyIn(BaseModel):
     query: str = Field(..., min_length=2)
+    tenant_id: UUID | None = None
     category: str | None = None
     version: str | None = None
     effective_on: date | None = None
@@ -766,6 +795,7 @@ def retrieve_policy(
             db,
             payload=PolicySearchIn(
                 query=payload.query,
+                tenant_id=payload.tenant_id,
                 top_k=payload.top_k,
                 category=payload.category,
                 version=payload.version,

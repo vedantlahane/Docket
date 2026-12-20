@@ -18,6 +18,7 @@ class PolicyOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
+    tenant_id: UUID | None = None
     title: str
     category: str
     version: str
@@ -75,6 +76,7 @@ class PolicySearchIn(BaseModel):
     category: str | None = None
     version: str | None = None
     effective_on: date | None = None
+    tenant_id: UUID | None = None
 
 
 class PolicySearchHitOut(BaseModel):

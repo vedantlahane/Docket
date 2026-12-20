@@ -115,11 +115,15 @@ def install_audit_immutability_triggers(engine: Engine) -> None:
 
 
 def init_db(engine: Engine) -> None:
-    """Create all ORM tables if they do not exist and enforce audit immutability triggers."""
+    """Create all ORM tables if they do not exist, enforce audit triggers, and seed default org."""
     import backend.app.db.models  # noqa: F401
+    from backend.app.config_engine.defaults import ensure_default_organization
 
     Base.metadata.create_all(bind=engine)
     install_audit_immutability_triggers(engine)
+    with Session(bind=engine) as db:
+        ensure_default_organization(db)
+        db.commit()
 
 
 def yield_db_session(session_factory: sessionmaker[Session]) -> Generator[Session, None, None]:

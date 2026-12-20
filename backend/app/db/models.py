@@ -27,6 +27,7 @@ from sqlalchemy import (
 from sqlalchemy import Enum as SAEnum
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
+from backend.app.config_engine.constants import DEFAULT_TENANT_ID, GLOBAL_CATEGORY_SCOPE
 from backend.app.db.base import Base, UTCDateTime, utcnow
 from backend.app.schemas.common import (
     ActorType,
@@ -41,18 +42,52 @@ from backend.app.schemas.common import (
 )
 
 
+class Organization(Base):
+    """Multi-tenant organization record holding tenant-level settings and localization."""
+
+    __tablename__ = "organizations"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    slug: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    default_currency: Mapped[str] = mapped_column(String(3), nullable=False, default="INR")
+    country_code: Mapped[str] = mapped_column(String(2), nullable=False, default="IN")
+    tax_regime: Mapped[str] = mapped_column(String(32), nullable=False, default="india_gst")
+    settings_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        UTCDateTime(), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+
 class User(Base):
-    """Users and RBAC roles."""
+    """Users, tenant membership, employee attributes, and RBAC roles."""
 
     __tablename__ = "users"
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="RESTRICT"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
     email: Mapped[str] = mapped_column(String(255), unique=True, nullable=False, index=True)
     full_name: Mapped[str] = mapped_column(String(120), nullable=False)
     role: Mapped[UserRole] = mapped_column(
         SAEnum(UserRole, values_callable=lambda x: [e.value for e in x]),
         nullable=False,
         default=UserRole.EMPLOYEE,
+    )
+    department: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    grade: Mapped[str | None] = mapped_column(String(40), nullable=True)
+    location: Mapped[str | None] = mapped_column(String(120), nullable=True)
+    country_code: Mapped[str | None] = mapped_column(String(2), nullable=True)
+    cost_center_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    manager_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
@@ -129,6 +164,13 @@ class Claim(Base):
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="RESTRICT"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
     claim_number: Mapped[str] = mapped_column(String(32), unique=True, nullable=False, index=True)
     submitter_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("users.id"), nullable=False, index=True
@@ -154,6 +196,14 @@ class Claim(Base):
     category: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     department: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    cost_center_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    config_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("org_config_versions.id", ondelete="SET NULL"), nullable=True
+    )
+    config_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    declarations_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    approval_chain_snapshot: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
     vendor_gstin: Mapped[str | None] = mapped_column(String(15), nullable=True)
     buyer_gstin: Mapped[str | None] = mapped_column(String(15), nullable=True)
     fingerprint: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
@@ -486,6 +536,13 @@ class AuditEvent(Base):
     __tablename__ = "audit_events"
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="RESTRICT"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
     seq: Mapped[int] = mapped_column(BigInteger, unique=True, nullable=False, index=True)
     claim_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("claims.id", ondelete="RESTRICT"), nullable=True, index=True
@@ -511,9 +568,18 @@ class Policy(Base):
     """Policy document metadata stored in relational database."""
 
     __tablename__ = "policies"
-    __table_args__ = (UniqueConstraint("title", "version", name="uq_policy_title_version"),)
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "title", "version", name="uq_policy_tenant_title_version"),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="RESTRICT"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     category: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     version: Mapped[str] = mapped_column(String(32), nullable=False)
@@ -568,6 +634,13 @@ class PolicyChunk(Base):
     __tablename__ = "policy_chunks"
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="RESTRICT"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
     policy_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("policies.id", ondelete="CASCADE"), nullable=False, index=True
     )
@@ -582,18 +655,20 @@ class PolicyChunk(Base):
     content_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
     embedding_model: Mapped[str | None] = mapped_column(String(120), nullable=True)
     metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    scope_tags_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utcnow)
 
     policy: Mapped[Policy] = relationship(back_populates="chunks")
 
 
 class PolicyRule(Base):
-    """Structured numeric limits, receipt thresholds, and approval rules."""
+    """Structured numeric limits, receipt thresholds, conditional scopes, and approval rules."""
 
     __tablename__ = "policy_rules"
     __table_args__ = (
         Index(
             "uq_policy_rules_active_rule_code",
+            "tenant_id",
             "rule_code",
             unique=True,
             sqlite_where=text("is_active = 1"),
@@ -602,6 +677,13 @@ class PolicyRule(Base):
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="RESTRICT"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
     policy_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("policies.id", ondelete="SET NULL"), nullable=True, index=True
     )
@@ -610,6 +692,8 @@ class PolicyRule(Base):
     category: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     max_amount: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)
     currency: Mapped[str] = mapped_column(String(3), nullable=False, default="USD")
+    per_unit: Mapped[str | None] = mapped_column(String(24), nullable=True)
+    priority: Mapped[int] = mapped_column(Integer, nullable=False, default=100)
     requires_receipt_over: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)
     approval_role_required: Mapped[UserRole] = mapped_column(
         SAEnum(UserRole, values_callable=lambda x: [e.value for e in x]),
@@ -619,6 +703,14 @@ class PolicyRule(Base):
     effective_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
     is_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, index=True)
+    scope_predicate: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    required_fields_json: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    required_doc_types_json: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    required_declarations_json: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    source_chunk_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("policy_chunks.id", ondelete="SET NULL"), nullable=True
+    )
+    source_excerpt: Mapped[str | None] = mapped_column(Text, nullable=True)
     conditions_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utcnow)
 
@@ -631,6 +723,13 @@ class Notification(Base):
     __tablename__ = "notifications"
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="RESTRICT"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
     recipient_id: Mapped[uuid.UUID] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
@@ -651,6 +750,13 @@ class JobRecord(Base):
     __tablename__ = "jobs"
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="RESTRICT"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
     job_type: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     target_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     target_label: Mapped[str] = mapped_column(String(120), nullable=False)
@@ -676,6 +782,13 @@ class FailedJob(Base):
     __tablename__ = "failed_jobs"
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="RESTRICT"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
     job_id: Mapped[uuid.UUID | None] = mapped_column(
         Uuid(as_uuid=True), ForeignKey("jobs.id", ondelete="SET NULL"), nullable=True, index=True
     )
@@ -694,6 +807,13 @@ class EvaluationRun(Base):
     __tablename__ = "evaluation_runs"
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="RESTRICT"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
     dataset_name: Mapped[str] = mapped_column(String(120), nullable=False)
     dataset_version: Mapped[str] = mapped_column(String(64), nullable=False, default="v1")
     git_sha: Mapped[str | None] = mapped_column(String(64), nullable=True)
@@ -738,9 +858,377 @@ class FxRate(Base):
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
     base_currency: Mapped[str] = mapped_column(String(3), nullable=False)
     quote_currency: Mapped[str] = mapped_column(String(3), nullable=False)
     rate: Mapped[Decimal] = mapped_column(Numeric(14, 6), nullable=False)
     version: Mapped[str] = mapped_column(String(32), nullable=False, default="2026-Q4")
     effective_date: Mapped[date] = mapped_column(Date, nullable=False)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utcnow)
+
+
+class OrgConfigVersion(Base):
+    """Immutable versioned snapshots of a tenant's categories, fields, and approval policies."""
+
+    __tablename__ = "org_config_versions"
+    __table_args__ = (UniqueConstraint("tenant_id", "version", name="uq_org_config_versions_tenant_ver"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="draft", index=True)
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    schema_snapshot_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    published_by: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    published_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utcnow)
+
+
+class ExpenseCategory(Base):
+    """Tenant-configurable expense category taxonomy with optional semantic archetype."""
+
+    __tablename__ = "expense_categories"
+    __table_args__ = (UniqueConstraint("tenant_id", "code", name="uq_expense_categories_tenant_code"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    code: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    label: Mapped[str] = mapped_column(String(120), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    canonical_archetype: Mapped[str] = mapped_column(String(32), nullable=False, default="generic")
+    aliases_json: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    display_order: Mapped[int] = mapped_column(Integer, nullable=False, default=100)
+    requires_receipt_default: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        UTCDateTime(), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+
+class FieldDefinition(Base):
+    """Tenant-defined fields, compliance declarations, and required attachment specs."""
+
+    __tablename__ = "field_definitions"
+    __table_args__ = (
+        UniqueConstraint(
+            "tenant_id",
+            "category_code",
+            "field_key",
+            name="uq_field_definitions_tenant_cat_key",
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    category_code: Mapped[str] = mapped_column(
+        String(64), nullable=False, default=GLOBAL_CATEGORY_SCOPE, index=True
+    )
+    field_key: Mapped[str] = mapped_column(String(64), nullable=False)
+    kind: Mapped[str] = mapped_column(String(24), nullable=False, default="field")
+    label: Mapped[str] = mapped_column(String(160), nullable=False)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    field_type: Mapped[str] = mapped_column(String(32), nullable=False, default="text")
+    widget_hint: Mapped[str] = mapped_column(String(32), nullable=False, default="input")
+    options_json: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
+    lookup_source: Mapped[str | None] = mapped_column(String(48), nullable=True)
+    is_required: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    visible_when: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    required_when: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    validation_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    extraction_hint: Mapped[str | None] = mapped_column(Text, nullable=True)
+    prompt_hint: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source_chunk_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("policy_chunks.id", ondelete="SET NULL"), nullable=True
+    )
+    source_rule_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    display_order: Mapped[int] = mapped_column(Integer, nullable=False, default=100)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        UTCDateTime(), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+
+class MasterDataItem(Base):
+    """Tenant-scoped reference lookup values (cost centers, project codes, city tiers, grades)."""
+
+    __tablename__ = "master_data_items"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "data_type", "code", name="uq_master_data_tenant_type_code"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    data_type: Mapped[str] = mapped_column(String(48), nullable=False, index=True)
+    code: Mapped[str] = mapped_column(String(64), nullable=False)
+    label: Mapped[str] = mapped_column(String(200), nullable=False)
+    attributes_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        UTCDateTime(), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+
+class ApprovalPolicy(Base):
+    """Declarative tenant approval-chain metadata layered atop Docket's deterministic router."""
+
+    __tablename__ = "approval_policies"
+    __table_args__ = (UniqueConstraint("tenant_id", "code", name="uq_approval_policies_tenant_code"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    code: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(200), nullable=False)
+    priority: Mapped[int] = mapped_column(Integer, nullable=False, default=100)
+    when_predicate: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    steps_json: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        UTCDateTime(), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+
+class ClaimDraft(Base):
+    """Mutable conversational/form expense claim draft kept separate from immutable claims."""
+
+    __tablename__ = "claim_drafts"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('active','submitted','discarded')",
+            name="ck_claim_drafts_valid_status",
+        ),
+        CheckConstraint("length(currency) = 3", name="ck_claim_drafts_currency_len"),
+        Index("ix_claim_drafts_tenant_owner_status", "tenant_id", "owner_id", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="RESTRICT"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
+    owner_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="active", index=True)
+    category: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False, default="INR")
+    vendor_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    invoice_number: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    invoice_date: Mapped[date | None] = mapped_column(Date, nullable=True)
+    subtotal: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)
+    tax_amount: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)
+    total_amount: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    department: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    cost_center_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    vendor_gstin: Mapped[str | None] = mapped_column(String(15), nullable=True)
+    buyer_gstin: Mapped[str | None] = mapped_column(String(15), nullable=True)
+    line_items_json: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
+    metadata_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    declarations_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    field_provenance_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    discrepancies_json: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
+    duplicate_warnings_json: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
+    config_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("org_config_versions.id", ondelete="SET NULL"), nullable=True
+    )
+    config_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    submitted_claim_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("claims.id", ondelete="SET NULL"), nullable=True
+    )
+    expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True, index=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        UTCDateTime(), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+    documents: Mapped[list[ClaimDraftDocument]] = relationship(
+        back_populates="draft", cascade="all, delete-orphan"
+    )
+    messages: Mapped[list[IntakeMessage]] = relationship(back_populates="draft", cascade="all, delete-orphan")
+
+
+class ClaimDraftDocument(Base):
+    """Pre-submit receipt/supporting documents attached to a ClaimDraft with OCR metadata."""
+
+    __tablename__ = "claim_draft_documents"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    draft_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("claim_drafts.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="RESTRICT"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
+    filename: Mapped[str] = mapped_column(String(255), nullable=False)
+    content_type: Mapped[str] = mapped_column(String(120), nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    sha256_checksum: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    image_dhash: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    document_type: Mapped[str] = mapped_column(String(48), nullable=False, default="invoice")
+    document_status: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    document_status_evidence: Mapped[str | None] = mapped_column(Text, nullable=True)
+    storage_key: Mapped[str] = mapped_column(String(512), unique=True, nullable=False)
+    ocr_engine: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    ocr_confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
+    ocr_payload_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    ocr_warnings_json: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utcnow)
+
+    draft: Mapped[ClaimDraft] = relationship(back_populates="documents")
+
+
+class IntakeMessage(Base):
+    """Turn-by-turn conversational intake messages, inline widget specs, and verified citations."""
+
+    __tablename__ = "intake_messages"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    draft_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("claim_drafts.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    role: Mapped[str] = mapped_column(String(20), nullable=False)
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    widgets_json: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
+    citations_json: Mapped[list[dict[str, Any]]] = mapped_column(JSON, nullable=False, default=list)
+    extracted_patch_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utcnow)
+
+    draft: Mapped[ClaimDraft] = relationship(back_populates="messages")
+
+
+class ConfigProposal(Base):
+    """Staged AI/deterministic policy-to-config compilation awaiting human admin review."""
+
+    __tablename__ = "config_proposals"
+    __table_args__ = (
+        CheckConstraint(
+            "status IN ('draft','partially_published','published','rejected')",
+            name="ck_config_proposals_valid_status",
+        ),
+        Index("ix_config_proposals_tenant_status", "tenant_id", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="RESTRICT"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
+    policy_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("policies.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    policy_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    base_config_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("org_config_versions.id", ondelete="SET NULL"), nullable=True
+    )
+    base_config_version: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="draft", index=True)
+    compiler_engine: Mapped[str] = mapped_column(String(32), nullable=False, default="deterministic")
+    source_chunk_hashes_json: Mapped[dict[str, str]] = mapped_column(JSON, nullable=False, default=dict)
+    diff_summary_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    warnings_json: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    created_by: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    reviewed_by: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL"), nullable=True
+    )
+    reviewed_at: Mapped[datetime | None] = mapped_column(UTCDateTime(), nullable=True)
+    published_config_version_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("org_config_versions.id", ondelete="SET NULL"), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        UTCDateTime(), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+    items: Mapped[list[ConfigProposalItem]] = relationship(
+        back_populates="proposal", cascade="all, delete-orphan"
+    )
+
+
+class ConfigProposalItem(Base):
+    """Individual extracted config change (category/field/declaration/attachment/rule/approval)."""
+
+    __tablename__ = "config_proposal_items"
+    __table_args__ = (
+        CheckConstraint(
+            "item_type IN ('category','field','declaration','attachment','rule','approval_policy')",
+            name="ck_config_proposal_items_valid_type",
+        ),
+        CheckConstraint(
+            "operation IN ('create','update','unchanged','conflict')",
+            name="ck_config_proposal_items_valid_op",
+        ),
+        CheckConstraint(
+            "status IN ('pending','approved','rejected','published')",
+            name="ck_config_proposal_items_valid_status",
+        ),
+        Index("ix_config_proposal_items_proposal_status", "proposal_id", "status"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    proposal_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("config_proposals.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    tenant_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid(as_uuid=True),
+        ForeignKey("organizations.id", ondelete="RESTRICT"),
+        nullable=False,
+        default=DEFAULT_TENANT_ID,
+        index=True,
+    )
+    item_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    operation: Mapped[str] = mapped_column(String(24), nullable=False, default="create")
+    target_key: Mapped[str] = mapped_column(String(160), nullable=False)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    proposed_payload_json: Mapped[dict[str, Any]] = mapped_column(JSON, nullable=False, default=dict)
+    existing_payload_json: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    source_chunk_id: Mapped[uuid.UUID | None] = mapped_column(
+        Uuid(as_uuid=True), ForeignKey("policy_chunks.id", ondelete="SET NULL"), nullable=True
+    )
+    source_section: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    source_page: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    source_excerpt: Mapped[str | None] = mapped_column(Text, nullable=True)
+    citation_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    confidence: Mapped[float] = mapped_column(Float, nullable=False, default=0.8)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="pending", index=True)
+    reviewer_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    published_entity_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime(), nullable=False, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(
+        UTCDateTime(), nullable=False, default=utcnow, onupdate=utcnow
+    )
+
+    proposal: Mapped[ConfigProposal] = relationship(back_populates="items")

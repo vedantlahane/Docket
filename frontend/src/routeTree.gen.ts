@@ -14,6 +14,7 @@ import { Route as InboxRouteImport } from './routes/inbox'
 import { Route as InsightsRouteImport } from './routes/insights'
 import { Route as LogRouteImport } from './routes/log'
 import { Route as LoginRouteImport } from './routes/login'
+import { Route as OrgConfigRouteImport } from './routes/org-config'
 import { Route as PoliciesRouteImport } from './routes/policies'
 import { Route as QueueRouteImport } from './routes/queue'
 import { Route as SubmitRouteImport } from './routes/submit'
@@ -48,6 +49,11 @@ const LogRoute = LogRouteImport.update({
 const LoginRoute = LoginRouteImport.update({
   id: '/login',
   path: '/login',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const OrgConfigRoute = OrgConfigRouteImport.update({
+  id: '/org-config',
+  path: '/org-config',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PoliciesRoute = PoliciesRouteImport.update({
@@ -107,6 +113,7 @@ export interface FileRoutesByFullPath {
   '/insights': typeof InsightsRoute
   '/log': typeof LogRoute
   '/login': typeof LoginRoute
+  '/org-config': typeof OrgConfigRoute
   '/policies': typeof PoliciesRoute
   '/queue': typeof QueueRoute
   '/submit': typeof SubmitRoute
@@ -124,6 +131,7 @@ export interface FileRoutesByTo {
   '/insights': typeof InsightsRoute
   '/log': typeof LogRoute
   '/login': typeof LoginRoute
+  '/org-config': typeof OrgConfigRoute
   '/policies': typeof PoliciesRoute
   '/queue': typeof QueueRoute
   '/submit': typeof SubmitRoute
@@ -142,6 +150,7 @@ export interface FileRoutesById {
   '/insights': typeof InsightsRoute
   '/log': typeof LogRoute
   '/login': typeof LoginRoute
+  '/org-config': typeof OrgConfigRoute
   '/policies': typeof PoliciesRoute
   '/queue': typeof QueueRoute
   '/submit': typeof SubmitRoute
@@ -161,6 +170,7 @@ export interface FileRouteTypes {
     | '/insights'
     | '/log'
     | '/login'
+    | '/org-config'
     | '/policies'
     | '/queue'
     | '/submit'
@@ -178,6 +188,7 @@ export interface FileRouteTypes {
     | '/insights'
     | '/log'
     | '/login'
+    | '/org-config'
     | '/policies'
     | '/queue'
     | '/submit'
@@ -195,6 +206,7 @@ export interface FileRouteTypes {
     | '/insights'
     | '/log'
     | '/login'
+    | '/org-config'
     | '/policies'
     | '/queue'
     | '/submit'
@@ -213,6 +225,7 @@ export interface RootRouteChildren {
   InsightsRoute: typeof InsightsRoute
   LogRoute: typeof LogRoute
   LoginRoute: typeof LoginRoute
+  OrgConfigRoute: typeof OrgConfigRoute
   PoliciesRoute: typeof PoliciesRoute
   QueueRoute: typeof QueueRoute
   SubmitRoute: typeof SubmitRoute
@@ -260,6 +273,13 @@ declare module '@tanstack/react-router' {
       path: '/login'
       fullPath: '/login'
       preLoaderRoute: typeof LoginRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/org-config': {
+      id: '/org-config'
+      path: '/org-config'
+      fullPath: '/org-config'
+      preLoaderRoute: typeof OrgConfigRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/policies': {
@@ -341,6 +361,7 @@ const rootRouteChildren: RootRouteChildren = {
   InsightsRoute: InsightsRoute,
   LogRoute: LogRoute,
   LoginRoute: LoginRoute,
+  OrgConfigRoute: OrgConfigRoute,
   PoliciesRoute: PoliciesRoute,
   QueueRoute: QueueRoute,
   SubmitRoute: SubmitRoute,

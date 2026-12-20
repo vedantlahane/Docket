@@ -219,6 +219,7 @@ class ReviewService:
     def list_review_queue(
         db: Session,
         *,
+        tenant_id: UUID | None = None,
         status: ClaimStatus | None = None,
         limit: int = 20,
         offset: int = 0,
@@ -227,6 +228,10 @@ class ReviewService:
         """Fetch claims awaiting human review or manual correction."""
         base_stmt = select(Claim)
         count_stmt = select(func.count(Claim.id))
+
+        if tenant_id is not None:
+            base_stmt = base_stmt.where(Claim.tenant_id == tenant_id)
+            count_stmt = count_stmt.where(Claim.tenant_id == tenant_id)
 
         if status is not None:
             base_stmt = base_stmt.where(Claim.status == status)
@@ -275,6 +280,8 @@ class ReviewService:
         claim = db.get(Claim, claim_id)
         if claim is None:
             raise NotFoundError(f"Claim '{claim_id}' not found.")
+        if claim.tenant_id != reviewer.tenant_id:
+            raise AuthorizationError("Cannot review a claim belonging to another organization.")
 
         raw_req_id = payload.client_request_id or idempotency_key
         clean_req_id = raw_req_id.strip() if raw_req_id and raw_req_id.strip() else None
@@ -429,6 +436,8 @@ class ReviewService:
             claim = found_claims.get(cid)
             if claim is None:
                 raise NotFoundError(f"Claim '{cid}' not found.")
+            if claim.tenant_id != reviewer.tenant_id:
+                raise AuthorizationError("Cannot batch approve claims belonging to another organization.")
             if claim.status != ClaimStatus.COMPLIANT:
                 raise InvalidStateTransitionError(
                     f"Claim '{claim.claim_number}' has status '{claim.status.value}'; "
@@ -537,6 +546,8 @@ class ReviewService:
         claim = ClaimService._load_claim_detail(db, claim_id)
         if claim is None:
             raise NotFoundError(f"Claim '{claim_id}' not found.")
+        if claim.tenant_id != actor.tenant_id:
+            raise AuthorizationError("You are not authorized to reply to this claim's clarification.")
 
         is_privileged = actor.role in {UserRole.REVIEWER, UserRole.ADMIN}
         is_owner = claim.submitter_id == actor.id
@@ -692,6 +703,8 @@ class ReviewService:
         claim = db.get(Claim, claim_id)
         if claim is None:
             raise NotFoundError(f"Claim '{claim_id}' not found.")
+        if claim.tenant_id != actor.tenant_id:
+            raise AuthorizationError("You are not authorized to correct this claim.")
 
         is_privileged = actor.role in {UserRole.REVIEWER, UserRole.ADMIN}
         is_owner = claim.submitter_id == actor.id

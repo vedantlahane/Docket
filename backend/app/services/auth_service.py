@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 from datetime import timedelta
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
+from backend.app.config_engine.constants import DEFAULT_TENANT_ID
+from backend.app.config_engine.defaults import ensure_default_organization
 from backend.app.core.config import Settings
 from backend.app.core.exceptions import (
     AccountLockedError,
@@ -24,7 +26,7 @@ from backend.app.core.security import (
     verify_password,
 )
 from backend.app.db.base import ensure_utc, utcnow
-from backend.app.db.models import RefreshToken, User
+from backend.app.db.models import Organization, RefreshToken, User
 from backend.app.schemas.auth import (
     BootstrapStatusOut,
     TokenOut,
@@ -46,8 +48,9 @@ class AuthService:
         payload: UserRegisterIn,
         allow_privileged_roles: bool = False,
         actor_id: User | None = None,
+        tenant_id: UUID | None = None,
     ) -> User:
-        """Create a new user account, enforcing RBAC on privileged role assignment."""
+        """Create a new user account, enforcing RBAC and tenant membership."""
         if not allow_privileged_roles and payload.role != UserRole.EMPLOYEE:
             raise AuthorizationError("Self-registration is restricted to the 'employee' role.")
 
@@ -56,7 +59,16 @@ class AuthService:
         if existing is not None:
             raise ConflictError(f"A user with email '{normalized_email}' already exists.")
 
+        resolved_tenant_id = tenant_id or (actor_id.tenant_id if actor_id is not None else DEFAULT_TENANT_ID)
+        if resolved_tenant_id == DEFAULT_TENANT_ID:
+            ensure_default_organization(db)
+        else:
+            org = db.get(Organization, resolved_tenant_id)
+            if org is None or not org.is_active:
+                raise AuthorizationError("Target organization does not exist or is inactive.")
+
         user = User(
+            tenant_id=resolved_tenant_id,
             email=normalized_email,
             full_name=payload.full_name.strip(),
             role=payload.role,
@@ -68,6 +80,7 @@ class AuthService:
 
         AuditService.record_event(
             db,
+            tenant_id=resolved_tenant_id,
             event_type="user.created",
             actor_type=ActorType.USER if actor_id else ActorType.SYSTEM,
             actor_id=actor_id.id if actor_id else user.id,
@@ -84,6 +97,7 @@ class AuthService:
             role=user.role.value,
             secret_key=settings.secret_key,
             expires_minutes=settings.access_token_expire_minutes,
+            extra_claims={"tenant_id": str(user.tenant_id)},
         )
         return TokenOut(
             access_token=token,
@@ -117,6 +131,7 @@ class AuthService:
                     user.locked_until = now + timedelta(seconds=settings.login_lockout_seconds)
                 AuditService.record_event(
                     db,
+                    tenant_id=user.tenant_id,
                     event_type="auth.login_failed",
                     actor_type=ActorType.USER,
                     actor_id=user.id,
@@ -180,6 +195,7 @@ class AuthService:
             )
             AuditService.record_event(
                 db,
+                tenant_id=row.user.tenant_id if row.user is not None else DEFAULT_TENANT_ID,
                 event_type="auth.refresh_reuse_detected",
                 actor_type=ActorType.USER,
                 actor_id=row.user_id,
@@ -230,6 +246,7 @@ class AuthService:
         )
         AuditService.record_event(
             db,
+            tenant_id=row.user.tenant_id if row.user is not None else DEFAULT_TENANT_ID,
             event_type="auth.logout",
             actor_type=ActorType.USER,
             actor_id=row.user_id,
@@ -238,9 +255,12 @@ class AuthService:
         db.commit()
 
     @staticmethod
-    def has_admin(db: Session) -> bool:
-        """Return whether at least one administrator account exists."""
-        admin_count = int(db.scalar(select(func.count(User.id)).where(User.role == UserRole.ADMIN)) or 0)
+    def has_admin(db: Session, *, tenant_id: UUID | None = None) -> bool:
+        """Return whether at least one administrator account exists (optionally within a tenant)."""
+        stmt = select(func.count(User.id)).where(User.role == UserRole.ADMIN)
+        if tenant_id is not None:
+            stmt = stmt.where(User.tenant_id == tenant_id)
+        admin_count = int(db.scalar(stmt) or 0)
         return admin_count > 0
 
     @classmethod

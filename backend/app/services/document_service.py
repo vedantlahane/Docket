@@ -34,6 +34,8 @@ class DocumentService:
         settings: Settings,
     ) -> ClaimDocument:
         """Validate, store, and record a document attached to an expense claim."""
+        if claim.tenant_id != actor.tenant_id:
+            raise AuthorizationError("Cannot upload documents to a claim in another organization.")
         if claim.submitter_id != actor.id and actor.role != UserRole.ADMIN:
             raise AuthorizationError("Only the claim submitter or an admin may upload documents.")
 
@@ -47,7 +49,7 @@ class DocumentService:
         image_dhash = compute_image_dhash(data, safe_name)
 
         doc_id = uuid.uuid4()
-        storage_key = f"claims/{claim.id}/{doc_id}_{safe_name}"
+        storage_key = f"tenants/{claim.tenant_id}/claims/{claim.id}/{doc_id}_{safe_name}"
         canonical_key = storage.put_object(storage_key, data, content_type=resolved_type)
 
         document = ClaimDocument(
@@ -98,6 +100,8 @@ class DocumentService:
         if claim is None:
             raise NotFoundError(f"Claim '{document.claim_id}' not found.")
 
+        if claim.tenant_id != actor.tenant_id:
+            raise AuthorizationError("You do not have permission to access this document.")
         if claim.submitter_id != actor.id and actor.role not in {UserRole.REVIEWER, UserRole.ADMIN}:
             raise AuthorizationError("You do not have permission to access this document.")
 
@@ -114,6 +118,8 @@ class DocumentService:
         storage: ObjectStorageBackend,
     ) -> None:
         """Delete an uploaded attachment from a claim prior to final decision."""
+        if claim.tenant_id != actor.tenant_id:
+            raise AuthorizationError("Cannot remove documents from a claim in another organization.")
         if claim.submitter_id != actor.id and actor.role != UserRole.ADMIN:
             raise AuthorizationError("Only the claim submitter or an admin may remove documents.")
         if claim.status not in {

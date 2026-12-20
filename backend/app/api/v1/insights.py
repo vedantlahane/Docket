@@ -23,10 +23,10 @@ router = APIRouter(prefix="/insights", tags=["Insights & Evaluation"])
 @router.get("", response_model=InsightsSnapshotCamelOut)
 def get_insights_snapshot(
     db: Session = Depends(get_db),
-    _actor: User = Depends(require_roles(UserRole.REVIEWER, UserRole.ADMIN)),
+    actor: User = Depends(require_roles(UserRole.REVIEWER, UserRole.ADMIN)),
 ) -> InsightsSnapshotCamelOut:
     """Return live audit KPIs, flagged-rate time series, and latest evaluation snapshot (Reviewer/Admin)."""
-    return InsightsService.get_snapshot(db)
+    return InsightsService.get_snapshot(db, tenant_id=actor.tenant_id)
 
 
 @router.post("/evaluations/run", response_model=EvalRunCamelOut)

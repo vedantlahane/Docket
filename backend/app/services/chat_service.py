@@ -575,6 +575,7 @@ class ChatService:
             lookup_rules(
                 db,
                 LookupRulesIn(
+                    tenant_id=claim.tenant_id,
                     category=claim.category,
                     as_of_date=claim_date,
                     claim_currency=claim.currency,
@@ -592,6 +593,7 @@ class ChatService:
             vector_store=vector_store,
             payload=RetrievePolicyIn(
                 query=search_query,
+                tenant_id=claim.tenant_id,
                 category=None,
                 effective_on=claim_date,
                 top_k=5,
@@ -606,6 +608,7 @@ class ChatService:
                 vector_store=vector_store,
                 payload=RetrievePolicyIn(
                     query=search_query,
+                    tenant_id=claim.tenant_id,
                     category=claim.category,
                     effective_on=claim_date,
                     top_k=3,

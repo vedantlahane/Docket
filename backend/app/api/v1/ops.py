@@ -29,10 +29,10 @@ router = APIRouter(prefix="/ops", tags=["Ops & Chaos"])
 def list_ops_jobs(
     limit: int = Query(default=100, ge=1, le=500),
     db: Session = Depends(get_db),
-    _admin: User = Depends(require_roles(UserRole.ADMIN)),
+    admin: User = Depends(require_roles(UserRole.ADMIN)),
 ) -> JobsListCamelOut:
     """List recent worker and DLQ jobs sorted newest first (Admin only)."""
-    return OpsService.list_jobs(db, limit=limit)
+    return OpsService.list_jobs(db, tenant_id=admin.tenant_id, limit=limit)
 
 
 @router.post("/jobs/{job_id}/retry", response_model=JobCamelOut)
@@ -84,7 +84,7 @@ def update_failure_simulation(
 @router.get("/agent-metrics", response_model=AgentMetricsSummaryOut)
 def get_agent_metrics(
     db: Session = Depends(get_db),
-    _admin: User = Depends(require_roles(UserRole.ADMIN)),
+    admin: User = Depends(require_roles(UserRole.ADMIN)),
 ) -> AgentMetricsSummaryOut:
     """Aggregate per-agent latency, retries, errors, token usage, and INR spend (Admin only)."""
-    return OpsService.get_agent_metrics(db)
+    return OpsService.get_agent_metrics(db, tenant_id=admin.tenant_id)

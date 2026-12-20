@@ -32,9 +32,16 @@ class UserOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: UUID
+    tenant_id: UUID | None = None
     email: str
     full_name: str
     role: UserRole
+    department: str | None = None
+    grade: str | None = None
+    location: str | None = None
+    country_code: str | None = None
+    cost_center_code: str | None = None
+    manager_id: UUID | None = None
     is_active: bool
     created_at: datetime
 

@@ -40,11 +40,12 @@ def list_review_queue(
     offset: int = Query(default=0, ge=0),
     cursor: str | None = Query(default=None),
     db: Session = Depends(get_db),
-    _reviewer: User = Depends(require_roles(UserRole.REVIEWER, UserRole.ADMIN)),
+    reviewer: User = Depends(require_roles(UserRole.REVIEWER, UserRole.ADMIN)),
 ) -> ReviewQueueListOut:
     """Fetch claims pending Finance Reviewer action or manual data correction."""
     items, total, next_cursor = ReviewService.list_review_queue(
         db,
+        tenant_id=reviewer.tenant_id,
         status=status_filter,
         limit=limit,
         offset=offset,

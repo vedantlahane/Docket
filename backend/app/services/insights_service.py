@@ -12,6 +12,7 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from backend.app.config_engine.constants import DEFAULT_TENANT_ID
 from backend.app.db.base import ensure_utc, utcnow
 from backend.app.db.models import (
     AgentFinding,
@@ -72,32 +73,46 @@ class InsightsService:
     """Computes live audit KPIs (excluding injected chaos traces) and executes evaluations."""
 
     @staticmethod
-    def get_snapshot(db: Session) -> InsightsSnapshotCamelOut:
+    def get_snapshot(db: Session, *, tenant_id: UUID | None = None) -> InsightsSnapshotCamelOut:
         """Return live audit metrics, daily flagged time series, and latest evaluation run."""
-        all_claims = list(db.scalars(select(Claim).order_by(Claim.created_at.asc())).all())
+        claim_stmt = select(Claim).order_by(Claim.created_at.asc())
+        if tenant_id is not None:
+            claim_stmt = claim_stmt.where(Claim.tenant_id == tenant_id)
+        all_claims = list(db.scalars(claim_stmt).all())
+        claim_ids_set = {c.id for c in all_claims}
         audited_claims = [c for c in all_claims if c.status != ClaimStatus.SUBMITTED]
         claims_audited = len(audited_claims)
         flagged_count = sum(1 for c in audited_claims if c.status in _FLAGGED_STATUSES)
         flagged_rate = _clamp_rate(flagged_count / claims_audited) if claims_audited > 0 else 0.0
 
         # Duplicates caught (unique claim IDs flagged via DuplicateMatch or duplicate AgentFinding)
-        dup_claim_ids: set[UUID] = set(db.scalars(select(DuplicateMatch.claim_id)).all())
-        dup_finding_ids = db.scalars(
-            select(AgentFinding.claim_id).where(
+        if tenant_id is not None and not claim_ids_set:
+            dup_claim_ids: set[UUID] = set()
+        else:
+            dup_match_stmt = select(DuplicateMatch.claim_id)
+            dup_find_stmt = select(AgentFinding.claim_id).where(
                 AgentFinding.rule_code.in_(["EXACT_DUPLICATE_CLAIM", "FUZZY_DUPLICATE_CANDIDATE"])
             )
-        ).all()
-        dup_claim_ids.update(dup_finding_ids)
+            if tenant_id is not None:
+                dup_match_stmt = dup_match_stmt.where(DuplicateMatch.claim_id.in_(claim_ids_set))
+                dup_find_stmt = dup_find_stmt.where(AgentFinding.claim_id.in_(claim_ids_set))
+            dup_claim_ids = set(db.scalars(dup_match_stmt).all())
+            dup_claim_ids.update(db.scalars(dup_find_stmt).all())
         duplicates_caught = len(dup_claim_ids)
 
         # Human agreement with AI route on terminal Approve/Reject decisions
-        decisions = list(
-            db.scalars(
-                select(ReviewDecision)
-                .where(ReviewDecision.action.in_([ReviewAction.APPROVE, ReviewAction.REJECT]))
-                .order_by(ReviewDecision.created_at.desc())
-            ).all()
+        dec_stmt = (
+            select(ReviewDecision)
+            .where(ReviewDecision.action.in_([ReviewAction.APPROVE, ReviewAction.REJECT]))
+            .order_by(ReviewDecision.created_at.desc())
         )
+        if tenant_id is not None:
+            dec_stmt = (
+                dec_stmt.where(ReviewDecision.claim_id.in_(claim_ids_set))
+                if claim_ids_set
+                else dec_stmt.where(ReviewDecision.id.is_(None))
+            )
+        decisions = list(db.scalars(dec_stmt).all())
         seen_decided_claims: set[UUID] = set()
         decided_total = 0
         agreed_total = 0
@@ -126,14 +141,17 @@ class InsightsService:
         human_agreement_rate = _clamp_rate(agreed_total / decided_total) if decided_total > 0 else 0.0
 
         # Per-claim latency & cost strictly excluding claims touched by injected chaos traces
-        injected_claim_ids = set(
-            db.scalars(select(AgentRun.claim_id).where(AgentRun.injected_failure.is_(True))).all()
-        )
-        runs = [
-            r
-            for r in db.scalars(select(AgentRun).where(AgentRun.injected_failure.is_(False))).all()
-            if r.claim_id not in injected_claim_ids
-        ]
+        inj_stmt = select(AgentRun.claim_id).where(AgentRun.injected_failure.is_(True))
+        run_stmt = select(AgentRun).where(AgentRun.injected_failure.is_(False))
+        if tenant_id is not None:
+            if claim_ids_set:
+                inj_stmt = inj_stmt.where(AgentRun.claim_id.in_(claim_ids_set))
+                run_stmt = run_stmt.where(AgentRun.claim_id.in_(claim_ids_set))
+            else:
+                inj_stmt = inj_stmt.where(AgentRun.id.is_(None))
+                run_stmt = run_stmt.where(AgentRun.id.is_(None))
+        injected_claim_ids = set(db.scalars(inj_stmt).all())
+        runs = [r for r in db.scalars(run_stmt).all() if r.claim_id not in injected_claim_ids]
         latency_by_claim: dict[UUID, float] = defaultdict(float)
         cost_by_claim: dict[UUID, float] = defaultdict(float)
         for r in runs:
@@ -163,11 +181,14 @@ class InsightsService:
             for day_str in sorted(daily_totals.keys())
         ]
 
-        latest_row = db.scalar(
+        eval_stmt = (
             select(EvaluationRun)
             .order_by(EvaluationRun.run_date.desc(), EvaluationRun.created_at.desc())
             .limit(1)
         )
+        if tenant_id is not None:
+            eval_stmt = eval_stmt.where(EvaluationRun.tenant_id == tenant_id)
+        latest_row = db.scalar(eval_stmt)
         if latest_row is not None:
             latest_eval = _eval_to_camel(latest_row)
         else:
@@ -211,6 +232,7 @@ class InsightsService:
 
         run_row = EvaluationRun(
             id=uuid.uuid4(),
+            tenant_id=actor.tenant_id or DEFAULT_TENANT_ID,
             dataset_name=resolved_name,
             dataset_version="v1",
             status="running",

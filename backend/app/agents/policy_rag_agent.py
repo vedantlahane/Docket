@@ -6,6 +6,7 @@ import re
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any
+from uuid import UUID
 
 from dateutil import parser as date_parser
 from sqlalchemy.orm import Session
@@ -22,7 +23,9 @@ from backend.app.agents.tools import (
     retrieve_policy,
     verify_citation,
 )
+from backend.app.config_engine.resolver import build_rule_eval_context
 from backend.app.core.config import Settings, get_settings
+from backend.app.db.models import User
 from backend.app.schemas.common import AgentType, FindingSeverity
 from backend.app.schemas.policy import PolicySearchHitOut
 
@@ -114,6 +117,8 @@ def run_policy_rag_agent(
     category = str(claim_ctx.get("category") or "").strip().lower()
     currency = str(claim_ctx.get("currency") or "USD").strip().upper()
     claim_total = _to_decimal(claim_ctx.get("total_amount"))
+    raw_tenant_id = claim_ctx.get("tenant_id")
+    tenant_id = UUID(str(raw_tenant_id)) if raw_tenant_id else None
     query_text = _build_policy_query(claim_ctx)
 
     cat_res = retrieve_policy(
@@ -122,6 +127,7 @@ def run_policy_rag_agent(
         vector_store=vector_store,
         payload=RetrievePolicyIn(
             query=query_text,
+            tenant_id=tenant_id,
             category=category or None,
             effective_on=claim_date,
             top_k=5,
@@ -135,6 +141,7 @@ def run_policy_rag_agent(
         vector_store=vector_store,
         payload=RetrievePolicyIn(
             query=query_text,
+            tenant_id=tenant_id,
             category=None,
             effective_on=claim_date,
             top_k=3,
@@ -146,14 +153,35 @@ def run_policy_rag_agent(
     total_indexed = max(cat_res.total_indexed_vectors, broad_res.total_indexed_vectors)
     filtered_below = cat_res.filtered_below_threshold + broad_res.filtered_below_threshold
 
+    employee_obj: User | None = None
+    if claim_ctx.get("submitter_id"):
+        try:
+            employee_obj = db.get(User, UUID(str(claim_ctx["submitter_id"])))
+        except ValueError:
+            employee_obj = None
+    eval_ctx = build_rule_eval_context(
+        employee=employee_obj,
+        category=category,
+        currency=currency,
+        total_amount=claim_total,
+        expense_date=claim_date,
+        vendor_gstin=claim_ctx.get("vendor_gstin"),
+        has_receipt=bool(claim_ctx.get("document_statuses")),
+        fields=dict(claim_ctx.get("metadata_json") or {}),
+        declarations={str(k): bool(v) for k, v in (claim_ctx.get("declarations_json") or {}).items()},
+        db=db,
+    )
+
     rules_out = (
         lookup_rules(
             db,
             LookupRulesIn(
+                tenant_id=tenant_id,
                 category=category,
                 as_of_date=claim_date,
                 claim_currency=currency,
                 verified_only=True,
+                eval_context=eval_ctx,
             ),
         )
         if category

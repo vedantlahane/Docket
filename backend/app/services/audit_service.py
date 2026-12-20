@@ -14,6 +14,7 @@ from uuid import UUID, uuid4
 from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 
+from backend.app.config_engine.constants import DEFAULT_TENANT_ID
 from backend.app.core.exceptions import DomainValidationError
 from backend.app.db.base import ensure_utc, utcnow
 from backend.app.db.models import AuditEvent, Claim, User
@@ -84,23 +85,33 @@ class AuditService:
         actor_type: ActorType,
         actor_id: UUID | None = None,
         claim_id: UUID | None = None,
+        tenant_id: UUID | None = None,
         payload: dict[str, Any] | None = None,
         claim_number: str | None = None,
         actor_name: str | None = None,
     ) -> AuditEvent:
         """Append a single immutable, hash-chained audit event in the current session."""
         normalized_payload = canonicalize_payload(payload)
+        resolved_tenant_id = tenant_id
         resolved_claim_number = claim_number
-        if resolved_claim_number is None and claim_id is not None:
+        if claim_id is not None and (resolved_claim_number is None or resolved_tenant_id is None):
             claim_obj = db.get(Claim, claim_id)
             if claim_obj is not None:
-                resolved_claim_number = claim_obj.claim_number
+                if resolved_claim_number is None:
+                    resolved_claim_number = claim_obj.claim_number
+                if resolved_tenant_id is None:
+                    resolved_tenant_id = claim_obj.tenant_id
 
         resolved_actor_name = actor_name
-        if resolved_actor_name is None and actor_id is not None:
+        if actor_id is not None and (resolved_actor_name is None or resolved_tenant_id is None):
             user_obj = db.get(User, actor_id)
             if user_obj is not None:
-                resolved_actor_name = user_obj.full_name
+                if resolved_actor_name is None:
+                    resolved_actor_name = user_obj.full_name
+                if resolved_tenant_id is None:
+                    resolved_tenant_id = user_obj.tenant_id
+
+        final_tenant_id = resolved_tenant_id or DEFAULT_TENANT_ID
 
         bind = db.get_bind()
         is_postgres = bind is not None and bind.dialect.name == "postgresql"
@@ -128,6 +139,7 @@ class AuditService:
             )
             event = AuditEvent(
                 id=event_id,
+                tenant_id=final_tenant_id,
                 seq=next_seq,
                 claim_id=claim_id,
                 claim_number=resolved_claim_number,
@@ -155,6 +167,7 @@ class AuditService:
     def list_events(
         db: Session,
         *,
+        tenant_id: UUID | None = None,
         claim_id: UUID | None = None,
         event_type: str | None = None,
         limit: int = 50,
@@ -163,6 +176,8 @@ class AuditService:
     ) -> list[AuditEvent]:
         """Query append-only audit events in reverse ledger order."""
         stmt = select(AuditEvent).order_by(AuditEvent.seq.desc())
+        if tenant_id is not None:
+            stmt = stmt.where(AuditEvent.tenant_id == tenant_id)
         if claim_id is not None:
             stmt = stmt.where(AuditEvent.claim_id == claim_id)
         if event_type is not None:
@@ -178,8 +193,8 @@ class AuditService:
         return list(db.scalars(stmt).all())
 
     @staticmethod
-    def verify_chain(db: Session) -> AuditChainVerifyOut:
-        """Recompute SHA-256 chain hashes across all audit events and detect tampering."""
+    def verify_chain(db: Session, *, tenant_id: UUID | None = None) -> AuditChainVerifyOut:
+        """Recompute SHA-256 chain hashes across audit events and detect tampering."""
         events = list(db.scalars(select(AuditEvent).order_by(AuditEvent.seq.asc())).all())
         if not events:
             return AuditChainVerifyOut(
@@ -191,20 +206,32 @@ class AuditService:
 
         expected_seq = 1
         expected_prev = GENESIS_PREV_HASH
+        tenant_checked = 0
         for checked, event in enumerate(events):
+            is_target = tenant_id is None or event.tenant_id == tenant_id
+            if is_target:
+                tenant_checked += 1
             if event.seq != expected_seq:
                 return AuditChainVerifyOut(
                     intact=False,
-                    checkedCount=checked + 1,
-                    brokenEventId=str(event.id),
-                    brokenReason=f"Sequence gap detected at seq={event.seq} (expected {expected_seq}).",
+                    checkedCount=(tenant_checked if tenant_id is not None else checked + 1),
+                    brokenEventId=str(event.id) if is_target else None,
+                    brokenReason=(
+                        f"Sequence gap detected at seq={event.seq} (expected {expected_seq})."
+                        if is_target
+                        else "Audit ledger integrity check failed."
+                    ),
                 )
             if event.prev_hash != expected_prev:
                 return AuditChainVerifyOut(
                     intact=False,
-                    checkedCount=checked + 1,
-                    brokenEventId=str(event.id),
-                    brokenReason=f"Previous hash mismatch at seq={event.seq}.",
+                    checkedCount=(tenant_checked if tenant_id is not None else checked + 1),
+                    brokenEventId=str(event.id) if is_target else None,
+                    brokenReason=(
+                        f"Previous hash mismatch at seq={event.seq}."
+                        if is_target
+                        else "Audit ledger integrity check failed."
+                    ),
                 )
             expected_hash = compute_audit_event_hash(
                 seq=event.seq,
@@ -222,16 +249,20 @@ class AuditService:
             if event.hash != expected_hash:
                 return AuditChainVerifyOut(
                     intact=False,
-                    checkedCount=checked + 1,
-                    brokenEventId=str(event.id),
-                    brokenReason=f"SHA-256 digest mismatch at seq={event.seq}.",
+                    checkedCount=(tenant_checked if tenant_id is not None else checked + 1),
+                    brokenEventId=str(event.id) if is_target else None,
+                    brokenReason=(
+                        f"SHA-256 digest mismatch at seq={event.seq}."
+                        if is_target
+                        else "Audit ledger integrity check failed."
+                    ),
                 )
             expected_seq += 1
             expected_prev = event.hash
 
         return AuditChainVerifyOut(
             intact=True,
-            checkedCount=len(events),
+            checkedCount=(tenant_checked if tenant_id is not None else len(events)),
             brokenEventId=None,
             brokenReason=None,
         )
@@ -240,11 +271,14 @@ class AuditService:
     def export_events_csv(
         db: Session,
         *,
+        tenant_id: UUID | None = None,
         claim_id: UUID | None = None,
         event_type: str | None = None,
     ) -> str:
         """Render matching audit events as an RFC-4180 CSV export."""
         stmt = select(AuditEvent).order_by(AuditEvent.seq.asc())
+        if tenant_id is not None:
+            stmt = stmt.where(AuditEvent.tenant_id == tenant_id)
         if claim_id is not None:
             stmt = stmt.where(AuditEvent.claim_id == claim_id)
         if event_type is not None:

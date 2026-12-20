@@ -57,10 +57,14 @@ def run_duplicate_agent(
     raw_submitter = claim_ctx.get("submitter_id")
     submitter_id = UUID(str(raw_submitter)) if raw_submitter else None
 
+    raw_tenant = claim_ctx.get("tenant_id")
+    tenant_id = UUID(str(raw_tenant)) if raw_tenant else None
+
     search_res = search_fingerprints(
         db,
         SearchFingerprintsIn(
             claim_id=claim_id,
+            tenant_id=tenant_id,
             submitter_id=submitter_id,
             vendor_name=claim_ctx.get("vendor_name"),
             invoice_number=claim_ctx.get("invoice_number"),

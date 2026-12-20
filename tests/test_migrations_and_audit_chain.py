@@ -183,8 +183,8 @@ def test_claim_db_check_constraints_enforce_valid_status_and_non_negative_amount
         conn.execute(
             text(
                 """
-                INSERT INTO users (id, email, full_name, role, password_hash, is_active, failed_login_attempts, created_at)
-                VALUES ('00000000-0000-0000-0000-000000000010', 'ck@example.com', 'CK User', 'employee', 'hash', 1, 0, CURRENT_TIMESTAMP)
+                INSERT INTO users (id, tenant_id, email, full_name, role, password_hash, is_active, failed_login_attempts, created_at)
+                VALUES ('00000000-0000-0000-0000-000000000010', '00000000000000000000000000000001', 'ck@example.com', 'CK User', 'employee', 'hash', 1, 0, CURRENT_TIMESTAMP)
                 """
             )
         )
@@ -193,12 +193,12 @@ def test_claim_db_check_constraints_enforce_valid_status_and_non_negative_amount
             text(
                 """
                 INSERT INTO claims (
-                    id, claim_number, submitter_id, status, currency,
-                    subtotal, tax_amount, total_amount, category, created_at, updated_at
+                    id, tenant_id, claim_number, submitter_id, status, currency,
+                    subtotal, tax_amount, total_amount, category, metadata_json, declarations_json, approval_chain_snapshot, created_at, updated_at
                 ) VALUES (
-                    '00000000-0000-0000-0000-000000000011', 'CLM-CK-1',
+                    '00000000-0000-0000-0000-000000000011', '00000000000000000000000000000001', 'CLM-CK-1',
                     '00000000-0000-0000-0000-000000000010', 'invalid_state', 'USD',
-                    10.00, 0.00, 10.00, 'meals', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+                    10.00, 0.00, 10.00, 'meals', '{}', '{}', '[]', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
                 )
                 """
             )
@@ -208,12 +208,12 @@ def test_claim_db_check_constraints_enforce_valid_status_and_non_negative_amount
             text(
                 """
                 INSERT INTO claims (
-                    id, claim_number, submitter_id, status, currency,
-                    subtotal, tax_amount, total_amount, category, created_at, updated_at
+                    id, tenant_id, claim_number, submitter_id, status, currency,
+                    subtotal, tax_amount, total_amount, category, metadata_json, declarations_json, approval_chain_snapshot, created_at, updated_at
                 ) VALUES (
-                    '00000000-0000-0000-0000-000000000012', 'CLM-CK-2',
+                    '00000000-0000-0000-0000-000000000012', '00000000000000000000000000000001', 'CLM-CK-2',
                     '00000000-0000-0000-0000-000000000010', 'submitted', 'USD',
-                    10.00, 0.00, -5.00, 'meals', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
+                    10.00, 0.00, -5.00, 'meals', '{}', '{}', '[]', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP
                 )
                 """
             )

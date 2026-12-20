@@ -1,11 +1,14 @@
 import { zodResolver } from "@hookform/resolvers/zod";
+import { useQuery } from "@tanstack/react-query";
 import { Link, useNavigate } from "@tanstack/react-router";
 import { useEffect, useId, useState } from "react";
 import { type FileRejection, useDropzone } from "react-dropzone";
 import { Controller, useForm } from "react-hook-form";
 import { DocketApiError } from "@/api/client";
 import { isFeatureMocked } from "@/api/features";
+import { orgConfigApi } from "@/api/orgConfig";
 import type { AgentStepStatus, ClaimDetail, ClaimLineItemIn } from "@/api/schemas";
+import { IntakeWorkspace } from "@/features/submit/IntakeWorkspace";
 import {
   CURRENCIES,
   createSampleBatch,
@@ -49,6 +52,8 @@ import {
 export interface SubmitPageProps {
   resumeClaimId?: string;
   batchIdsParam?: string;
+  initialMode?: "guided" | "form";
+  initialDraftId?: string;
 }
 
 type SubmitPhase = "draft" | "processing" | "done";
@@ -179,7 +184,12 @@ function isFlaggedClaim(claim: ClaimDetail): boolean {
   );
 }
 
-export function SubmitPage({ resumeClaimId, batchIdsParam }: SubmitPageProps) {
+export function SubmitPage({
+  resumeClaimId,
+  batchIdsParam,
+  initialMode,
+  initialDraftId,
+}: SubmitPageProps) {
   const navigate = useNavigate();
   const user = useAuthStore((state) => state.user);
   const categoryId = useId();
@@ -195,8 +205,25 @@ export function SubmitPage({ resumeClaimId, batchIdsParam }: SubmitPageProps) {
 
   const initialAllIds = parseBatchIds(batchIdsParam, resumeClaimId);
   const initialQueueIds = buildPendingQueue(initialAllIds, resumeClaimId);
+  const isMockSubmit = isFeatureMocked("claim_submit");
 
+  const [workspaceMode, setWorkspaceMode] = useState<"guided" | "form">(
+    resumeClaimId ? "form" : (initialMode ?? (isMockSubmit ? "form" : "guided")),
+  );
   const [phase, setPhase] = useState<SubmitPhase>(resumeClaimId ? "processing" : "draft");
+  const orgCategoriesQuery = useQuery({
+    queryKey: ["org", "categories", "active"],
+    enabled: !isMockSubmit,
+    queryFn: async () => {
+      const rows = await orgConfigApi.listCategories();
+      return rows.filter((c) => c.is_active);
+    },
+    staleTime: 60_000,
+  });
+  const categoryOptions =
+    orgCategoriesQuery.data && orgCategoriesQuery.data.length > 0
+      ? orgCategoriesQuery.data.map((cat) => ({ value: cat.code, label: cat.label }))
+      : EXPENSE_CATEGORIES;
   const [files, setFiles] = useState<QueuedSubmissionFile[]>([]);
   const [submissionMode, setSubmissionMode] = useState<"separate" | "single_claim">("separate");
   const [showInvoiceDetails, setShowInvoiceDetails] = useState(false);
@@ -512,10 +539,56 @@ export function SubmitPage({ resumeClaimId, batchIdsParam }: SubmitPageProps) {
   };
 
   return (
-    <section className="space-y-12" onPaste={phase === "draft" ? handlePasteFiles : undefined}>
-      <PageTitle title="What are you sending?" isMock={isFeatureMocked("claim_submit")} />
+    <section
+      className="space-y-10"
+      onPaste={phase === "draft" && workspaceMode === "form" ? handlePasteFiles : undefined}
+    >
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <PageTitle title="What are you sending?" isMock={isFeatureMocked("claim_submit")} />
+        {phase === "draft" && !isMockSubmit ? (
+          <fieldset className="inline-flex border border-line p-0">
+            <legend className="sr-only">Submission experience mode</legend>
+            <button
+              type="button"
+              onClick={() => setWorkspaceMode("guided")}
+              aria-pressed={workspaceMode === "guided"}
+              className={`min-h-10 cursor-pointer px-3 font-mono text-meta transition-colors focus-visible:outline-2 focus-visible:outline-ink ${
+                workspaceMode === "guided"
+                  ? "bg-ink text-paper"
+                  : "bg-paper text-ink-2 hover:text-ink"
+              }`}
+            >
+              Guided intake
+            </button>
+            <button
+              type="button"
+              onClick={() => setWorkspaceMode("form")}
+              aria-pressed={workspaceMode === "form"}
+              className={`min-h-10 cursor-pointer border-l border-line px-3 font-mono text-meta transition-colors focus-visible:outline-2 focus-visible:outline-ink ${
+                workspaceMode === "form"
+                  ? "bg-ink text-paper"
+                  : "bg-paper text-ink-2 hover:text-ink"
+              }`}
+            >
+              Form & batch
+            </button>
+          </fieldset>
+        ) : null}
+      </div>
 
-      {phase === "draft" ? (
+      {phase === "draft" && workspaceMode === "guided" ? (
+        <IntakeWorkspace
+          initialDraftId={initialDraftId}
+          onSubmitted={(claimId) => {
+            setAllBatchIds([claimId]);
+            setQueueIds([claimId]);
+            setActiveQueueIndex(0);
+            setPhase("processing");
+          }}
+        />
+      ) : null}
+
+      {phase === "draft" && workspaceMode === "form" ? (
         <div className="space-y-8">
           <div className="space-y-3">
             <div
@@ -696,7 +769,7 @@ export function SubmitPage({ resumeClaimId, batchIdsParam }: SubmitPageProps) {
                                   <SelectValue placeholder="Use form category" />
                                 </SelectTrigger>
                                 <SelectContent>
-                                  {EXPENSE_CATEGORIES.map((item) => (
+                                  {categoryOptions.map((item) => (
                                     <SelectItem key={item.value} value={item.value}>
                                       {item.label}
                                     </SelectItem>
@@ -771,7 +844,7 @@ export function SubmitPage({ resumeClaimId, batchIdsParam }: SubmitPageProps) {
                             <SelectValue placeholder="Select category" />
                           </SelectTrigger>
                           <SelectContent>
-                            {EXPENSE_CATEGORIES.map((item) => (
+                            {categoryOptions.map((item) => (
                               <SelectItem key={item.value} value={item.value}>
                                 {item.label}
                               </SelectItem>

@@ -168,11 +168,16 @@ def build_llm_cache_key(
     model: str,
     prompt_version: str,
     payload: dict[str, Any],
+    tenant_id: str | None = None,
 ) -> str:
-    """Build deterministic Redis/cache key strictly over (model, prompt_version, input_hash)."""
+    """Build deterministic Redis/cache key scoped by tenant, model, prompt_version, and input_hash."""
     canonical = json.dumps(payload, sort_keys=True, default=str, separators=(",", ":"))
     input_hash = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-    return f"docket:llm:cache:{task}:{model}:{prompt_version}:{input_hash}"
+    tenant_scope = (tenant_id or "").strip() or (
+        str(payload.get("tenant_id") or "").strip() if isinstance(payload, dict) else ""
+    )
+    scope_prefix = f"t:{tenant_scope}:" if tenant_scope else ""
+    return f"docket:llm:cache:{scope_prefix}{task}:{model}:{prompt_version}:{input_hash}"
 
 
 class TokenBucketRateLimiter:
