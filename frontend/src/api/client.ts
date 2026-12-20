@@ -4,6 +4,7 @@ import type { paths } from "@/api/generated/schema";
 import { ApiErrorPayloadSchema } from "@/api/schemas/common";
 import { useAuthStore } from "@/lib/auth";
 import { env } from "@/lib/env";
+import { generateRequestId, recordDiagnosticEvent } from "@/lib/observability";
 
 export class DocketApiError extends Error {
   readonly status: number;
@@ -49,12 +50,14 @@ export function resolveApiUrl(path: string): string {
 }
 
 export async function parseErrorResponse(response: Response): Promise<DocketApiError> {
+  const headerRequestId = response.headers.get("X-Request-ID") ?? undefined;
   let raw: unknown = null;
   try {
     raw = await response.json();
   } catch {
     return new DocketApiError(response.statusText || "Request failed.", {
       status: response.status,
+      requestId: headerRequestId,
     });
   }
 
@@ -64,7 +67,7 @@ export async function parseErrorResponse(response: Response): Promise<DocketApiE
       return new DocketApiError(parsed.data.error.message, {
         status: response.status,
         code: parsed.data.error.code,
-        requestId: parsed.data.error.request_id,
+        requestId: parsed.data.error.request_id ?? headerRequestId,
         details: parsed.data.error.details,
       });
     }
@@ -72,6 +75,7 @@ export async function parseErrorResponse(response: Response): Promise<DocketApiE
       return new DocketApiError(parsed.data.detail, {
         status: response.status,
         code: "VALIDATION_ERROR",
+        requestId: headerRequestId,
       });
     }
     if (Array.isArray(parsed.data.detail) && parsed.data.detail.length > 0) {
@@ -79,12 +83,14 @@ export async function parseErrorResponse(response: Response): Promise<DocketApiE
       return new DocketApiError(typeof firstMsg === "string" ? firstMsg : "Validation failed.", {
         status: response.status,
         code: "VALIDATION_ERROR",
+        requestId: headerRequestId,
       });
     }
   }
 
   return new DocketApiError(response.statusText || "Request failed.", {
     status: response.status,
+    requestId: headerRequestId,
   });
 }
 
@@ -120,7 +126,25 @@ const authMiddleware: Middleware = {
     if (token) {
       request.headers.set("Authorization", `Bearer ${token}`);
     }
+    if (!request.headers.has("X-Request-ID")) {
+      request.headers.set("X-Request-ID", generateRequestId());
+    }
     return request;
+  },
+  async onResponse({ request, response }) {
+    if (!response.ok) {
+      recordDiagnosticEvent({
+        source: "http",
+        level: response.status >= 500 ? "error" : "warn",
+        event_type: response.status >= 500 ? "ui.api_5xx" : "ui.api_4xx",
+        message: `${request.method} ${request.url} failed with HTTP ${response.status}`,
+        request_id: response.headers.get("X-Request-ID") ?? request.headers.get("X-Request-ID"),
+        method: request.method,
+        path: request.url,
+        status_code: response.status,
+      });
+    }
+    return response;
   },
 };
 
@@ -137,17 +161,69 @@ export async function apiRequest<T>(path: string, init: RequestInit = {}): Promi
   if (token && !headers.has("Authorization")) {
     headers.set("Authorization", `Bearer ${token}`);
   }
+  const clientRequestId = headers.get("X-Request-ID") ?? generateRequestId();
+  headers.set("X-Request-ID", clientRequestId);
   if (init.body && !(init.body instanceof FormData) && !headers.has("Content-Type")) {
     headers.set("Content-Type", "application/json");
   }
 
-  const response = await fetch(resolveApiUrl(path), {
-    ...init,
-    headers,
-  });
+  const method = (init.method ?? "GET").toUpperCase();
+  const startedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
+  let response: Response;
+  try {
+    response = await fetch(resolveApiUrl(path), {
+      ...init,
+      headers,
+    });
+  } catch (err) {
+    const durationMs =
+      (typeof performance !== "undefined" ? performance.now() : Date.now()) - startedAt;
+    recordDiagnosticEvent({
+      source: "http",
+      level: "error",
+      event_type: "ui.network_error",
+      message: `${method} ${path} failed: ${err instanceof Error ? err.message : "Network error"}`,
+      request_id: clientRequestId,
+      method,
+      path,
+      duration_ms: durationMs,
+    });
+    throw err;
+  }
+
+  const durationMs =
+    (typeof performance !== "undefined" ? performance.now() : Date.now()) - startedAt;
+  const effectiveRequestId = response.headers.get("X-Request-ID") ?? clientRequestId;
 
   if (!response.ok) {
-    throw await parseErrorResponse(response);
+    const apiErr = await parseErrorResponse(response);
+    recordDiagnosticEvent({
+      source: "http",
+      level: response.status >= 500 ? "error" : "warn",
+      event_type: response.status >= 500 ? "ui.api_5xx" : "ui.api_4xx",
+      message: `${method} ${path} → HTTP ${response.status}: ${apiErr.message}`,
+      request_id: apiErr.requestId ?? effectiveRequestId,
+      method,
+      path,
+      status_code: response.status,
+      duration_ms: durationMs,
+      error_code: apiErr.code,
+    });
+    throw apiErr;
+  }
+
+  if (durationMs >= 2000) {
+    recordDiagnosticEvent({
+      source: "http",
+      level: "warn",
+      event_type: "ui.slow_request",
+      message: `Slow request: ${method} ${path} took ${Math.round(durationMs)} ms`,
+      request_id: effectiveRequestId,
+      method,
+      path,
+      status_code: response.status,
+      duration_ms: durationMs,
+    });
   }
 
   if (response.status === 204) {

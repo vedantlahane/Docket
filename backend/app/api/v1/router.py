@@ -18,6 +18,7 @@ from backend.app.api.v1 import (
     policies,
     reviews,
     rules,
+    telemetry,
     worker,
 )
 
@@ -35,4 +36,5 @@ api_v1_router.include_router(notifications.router)
 api_v1_router.include_router(audit.router)
 api_v1_router.include_router(insights.router)
 api_v1_router.include_router(ops.router)
+api_v1_router.include_router(telemetry.router)
 api_v1_router.include_router(worker.router)

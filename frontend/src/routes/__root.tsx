@@ -5,6 +5,7 @@ import { ErrorBoundary, type FallbackProps } from "react-error-boundary";
 import { AppShell } from "@/features/shell/AppShell";
 import { getHomeRouteForRole, useAuthStore } from "@/lib/auth";
 import { isChunkLoadError, reloadOnceForChunkError } from "@/lib/chunk-reload";
+import { copyDebugReport, recordDiagnosticEvent } from "@/lib/observability";
 import { usePendingUndoStore } from "@/lib/pending-undo";
 import { useUiStore } from "@/lib/ui-store";
 import { Empty } from "@/ui/Empty";
@@ -32,10 +33,21 @@ function RouteErrorFallback({ error, resetErrorBoundary }: FallbackProps) {
   const cause = error instanceof Error ? error.message : "An unexpected rendering error occurred.";
 
   useEffect(() => {
+    recordDiagnosticEvent({
+      source: "frontend",
+      level: chunkError ? "warn" : "error",
+      event_type: chunkError ? "ui.chunk_load_error" : "ui.error_boundary",
+      message: cause,
+      stack: error instanceof Error ? error.stack : undefined,
+    });
     if (chunkError) {
       reloadOnceForChunkError();
     }
-  }, [chunkError]);
+  }, [cause, chunkError, error]);
+
+  const handleCopy = () => {
+    void copyDebugReport(error, { boundary: "RouteErrorFallback" });
+  };
 
   if (chunkError) {
     return (
@@ -45,6 +57,7 @@ function RouteErrorFallback({ error, resetErrorBoundary }: FallbackProps) {
           cause="Reload this page to fetch the latest app files."
           retryLabel="Reload page"
           onRetry={() => window.location.reload()}
+          onCopyReport={handleCopy}
         />
       </div>
     );
@@ -56,6 +69,7 @@ function RouteErrorFallback({ error, resetErrorBoundary }: FallbackProps) {
         message="Something went wrong on this page."
         cause={cause}
         onRetry={resetErrorBoundary}
+        onCopyReport={handleCopy}
       />
     </div>
   );
@@ -122,12 +136,24 @@ function RootLayout() {
 
 function RootErrorComponent({ error, reset }: { error: unknown; reset: () => void }) {
   const chunkError = isChunkLoadError(error);
+  const cause = error instanceof Error ? error.message : "Unexpected route error.";
 
   useEffect(() => {
+    recordDiagnosticEvent({
+      source: "frontend",
+      level: chunkError ? "warn" : "error",
+      event_type: chunkError ? "ui.chunk_load_error" : "ui.route_error",
+      message: cause,
+      stack: error instanceof Error ? error.stack : undefined,
+    });
     if (chunkError) {
       reloadOnceForChunkError();
     }
-  }, [chunkError]);
+  }, [cause, chunkError, error]);
+
+  const handleCopy = () => {
+    void copyDebugReport(error, { boundary: "RootErrorComponent" });
+  };
 
   return (
     <AppShell>
@@ -137,12 +163,14 @@ function RootErrorComponent({ error, reset }: { error: unknown; reset: () => voi
           cause="Reload this page to fetch the latest app files."
           retryLabel="Reload page"
           onRetry={() => window.location.reload()}
+          onCopyReport={handleCopy}
         />
       ) : (
         <ErrorState
           message="Could not load this route."
-          cause={error instanceof Error ? error.message : "Unexpected route error."}
+          cause={cause}
           onRetry={reset}
+          onCopyReport={handleCopy}
         />
       )}
     </AppShell>

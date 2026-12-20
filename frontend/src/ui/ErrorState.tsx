@@ -7,6 +7,7 @@ export interface ErrorStateProps {
   requestId?: string;
   retryLabel?: string;
   onRetry?: () => void;
+  onCopyReport?: () => void;
   className?: string;
 }
 
@@ -16,6 +17,7 @@ export function ErrorState({
   requestId,
   retryLabel = "Try again",
   onRetry,
+  onCopyReport,
   className,
 }: ErrorStateProps) {
   return (
@@ -30,10 +32,19 @@ export function ErrorState({
           <p className="font-mono text-meta text-ink-2">request_id: {requestId}</p>
         ) : null}
       </div>
-      {onRetry ? (
-        <Button variant="outline" onClick={onRetry}>
-          {retryLabel}
-        </Button>
+      {onRetry || onCopyReport ? (
+        <div className="flex flex-wrap items-center gap-3">
+          {onRetry ? (
+            <Button variant="outline" onClick={onRetry}>
+              {retryLabel}
+            </Button>
+          ) : null}
+          {onCopyReport ? (
+            <Button variant="text" onClick={onCopyReport}>
+              Copy debug report
+            </Button>
+          ) : null}
+        </div>
       ) : null}
     </div>
   );

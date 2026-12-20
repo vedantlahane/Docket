@@ -12,9 +12,23 @@ import { docketPorts } from "@/api";
 import { isAnyMockEnabled, isFeatureMocked } from "@/api/features";
 import { useAuthStore } from "@/lib/auth";
 import { reloadOnceForChunkError } from "@/lib/chunk-reload";
+import { initObservability, recordDiagnosticEvent } from "@/lib/observability";
 import { createAppRouter } from "@/router";
 
+initObservability();
+
 window.addEventListener("vite:preloadError", (event) => {
+  const payload = (event as Event & { payload?: unknown }).payload;
+  recordDiagnosticEvent({
+    source: "frontend",
+    level: "warn",
+    event_type: "ui.chunk_load_error",
+    message:
+      payload instanceof Error
+        ? payload.message
+        : "Failed to preload a lazy route chunk (likely stale deploy).",
+    stack: payload instanceof Error ? payload.stack : undefined,
+  });
   if (reloadOnceForChunkError()) {
     event.preventDefault();
   }

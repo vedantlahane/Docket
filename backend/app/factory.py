@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import time
+import traceback
 import uuid
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
@@ -39,6 +40,7 @@ from backend.app.adapters.storage import (
 from backend.app.adapters.vector_store import FaissPolicyVectorStore
 from backend.app.api.v1.router import api_v1_router
 from backend.app.core.config import Settings, get_settings, resolve_openai_compatible_base_url
+from backend.app.core.diagnostics import DiagnosticsBuffer
 from backend.app.core.exceptions import DocketError, RateLimitExceededError
 from backend.app.core.logging import (
     bind_log_context,
@@ -48,6 +50,7 @@ from backend.app.core.logging import (
 )
 from backend.app.core.metrics import HTTP_REQUEST_DURATION_SECONDS, HTTP_REQUESTS_TOTAL
 from backend.app.core.rate_limit import RateLimiterService
+from backend.app.core.security import decode_access_token
 from backend.app.db.session import create_db_engine, create_session_factory, init_db
 from backend.app.ingestion.pipeline import PolicyIngestionPipeline
 from backend.app.worker.runner import ClaimWorker
@@ -361,8 +364,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.ingestion_pipeline = container.ingestion_pipeline
     app.state.worker = container.worker
     app.state.rate_limiter = RateLimiterService(resolved_settings)
+    app.state.diagnostics = DiagnosticsBuffer(maxlen=500)
     app.state.llm_health_cache = {}
     app.state.llm_health_probe = None
+
+    def _safe_request_identity(req: Request) -> tuple[str | None, str | None]:
+        auth_header = req.headers.get("Authorization") or ""
+        if not auth_header.lower().startswith("bearer "):
+            return None, None
+        token = auth_header.split(" ", 1)[1].strip()
+        if not token:
+            return None, None
+        try:
+            claims = decode_access_token(token, secret_key=resolved_settings.secret_key)
+        except Exception:
+            return None, None
+        tid = claims.get("tenant_id")
+        uid = claims.get("sub")
+        return (str(tid) if tid else None, str(uid) if uid else None)
 
     @app.middleware("http")
     async def _request_context_middleware(
@@ -379,11 +398,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         )
         t0 = time.perf_counter()
         status_code = 500
+        exc_trace: str | None = None
+        exc_msg: str | None = None
         try:
             response = await call_next(request)
             status_code = response.status_code
-        except Exception:
+        except Exception as exc:
             duration_s = time.perf_counter() - t0
+            exc_trace = traceback.format_exc()
+            exc_msg = f"{type(exc).__name__}: {exc}"
             logger.exception("http.request.unhandled_exception", duration_ms=round(duration_s * 1000, 2))
             response = _error_response(
                 status_code=500,
@@ -416,10 +439,75 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 method=request.method,
                 path=route_path,
             ).observe(time.perf_counter() - t0)
+            duration_ms = round((time.perf_counter() - t0) * 1000, 2)
+            diag: DiagnosticsBuffer | None = getattr(request.app.state, "diagnostics", None)
+            if diag is not None and not diag.should_skip_path(request.url.path):
+                if exc_trace is not None:
+                    tid, uid = _safe_request_identity(request)
+                    diag.record(
+                        source="backend",
+                        level="error",
+                        event_type="http.exception",
+                        message=exc_msg or "Unhandled server exception",
+                        request_id=request_id,
+                        method=request.method,
+                        path=request.url.path,
+                        status_code=500,
+                        duration_ms=duration_ms,
+                        error_code="internal_error",
+                        stack=exc_trace,
+                        tenant_id=tid,
+                        user_id=uid,
+                    )
+                elif status_code >= 500:
+                    tid, uid = _safe_request_identity(request)
+                    diag.record(
+                        source="backend",
+                        level="error",
+                        event_type="http.5xx",
+                        message=f"{request.method} {request.url.path} returned HTTP {status_code}",
+                        request_id=request_id,
+                        method=request.method,
+                        path=request.url.path,
+                        status_code=status_code,
+                        duration_ms=duration_ms,
+                        tenant_id=tid,
+                        user_id=uid,
+                    )
+                elif status_code >= 400:
+                    tid, uid = _safe_request_identity(request)
+                    diag.record(
+                        source="backend",
+                        level="warn",
+                        event_type="http.4xx",
+                        message=f"{request.method} {request.url.path} returned HTTP {status_code}",
+                        request_id=request_id,
+                        method=request.method,
+                        path=request.url.path,
+                        status_code=status_code,
+                        duration_ms=duration_ms,
+                        tenant_id=tid,
+                        user_id=uid,
+                    )
+                elif duration_ms >= 1500.0:
+                    tid, uid = _safe_request_identity(request)
+                    diag.record(
+                        source="backend",
+                        level="warn",
+                        event_type="http.slow",
+                        message=f"Slow request: {request.method} {request.url.path} took {duration_ms:.0f} ms",
+                        request_id=request_id,
+                        method=request.method,
+                        path=request.url.path,
+                        status_code=status_code,
+                        duration_ms=duration_ms,
+                        tenant_id=tid,
+                        user_id=uid,
+                    )
             logger.info(
                 "http.request.completed",
                 status_code=status_code,
-                duration_ms=round((time.perf_counter() - t0) * 1000, 2),
+                duration_ms=duration_ms,
             )
             clear_log_context()
         return response

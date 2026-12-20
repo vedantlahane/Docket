@@ -4,7 +4,7 @@ import { LogPage } from "@/features/log/LogPage";
 import { RoleGate, requireAuthenticated } from "@/lib/route-guards";
 
 const logSearchSchema = z.object({
-  tab: z.enum(["audit", "ops"]).optional(),
+  tab: z.enum(["audit", "ops", "diagnostics"]).optional(),
   claimId: z.string().optional(),
 });
 
