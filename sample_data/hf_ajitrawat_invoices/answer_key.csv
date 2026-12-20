@@ -1,0 +1,25 @@
+filename,invoice_date,amount,gstin_no,pan,order_no,customer_no,items_count,address
+invoice_00.jpg,25-09-2020,9217.26,27AAACH1201R1ZN,AAACH1201R,851893966,791114435,30,"2nd Floor,C-Wing,PARAGON CENTRE,PANDURANG BUDHKAR MARG,WORLI,MUMBAI 400030 MH India"
+invoice_01.jpg,12-07-2022,7174.00,29AAACH1201R2Z,,,,1,
+invoice_02.jpg,28-09-2021,252495,27AAACH1201R1ZN,AAACB6134D,,,1,"One World Center,Tower-17th floor,Jupiter mill compound,841,Senapati Bapat Marg,Elephistone Road,Mumbai 400013"
+invoice_03.jpg,16/10/2021,,27AAACH1201R1ZN,AAACH1201R,,,1,"7TH FLOOR,BIRLA CENTURAIL PANDURANG BHUDKAR ROAD,WORLI MUMBAI ,400030,MAHARASHTRA INDIA"
+invoice_04.jpg,5th June 2019,"13,81,105.16",27AAACH1201R1ZN,AACPK9036G,,,8,"Gandhi Peace Centre,Khandagiri,bhubaneshwar Odisha"
+invoice_05.jpg,10-04-2024,,29AAACH1201R2Z1,AAACH1201R,,,4,"Post Office Post Bag no 1,Yamanapur Village-Belgavi Works,Hindalco Industries Limited,Belgavi 590010"
+invoice_06.jpg,10-04-2024,,27AACL5292L1Z4,AACL5292L,13542319324,,4,"Post Office Post Bag no 1,Yamanapur Village-Belgavi Works,Hindalco Industries Limited,Belgavi 590010"
+invoice_07.jpg,,,,,,,0,
+invoice_08.jpg,25/09/2020,,27AAACH1201R1ZN,AAACH1201R,851893966,791114435,0,"2nd Floor,C-Wing,PARAGON CENTRE,PANDURANG BUDHKAR MARG,WORLI,MUMBAI 400030 MH India"
+invoice_09.jpg,,"51,207.00",,,,,4,
+invoice_10.jpg,31/05/2019,2027.00,27AAACK4409J1ZK,AACCG2599K,,,1,"SARADAR PATEL NEW DOMESTIC BLDG,SARDAR NAGAR,AHMEDABAD-382475"
+invoice_11.jpg,04-JULY-2022,,29BXLPK9082K1Zl,,,,1,"PLOT NO 59,SHARDA NIVAS ,OPP MINORIT SUBHASH NAGAR MAIN ROAD BELAGAVI ,KARNATKA,INDIA- 590010"
+invoice_12.jpg,,"79,042.60",,,,,0,
+invoice_13.jpg,22-09-2020,"39,502.54",27AAAACB9318D12W,AAAACB9318D,,,3,"HINDALCO INDUSTRIES LTD.
+B-Wing 1st floor, Ahura Centre , Mahakali Caves Road
+Andheri(E),MUMBAI MAHARASHTRA-400093"
+invoice_14.jpg,22/05/2020,Rs.700.00,,,,,2,
+invoice_15.jpg,25/05/2020,"Rs.1,250.00",,,,,2,
+invoice_16.jpg,22/05/2020,Rs. 780.00,,,,,2,
+invoice_17.jpg,22/05/2020,Rs.980.00,,,,,2,
+invoice_18.jpg,24-nov-2022,4189,07ABECS95801ZE,,,,4,
+invoice_19.jpg,06-may-2021,7997.24,23KM4589012B1ZS,,,,13,"Address:House No.1,Kola road ,Rajgarh,Madhya Pradesh."
+invoice_20.jpg,,"41,303.02",,,,,10,
+invoice_21.jpg,18-03-2020,,27AAACH1201R1ZN,AABC13372H,,,2,"2nd Floor,C-Wing,Paragon Centre Pandurang Budhkar Marg,Worli MUMBAI 400030"
