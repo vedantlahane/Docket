@@ -27,6 +27,7 @@ from backend.app.agents.tools import (
     search_fingerprints,
     verify_citation,
 )
+from backend.app.config_engine.defaults import seed_baseline_categories
 from backend.app.config_engine.resolver import resolve_submission_contract
 from backend.app.core.config import Settings
 from backend.app.core.exceptions import (
@@ -204,13 +205,28 @@ def _map_doc_type_to_enum(raw_doc_type: str) -> DocumentType:
 
 
 def _active_categories(db: Session, tenant_id: UUID) -> list[ExpenseCategory]:
-    return list(
+    cats = list(
         db.scalars(
             select(ExpenseCategory)
             .where(ExpenseCategory.tenant_id == tenant_id, ExpenseCategory.is_active.is_(True))
             .order_by(ExpenseCategory.display_order.asc(), ExpenseCategory.label.asc())
         ).all()
     )
+    if cats:
+        return cats
+    # Backfill baseline categories only when a tenant has zero category rows at all.
+    has_any = db.scalar(select(ExpenseCategory.id).where(ExpenseCategory.tenant_id == tenant_id).limit(1))
+    if has_any is None:
+        seed_baseline_categories(db, tenant_id=tenant_id)
+        db.flush()
+        cats = list(
+            db.scalars(
+                select(ExpenseCategory)
+                .where(ExpenseCategory.tenant_id == tenant_id, ExpenseCategory.is_active.is_(True))
+                .order_by(ExpenseCategory.display_order.asc(), ExpenseCategory.label.asc())
+            ).all()
+        )
+    return cats
 
 
 def _match_category_code(text: str, categories: list[ExpenseCategory]) -> str | None:

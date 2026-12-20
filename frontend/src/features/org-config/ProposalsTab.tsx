@@ -22,9 +22,9 @@ function formatJson(obj: Record<string, unknown> | null): string {
 }
 
 function itemOpTone(op: ConfigProposalItemDto["operation"]): string {
-  if (op === "conflict") return "text-bad border-bad/40";
+  if (op === "conflict") return "text-risk-high border-risk-high/40";
   if (op === "create") return "text-ink border-ink/40";
-  if (op === "update") return "text-warn border-warn/40";
+  if (op === "update") return "text-risk-mid border-risk-mid/40";
   return "text-ink-2 border-line";
 }
 
@@ -257,7 +257,7 @@ export function ProposalsTab() {
               </div>
 
               {activeProposal.warnings_json.length > 0 ? (
-                <div className="border border-warn/40 bg-warn/5 p-3 text-meta text-ink">
+                <div className="border border-risk-mid/40 bg-risk-mid/5 p-3 text-meta text-ink">
                   {activeProposal.warnings_json.map((w) => (
                     <p key={w}>{w}</p>
                   ))}
@@ -282,7 +282,11 @@ export function ProposalsTab() {
                             >
                               {item.operation}
                             </span>
-                            <span className={item.citation_verified ? "text-ok" : "text-bad"}>
+                            <span
+                              className={
+                                item.citation_verified ? "text-risk-low" : "text-risk-high"
+                              }
+                            >
                               {item.citation_verified ? "citation verified" : "unverified quote"}
                             </span>
                             <span className="text-ink-2">status: {item.status}</span>

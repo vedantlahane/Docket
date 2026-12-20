@@ -540,19 +540,19 @@ export function SubmitPage({
 
   return (
     <section
-      className="space-y-10"
+      className="space-y-8"
       onPaste={phase === "draft" && workspaceMode === "form" ? handlePasteFiles : undefined}
     >
-      <div className="flex flex-wrap items-end justify-between gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-line pb-5">
         <PageTitle title="What are you sending?" isMock={isFeatureMocked("claim_submit")} />
         {phase === "draft" && !isMockSubmit ? (
-          <fieldset className="inline-flex border border-line p-0">
+          <fieldset className="inline-flex border border-line bg-paper p-0">
             <legend className="sr-only">Submission experience mode</legend>
             <button
               type="button"
               onClick={() => setWorkspaceMode("guided")}
               aria-pressed={workspaceMode === "guided"}
-              className={`min-h-10 cursor-pointer px-3 font-mono text-meta transition-colors focus-visible:outline-2 focus-visible:outline-ink ${
+              className={`min-h-9 cursor-pointer px-3.5 font-mono text-meta transition-colors focus-visible:outline-2 focus-visible:outline-ink ${
                 workspaceMode === "guided"
                   ? "bg-ink text-paper"
                   : "bg-paper text-ink-2 hover:text-ink"
@@ -564,7 +564,7 @@ export function SubmitPage({
               type="button"
               onClick={() => setWorkspaceMode("form")}
               aria-pressed={workspaceMode === "form"}
-              className={`min-h-10 cursor-pointer border-l border-line px-3 font-mono text-meta transition-colors focus-visible:outline-2 focus-visible:outline-ink ${
+              className={`min-h-9 cursor-pointer border-l border-line px-3.5 font-mono text-meta transition-colors focus-visible:outline-2 focus-visible:outline-ink ${
                 workspaceMode === "form"
                   ? "bg-ink text-paper"
                   : "bg-paper text-ink-2 hover:text-ink"

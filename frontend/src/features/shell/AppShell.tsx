@@ -41,11 +41,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     if (accountMenuOpen) setMenuActivated(true);
   }, [accountMenuOpen]);
 
+  const isSubmitRoute = pathname.startsWith("/submit");
   const isWideTableRoute =
     pathname.startsWith("/log") ||
     pathname.startsWith("/policies") ||
     pathname.startsWith("/org-config") ||
-    pathname.startsWith("/submit") ||
     pathname.endsWith("/document") ||
     pathname.endsWith("/fix-fields");
   const homePath = user ? getHomeRouteForRole(user.role) : "/login";
@@ -167,9 +167,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       <main
         id="main-content"
         className={
-          isWideTableRoute
-            ? "mx-auto max-w-table px-4 pt-10 pb-32 sm:pt-16"
-            : "mx-auto max-w-column px-4 pt-10 pb-32 sm:pt-16"
+          isSubmitRoute
+            ? "mx-auto max-w-[1160px] px-4 pt-8 pb-24 sm:px-6 sm:pt-12"
+            : isWideTableRoute
+              ? "mx-auto max-w-table px-4 pt-10 pb-32 sm:pt-16"
+              : "mx-auto max-w-column px-4 pt-10 pb-32 sm:pt-16"
         }
       >
         {children}
