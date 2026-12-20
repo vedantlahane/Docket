@@ -210,6 +210,7 @@ export function SubmitPage({
   const [workspaceMode, setWorkspaceMode] = useState<"guided" | "form">(
     resumeClaimId ? "form" : (initialMode ?? (isMockSubmit ? "form" : "guided")),
   );
+  const [guidedDraftId, setGuidedDraftId] = useState<string | undefined>(initialDraftId);
   const [phase, setPhase] = useState<SubmitPhase>(resumeClaimId ? "processing" : "draft");
   const orgCategoriesQuery = useQuery({
     queryKey: ["org", "categories", "active"],
@@ -578,8 +579,10 @@ export function SubmitPage({
 
       {phase === "draft" && workspaceMode === "guided" ? (
         <IntakeWorkspace
-          initialDraftId={initialDraftId}
+          initialDraftId={guidedDraftId}
+          onDraftChange={setGuidedDraftId}
           onSubmitted={(claimId) => {
+            setGuidedDraftId(undefined);
             setAllBatchIds([claimId]);
             setQueueIds([claimId]);
             setActiveQueueIndex(0);

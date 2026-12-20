@@ -25,6 +25,8 @@ _SECRET_KEYS = frozenset(
         "set_cookie",
         "set-cookie",
         "api_key",
+        "llama_cloud_api_key",
+        "llamaparse_api_key",
         "llm_api_key",
         "llm_fallback_api_key",
         "llm_tertiary_api_key",

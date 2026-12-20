@@ -1222,6 +1222,8 @@ class IntakeService:
         notes: list[str] = [
             f"Uploaded **{safe_name}** ({ocr_res.engine}, {int(ocr_res.confidence * 100)}% conf)."
         ]
+        if ocr_res.confidence <= 0.25 and not filled and ocr_res.warnings:
+            notes.append(f"OCR note: {ocr_res.warnings[0]}")
         if ocr_res.document_status and ocr_res.document_status != "original":
             notes.append(
                 f"Warning: document appears marked **{ocr_res.document_status}**"
@@ -1466,7 +1468,9 @@ class IntakeService:
                 reply_parts.append("I couldn't find an active policy excerpt matching that question.")
 
         if applied:
-            pretty_keys = ", ".join(_CORE_FIELD_LABELS.get(k, k.replace("_", " ")) for k in applied)
+            pretty_keys = ", ".join(
+                _CORE_FIELD_LABELS.get(k, k.replace("_", " ").capitalize()) for k in applied
+            )
             reply_parts.append(f"Got it — updated {pretty_keys}.")
         if conflicts:
             reply_parts.append(

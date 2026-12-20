@@ -114,6 +114,10 @@ class Settings(BaseSettings):
     ocr_backend: Literal["auto", "hybrid", "tesseract", "text_only"] = "auto"
     ocr_max_pdf_pages: int = Field(default=5, ge=1, le=20)
     min_ocr_confidence: float = Field(default=0.5, ge=0.0, le=1.0)
+    llama_cloud_api_key: str | None = None
+    llamaparse_base_url: str = "https://api.cloud.llamaindex.ai"
+    llamaparse_tier: str = "agentic"
+    llamaparse_timeout_seconds: float = Field(default=30.0, gt=0.0)
     llm_provider: Literal["fallback", "openai", "gemini", "groq"] = "fallback"
     llm_api_key: str | None = None
     llm_model: str = "gpt-4o-mini"

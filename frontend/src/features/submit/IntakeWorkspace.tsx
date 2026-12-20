@@ -25,9 +25,11 @@ import {
   SelectValue,
   Textarea,
 } from "@/ui";
+import { SafeMarkdown } from "@/ui/SafeMarkdown";
 
 export interface IntakeWorkspaceProps {
   initialDraftId?: string;
+  onDraftChange?: (draftId: string | undefined) => void;
   onSubmitted: (claimId: string) => void;
 }
 
@@ -57,7 +59,11 @@ function sourceBadgeLabel(source?: string): string | null {
   }
 }
 
-export function IntakeWorkspace({ initialDraftId, onSubmitted }: IntakeWorkspaceProps) {
+export function IntakeWorkspace({
+  initialDraftId,
+  onDraftChange,
+  onSubmitted,
+}: IntakeWorkspaceProps) {
   const queryClient = useQueryClient();
   const [activeDraftId, setActiveDraftId] = useState<string | null>(initialDraftId ?? null);
   const [draft, setDraft] = useState<ClaimDraftDto | null>(null);
@@ -89,6 +95,7 @@ export function IntakeWorkspace({ initialDraftId, onSubmitted }: IntakeWorkspace
     mutationFn: () => intakeApi.createDraft(),
     onSuccess: (created) => {
       setActiveDraftId(created.id);
+      onDraftChange?.(created.id);
       setDraft(created);
       setSummaryEdits({});
       setEditingKey(null);
@@ -105,6 +112,7 @@ export function IntakeWorkspace({ initialDraftId, onSubmitted }: IntakeWorkspace
     mutationFn: (id: string) => intakeApi.getDraft(id),
     onSuccess: (loaded) => {
       setActiveDraftId(loaded.id);
+      onDraftChange?.(loaded.id);
       setDraft(loaded);
       setSummaryEdits({});
       setEditingKey(null);
@@ -202,6 +210,7 @@ export function IntakeWorkspace({ initialDraftId, onSubmitted }: IntakeWorkspace
       toast.success(`Submitted ${res.claim_number}. Starting audit.`);
       void queryClient.invalidateQueries({ queryKey: ["claims"] });
       void queryClient.invalidateQueries({ queryKey: ["intake", "drafts"] });
+      onDraftChange?.(undefined);
       onSubmitted(res.claim_id);
     },
     onError: (err) => {
@@ -412,9 +421,10 @@ export function IntakeWorkspace({ initialDraftId, onSubmitted }: IntakeWorkspace
                   </div>
                 ) : (
                   <div className="space-y-2 border-l-2 border-line pl-4">
-                    <p className="max-w-[62ch] whitespace-pre-wrap text-body leading-relaxed text-ink">
-                      {msg.content}
-                    </p>
+                    <SafeMarkdown
+                      content={msg.content}
+                      className="max-w-[62ch] [&_p]:leading-relaxed"
+                    />
                     {msg.citations_json.length > 0 ? (
                       <ul className="space-y-1 pt-1">
                         {msg.citations_json.map((cit, idx) => (
@@ -464,9 +474,13 @@ export function IntakeWorkspace({ initialDraftId, onSubmitted }: IntakeWorkspace
                               });
                             }
                           }}
-                          onConfirm={() => {
-                            if (draft) submitMutation.mutate(draft.id);
-                          }}
+                          onConfirm={
+                            widget.widget_hint === "confirmation_card"
+                              ? undefined
+                              : () => {
+                                  if (draft) submitMutation.mutate(draft.id);
+                                }
+                          }
                         />
                       );
                     })}

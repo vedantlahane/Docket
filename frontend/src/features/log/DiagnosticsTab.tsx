@@ -155,10 +155,10 @@ export function DiagnosticsTab() {
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-2">
           <Select value={scope} onValueChange={(v) => setScope(v as "combined" | "browser")}>
-            <SelectTrigger className="w-40" aria-label="Event scope">
+            <SelectTrigger className="w-48 shrink-0 whitespace-nowrap" aria-label="Event scope">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -167,7 +167,7 @@ export function DiagnosticsTab() {
             </SelectContent>
           </Select>
           <Select value={sourceFilter} onValueChange={setSourceFilter}>
-            <SelectTrigger className="w-32" aria-label="Source filter">
+            <SelectTrigger className="w-36 shrink-0 whitespace-nowrap" aria-label="Source filter">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -178,7 +178,7 @@ export function DiagnosticsTab() {
             </SelectContent>
           </Select>
           <Select value={levelFilter} onValueChange={setLevelFilter}>
-            <SelectTrigger className="w-32" aria-label="Level filter">
+            <SelectTrigger className="w-36 shrink-0 whitespace-nowrap" aria-label="Level filter">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -191,12 +191,12 @@ export function DiagnosticsTab() {
           <Input
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Filter by request_id, route, or message…"
-            className="w-64"
+            placeholder="Search request_id, route, or message…"
+            className="min-w-64 flex-1"
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center justify-end gap-2">
           <Button
             variant="outline"
             size="compact"

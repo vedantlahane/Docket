@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import io
+import json
 import re
 import shutil
 import subprocess
+import time
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
+import httpx
 from PIL import Image, ImageOps
 from pypdf import PdfReader
 
@@ -182,7 +185,7 @@ class OcrAdapter(Protocol):
 
 
 class HybridOcrAdapter:
-    """3-tier OCR pipeline: pypdf native text -> PyMuPDF/Tesseract -> Vision LLM fallback."""
+    """OCR pipeline: pypdf native text -> PyMuPDF/Tesseract -> LlamaParse v2 -> Vision LLM fallback."""
 
     def __init__(
         self,
@@ -191,11 +194,19 @@ class HybridOcrAdapter:
         max_pdf_pages: int = 5,
         min_confidence: float = 0.5,
         vision_provider: Any | None = None,
+        llamaparse_api_key: str | None = None,
+        llamaparse_base_url: str = "https://api.cloud.llamaindex.ai",
+        llamaparse_tier: str = "agentic",
+        llamaparse_timeout_seconds: float = 30.0,
     ) -> None:
         self.mode = mode
         self.max_pdf_pages = max(1, max_pdf_pages)
         self.min_confidence = min_confidence
         self.vision_provider = vision_provider
+        self.llamaparse_api_key = (llamaparse_api_key or "").strip() or None
+        self.llamaparse_base_url = llamaparse_base_url.rstrip("/")
+        self.llamaparse_tier = llamaparse_tier.strip() or "agentic"
+        self.llamaparse_timeout_seconds = max(5.0, float(llamaparse_timeout_seconds))
 
     def _run_tesseract_on_image(self, data: bytes) -> OcrExtractionResult:
         tesseract_bin = shutil.which("tesseract")
@@ -247,6 +258,109 @@ class HybridOcrAdapter:
             engine="tesseract",
             document_status=doc_status,
             document_status_evidence=doc_evidence,
+        )
+
+    def _extract_via_llamaparse(
+        self,
+        *,
+        data: bytes,
+        filename: str,
+        content_type: str,
+    ) -> OcrExtractionResult | None:
+        if self.mode in {"text_only", "tesseract"} or not self.llamaparse_api_key:
+            return None
+        headers = {"Authorization": f"Bearer {self.llamaparse_api_key}"}
+        upload_url = f"{self.llamaparse_base_url}/api/v2/parse/upload"
+        config_json = json.dumps({"tier": self.llamaparse_tier, "version": "latest"})
+        deadline = time.monotonic() + self.llamaparse_timeout_seconds
+
+        try:
+            with httpx.Client(timeout=min(self.llamaparse_timeout_seconds, 20.0)) as client:
+                up = client.post(
+                    upload_url,
+                    headers=headers,
+                    files={"file": (filename, data, content_type or "application/octet-stream")},
+                    data={"configuration": config_json},
+                )
+                up.raise_for_status()
+                up_json = up.json()
+                job_id = str(up_json.get("id") or (up_json.get("job") or {}).get("id") or "").strip()
+                if not job_id:
+                    return OcrExtractionResult(
+                        raw_text="",
+                        confidence=0.1,
+                        extracted_fields={},
+                        engine="llamaparse_error",
+                        warnings=["LlamaParse upload succeeded without returning a job id."],
+                        used_fallback=True,
+                    )
+
+                poll_url = f"{self.llamaparse_base_url}/api/v2/parse/{job_id}?expand=markdown"
+                payload: dict[str, Any] = {}
+                while time.monotonic() < deadline:
+                    poll = client.get(poll_url, headers={**headers, "Accept": "application/json"})
+                    poll.raise_for_status()
+                    payload = poll.json()
+                    status_str = str(
+                        (payload.get("job") or {}).get("status") or payload.get("status") or ""
+                    ).lower()
+                    if status_str in {"completed", "success"}:
+                        break
+                    if status_str in {"failed", "error", "cancelled"}:
+                        return OcrExtractionResult(
+                            raw_text="",
+                            confidence=0.1,
+                            extracted_fields={},
+                            engine="llamaparse_error",
+                            warnings=[f"LlamaParse job {job_id} ended with status '{status_str}'."],
+                            used_fallback=True,
+                        )
+                    time.sleep(1.0)
+                else:
+                    return OcrExtractionResult(
+                        raw_text="",
+                        confidence=0.1,
+                        extracted_fields={},
+                        engine="llamaparse_error",
+                        warnings=[f"LlamaParse job {job_id} timed out."],
+                        used_fallback=True,
+                    )
+        except Exception as exc:
+            return OcrExtractionResult(
+                raw_text="",
+                confidence=0.1,
+                extracted_fields={},
+                engine="llamaparse_error",
+                warnings=[f"LlamaParse request failed: {exc}"],
+                used_fallback=True,
+            )
+
+        md_block = payload.get("markdown") or {}
+        pages = md_block.get("pages") if isinstance(md_block, dict) else []
+        page_texts = [
+            str(p.get("markdown") or "").strip()
+            for p in (pages or [])
+            if isinstance(p, dict) and str(p.get("markdown") or "").strip()
+        ]
+        raw_text = "\n\n".join(page_texts).strip()
+        if not raw_text and isinstance(payload.get("markdown"), str):
+            raw_text = payload["markdown"].strip()
+        if not raw_text:
+            return None
+
+        cleaned_for_regex = re.sub(r"[*#`]+", "", raw_text)
+        cleaned_for_regex = cleaned_for_regex.replace("|", " : ")
+        fields = parse_invoice_fields(cleaned_for_regex)
+        doc_status, doc_evidence = detect_watermark_status(raw_text)
+        conf = 0.9 if len(fields) >= 3 else (0.78 if len(raw_text) >= 40 else 0.45)
+        return OcrExtractionResult(
+            raw_text=raw_text,
+            confidence=conf,
+            extracted_fields=fields,
+            engine="llamaparse",
+            document_status=doc_status,
+            document_status_evidence=doc_evidence,
+            model_used=f"llamaparse:{self.llamaparse_tier}",
         )
 
     def _extract_via_vision(self, images_png: list[bytes], filename: str) -> OcrExtractionResult | None:
@@ -358,7 +472,6 @@ class HybridOcrAdapter:
         content_type: str,
         data: bytes,
     ) -> OcrExtractionResult:
-        del content_type
         ext = Path(filename).suffix.lower()
 
         if ext in {".txt", ".md"}:
@@ -398,6 +511,11 @@ class HybridOcrAdapter:
                     )
 
                 if self.mode != "text_only":
+                    lp_res = self._extract_via_llamaparse(
+                        data=data, filename=filename, content_type=content_type or "application/pdf"
+                    )
+                    if lp_res is not None and lp_res.engine == "llamaparse":
+                        return lp_res
                     rendered_pages = _render_pdf_pages_png(data, max_pages=self.max_pdf_pages)
                     if rendered_pages:
                         tess_texts: list[str] = []
@@ -431,6 +549,11 @@ class HybridOcrAdapter:
                 )
             except Exception as exc:
                 if self.mode != "text_only":
+                    lp_res = self._extract_via_llamaparse(
+                        data=data, filename=filename, content_type=content_type or "application/pdf"
+                    )
+                    if lp_res is not None and lp_res.engine == "llamaparse":
+                        return lp_res
                     rendered_pages = _render_pdf_pages_png(data, max_pages=self.max_pdf_pages)
                     if rendered_pages:
                         vision_res = self._extract_via_vision(rendered_pages, filename)
@@ -446,15 +569,47 @@ class HybridOcrAdapter:
 
         if ext in {".png", ".jpg", ".jpeg", ".webp"}:
             tess_res = self._run_tesseract_on_image(data)
+            img_lp_res: OcrExtractionResult | None = None
             if self.mode != "text_only" and (
                 tess_res.confidence < self.min_confidence
                 or (self.mode == "hybrid" and len(tess_res.extracted_fields) < 3)
             ):
+                img_lp_res = self._extract_via_llamaparse(
+                    data=data, filename=filename, content_type=content_type or "image/png"
+                )
+                if (
+                    img_lp_res is not None
+                    and img_lp_res.engine == "llamaparse"
+                    and img_lp_res.confidence >= self.min_confidence
+                    and len(img_lp_res.extracted_fields) >= 2
+                ):
+                    return img_lp_res
                 png_frame = _prepare_png_bytes(data)
                 if png_frame is not None:
                     vision_res = self._extract_via_vision([png_frame], filename)
                     if vision_res is not None and vision_res.engine == "vision_llm":
                         return vision_res
+                    extra_warnings = [
+                        *(img_lp_res.warnings if img_lp_res is not None else []),
+                        *(vision_res.warnings if vision_res is not None else []),
+                    ]
+                    if img_lp_res is not None and img_lp_res.engine == "llamaparse" and img_lp_res.raw_text:
+                        return img_lp_res
+                    if extra_warnings:
+                        return OcrExtractionResult(
+                            raw_text=tess_res.raw_text,
+                            confidence=tess_res.confidence,
+                            extracted_fields=tess_res.extracted_fields,
+                            engine=tess_res.engine
+                            if tess_res.raw_text
+                            else (
+                                vision_res.engine
+                                if vision_res is not None
+                                else (img_lp_res.engine if img_lp_res is not None else tess_res.engine)
+                            ),
+                            warnings=[*tess_res.warnings, *extra_warnings],
+                            used_fallback=True,
+                        )
             return tess_res
 
         decoded = data.decode("utf-8", errors="ignore").strip()

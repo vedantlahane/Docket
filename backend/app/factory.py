@@ -216,6 +216,10 @@ def build_runtime_container(settings: Settings | None = None) -> AppContainer:
         max_pdf_pages=resolved.ocr_max_pdf_pages,
         min_confidence=resolved.min_ocr_confidence,
         vision_provider=llm,
+        llamaparse_api_key=resolved.llama_cloud_api_key,
+        llamaparse_base_url=resolved.llamaparse_base_url,
+        llamaparse_tier=resolved.llamaparse_tier,
+        llamaparse_timeout_seconds=resolved.llamaparse_timeout_seconds,
     )
 
     runtime = WorkflowRuntime(

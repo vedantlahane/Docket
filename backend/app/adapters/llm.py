@@ -9,7 +9,7 @@ from decimal import Decimal, InvalidOperation
 from typing import Any, Literal, Protocol
 
 import httpx
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from backend.app.core.exceptions import TransientProcessingError
 from backend.app.schemas.common import ClaimStatus, FindingSeverity, RiskLevel
@@ -183,11 +183,42 @@ class VisionOcrOutput(BaseModel):
     cache_hit: bool = False
     retries: int = 0
 
+    @field_validator("document_status", mode="before")
+    @classmethod
+    def _normalize_document_status(cls, value: Any) -> str:
+        if not isinstance(value, str):
+            return "original"
+        cleaned = re.sub(r"[\s\-]+", "_", value.strip().lower())
+        aliases = {
+            "canceled": "cancelled",
+            "duplicate": "duplicate_copy",
+            "pro_forma": "proforma",
+            "proforma_invoice": "proforma",
+            "specimen": "sample",
+            "voided": "void",
+        }
+        mapped = aliases.get(cleaned, cleaned)
+        allowed = {"original", "sample", "void", "cancelled", "proforma", "duplicate_copy"}
+        return mapped if mapped in allowed else "original"
+
+    @field_validator("currency", mode="before")
+    @classmethod
+    def _normalize_currency(cls, value: Any) -> str:
+        if not isinstance(value, str) or not value.strip():
+            return "INR"
+        cleaned = value.strip().upper()
+        return _CAP_CCY_MAP.get(cleaned, cleaned[:3])
+
+    @field_validator("raw_text", mode="before")
+    @classmethod
+    def _normalize_raw_text(cls, value: Any) -> str:
+        return "" if value is None else str(value)
+
 
 _VISION_OCR_SYSTEM_PROMPT = (
     "You are an expert invoice and Indian GST receipt extractor. Read all attached page images carefully. "
     "Check for faint watermarks/stamps (SAMPLE, SPECIMEN, NOT VALID FOR PAYMENT, VOID, CANCELLED, "
-    "PROFORMA, QUOTATION, DUPLICATE COPY) and report document_status + document_status_evidence. "
+    "PROFORMA, QUOTATION, DUPLICATE COPY) and report lowercase document_status + document_status_evidence. "
     "Convert Indian DD/MM/YYYY dates to YYYY-MM-DD and normalize Rs./₹ to INR. "
     "Return strict JSON matching VisionOcrOutput fields: is_receipt, document_status, "
     "document_status_evidence, vendor_name, vendor_gstin, buyer_gstin, invoice_number, invoice_date, "
